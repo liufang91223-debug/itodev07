@@ -1,0 +1,114 @@
+{
+  "release_ready": false,
+  "data_reconciliation": {
+    "verified": false,
+    "reason": "尚未提供原业务数据库快照；仅验证了新建的隔离MySQL数据库。"
+  },
+  "carrier_sandbox": {
+    "verified": false,
+    "reason": "移动鉴权、AK/SK签名、单卡流量与状态手动查询已迁移并通过模拟网关和本地MySQL测试；尚无真实移动账户联调，自动轮询、写操作、回调及其他运营商未完成。"
+  },
+  "legacy_contracts": {},
+  "scenarios": [
+    {
+      "name": "认证、旧密码升级、密码变更撤销令牌、管理员/客户边界",
+      "test": "backend/src/test/java/cn/iot/platform/BusinessIntegrationTest.java"
+    },
+    {
+      "name": "充值并发审批仅入账一次、冻结钱包回滚、驳回及金额精度",
+      "test": "backend/src/test/java/cn/iot/platform/BusinessIntegrationTest.java"
+    },
+    {
+      "name": "账单余额与信用扣款、冻结资金保护、重复支付及不足回滚",
+      "test": "backend/src/test/java/cn/iot/platform/BusinessIntegrationTest.java"
+    },
+    {
+      "name": "客户层级、跨租户卡片可见范围、删除子树、角色实时授权与冻结",
+      "test": "backend/src/test/java/cn/iot/platform/BusinessIntegrationTest.java"
+    },
+    {
+      "name": "下级单位逐级开户、一级单位财务边界、资料字段白名单及消息隔离",
+      "test": "backend/src/test/java/cn/iot/platform/BusinessIntegrationTest.java"
+    },
+    {
+      "name": "供应商资料与签约主体引用保护",
+      "test": "backend/src/test/java/cn/iot/platform/BusinessIntegrationTest.java"
+    },
+    {
+      "name": "卡号逐级划拨、深层收回确认、跨租户隔离、并发及双表一致性",
+      "test": "backend/src/test/java/cn/iot/platform/BusinessIntegrationTest.java"
+    },
+    {
+      "name": "浏览器开户、修改、充值申请、审批入账、权限保存、手机端操作",
+      "test": "frontend/tests/workflows.spec.ts"
+    },
+    {
+      "name": "信用还款幂等、冻结资金保护、前后信用额度流水",
+      "test": "backend/src/test/java/cn/iot/platform/BusinessIntegrationTest.java"
+    },
+    {
+      "name": "通用与客户套餐定价、客户报价、购物车、采购请求幂等、取消退回释放订单占用",
+      "test": "backend/src/test/java/cn/iot/platform/BusinessIntegrationTest.java"
+    },
+    {
+      "name": "还款与采购丢失响应后刷新重试、套餐定价与手机购物车",
+      "test": "frontend/tests/workflows.spec.ts"
+    },
+    {
+      "name": "原模型字段和索引、完整结构约束、中文备注与V11版本核对",
+      "test": "scripts/check-database.mjs"
+    },
+    {
+      "name": "源码配置文档无宿主机绝对路径引用",
+      "test": "scripts/check-paths.mjs"
+    },
+    {
+      "name": "轮询配置默认值、账户隔离、时间校验与整批回滚、实时权限及平台定时配置并发同步",
+      "test": "backend/src/test/java/cn/iot/platform/BusinessIntegrationTest.java"
+    },
+    {
+      "name": "客户账号默认关闭、条件凭据校验、关闭确认与会话永久撤销、业务数据保留及下级隔离",
+      "test": "backend/src/test/java/cn/iot/platform/BusinessIntegrationTest.java"
+    },
+    {
+      "name": "客户弹窗账号开关、隐藏字段、关闭确认/取消、原密码重新开启和手机布局",
+      "test": "frontend/tests/account-switch.spec.ts"
+    },
+    {
+      "name": "客户企业资料、在职经理校验、多联系人默认唯一、整批回滚、联系人隔离与省市区层级校验",
+      "test": "backend/src/test/java/cn/iot/platform/BusinessIntegrationTest.java"
+    },
+    {
+      "name": "浏览器新增与编辑企业资料、多联系人删除确认/取消、默认切换、直辖市三级联动、保存回显与手机布局",
+      "test": "frontend/tests/customer-contacts.spec.ts"
+    },
+    {
+      "name": "全局删除确认：列表、套餐价格与材质取消/关闭/Esc 不修改，确认后删除及手机弹窗布局",
+      "test": "frontend/tests/delete-confirmation.spec.ts"
+    },
+    {
+      "name": "收货地址和购物车删除确认/取消及真实接口持久化",
+      "test": "frontend/tests/workflows.spec.ts"
+    },
+    {
+      "name": "菜单分组默认收起、单组展开、键盘操作与刷新定位、手机导航、列表字号/黑色/行高及全站常规字重",
+      "test": "frontend/tests/navigation.spec.ts"
+    },
+    {
+      "name": "移动鉴权、12021并发复用、签名和流量/状态解析（模拟网关）",
+      "test": "backend/src/test/java/cn/iot/platform/carrier/CmccClientTest.java"
+    },
+    {
+      "name": "移动账户权限、凭据保留和部分查询同步边界",
+      "test": "backend/src/test/java/cn/iot/platform/carrier/CmccServiceTest.java"
+    },
+    {
+      "name": "移动账户、Token落库和本账户卡片同步（真实MySQL、事务回滚）",
+      "test": "backend/src/test/java/cn/iot/platform/carrier/CmccDatabaseTest.java"
+    },
+    {
+      "name": "移动账户配置与手动查询页面、部分失败和手机布局（模拟平台接口）",
+      "test": "frontend/tests/cmcc.spec.ts"
+    }
+  ]
+}

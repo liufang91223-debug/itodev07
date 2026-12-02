@@ -1,0 +1,274 @@
+[
+  {
+    "rule_key": "rate_limit",
+    "rule_name": "Token分发",
+    "rule_value": "20",
+    "unit": "次/秒",
+    "description": "接口频率+续期间隔+并发数 — 三个参数控制OneLink调用",
+    "sort_order": 1,
+    "start_time": "",
+    "units": [
+      "次/秒"
+    ],
+    "global_rule": false,
+    "continuous": false,
+    "deprecated": false,
+    "status": 1
+  },
+  {
+    "rule_key": "token_refresh_interval",
+    "rule_name": "Token自动续期间隔",
+    "rule_value": "30",
+    "unit": "分钟",
+    "description": "Token分发参数：每隔多少分钟从移动获取新token",
+    "sort_order": 2,
+    "start_time": "",
+    "units": [
+      "分钟"
+    ],
+    "global_rule": false,
+    "continuous": false,
+    "deprecated": false,
+    "status": 1
+  },
+  {
+    "rule_key": "polling_interval",
+    "rule_name": "SIM卡状态轮询间隔（已废弃）",
+    "rule_value": "60",
+    "unit": "分钟",
+    "description": "【已废弃·改了不生效】历史遗留规则，后端无任何读取点。SIM卡状态轮询实际由「状态变更查询间隔」驱动（先查当天变更，0 变更才兜底全量逐卡）。保留此行仅为兼容旧页面，请勿再配置。",
+    "sort_order": 3,
+    "start_time": "",
+    "units": [
+      "分钟",
+      "天",
+      "月"
+    ],
+    "global_rule": false,
+    "continuous": false,
+    "deprecated": true,
+    "status": 1
+  },
+  {
+    "rule_key": "status_change_interval",
+    "rule_name": "状态变更查询间隔",
+    "rule_value": "30",
+    "unit": "分钟",
+    "description": "定时查询指定日期状态变更的周期（CMIOT_API23E00）",
+    "sort_order": 4,
+    "start_time": "",
+    "units": [
+      "分钟",
+      "天",
+      "月"
+    ],
+    "global_rule": false,
+    "continuous": true,
+    "deprecated": false,
+    "status": 1
+  },
+  {
+    "rule_key": "activate_time_fill_interval",
+    "rule_name": "运营商激活时间补齐",
+    "rule_value": "30",
+    "unit": "分钟",
+    "description": "定时扫描「运营商已激活、但激活时间为空」的卡，调运营商接口取回激活时间补齐（移动=单卡基本信息查询逐卡并发 / 电信=批量资料查询100张每次）。只补空、不覆盖已有值；无缺口时不产生任何接口调用",
+    "sort_order": 5,
+    "start_time": "",
+    "units": [
+      "分钟",
+      "天",
+      "月"
+    ],
+    "global_rule": false,
+    "continuous": true,
+    "deprecated": false,
+    "status": 1
+  },
+  {
+    "rule_key": "batch_query_concurrency",
+    "rule_name": "批量查询并发数",
+    "rule_value": "10",
+    "unit": "路",
+    "description": "批量查询SIM卡状态时的并行请求数",
+    "sort_order": 6,
+    "start_time": "",
+    "units": [
+      "路"
+    ],
+    "global_rule": false,
+    "continuous": false,
+    "deprecated": false,
+    "status": 1
+  },
+  {
+    "rule_key": "reserved_1",
+    "rule_name": "群组查询间隔",
+    "rule_value": "60",
+    "unit": "分钟",
+    "description": "定时查询SIM卡归属群组的周期",
+    "sort_order": 7,
+    "start_time": "",
+    "units": [
+      "分钟",
+      "天",
+      "月"
+    ],
+    "global_rule": false,
+    "continuous": true,
+    "deprecated": false,
+    "status": 1
+  },
+  {
+    "rule_key": "reserved_2",
+    "rule_name": "已用数据轮询间隔",
+    "rule_value": "60",
+    "unit": "分钟",
+    "description": "定时查询SIM卡流量使用量的周期",
+    "sort_order": 8,
+    "start_time": "",
+    "units": [
+      "分钟",
+      "天",
+      "月"
+    ],
+    "global_rule": false,
+    "continuous": true,
+    "deprecated": false,
+    "status": 1
+  },
+  {
+    "rule_key": "reserved_3",
+    "rule_name": "APN信息查询间隔",
+    "rule_value": "60",
+    "unit": "分钟",
+    "description": "定时查询SIM卡已开通APN信息的周期（CMIOT_API23M45）。与「PCCcode查询间隔」共用同一次接口调用，一个到期即同时刷新 APN+PCC 两个字段",
+    "sort_order": 9,
+    "start_time": "",
+    "units": [
+      "分钟",
+      "天",
+      "月"
+    ],
+    "global_rule": false,
+    "continuous": true,
+    "deprecated": false,
+    "status": 1
+  },
+  {
+    "rule_key": "reserved_4",
+    "rule_name": "PCCcode查询间隔",
+    "rule_value": "60",
+    "unit": "分钟",
+    "description": "定时查询SIM卡PCC策略编码的周期（CMIOT_API23M45）。与「APN信息查询间隔」共用同一次接口调用，一个到期即同时刷新 APN+PCC 两个字段",
+    "sort_order": 10,
+    "start_time": "",
+    "units": [
+      "分钟",
+      "天",
+      "月"
+    ],
+    "global_rule": false,
+    "continuous": true,
+    "deprecated": false,
+    "status": 1
+  },
+  {
+    "rule_key": "reserved_5",
+    "rule_name": "通信状态轮询间隔",
+    "rule_value": "60",
+    "unit": "分钟",
+    "description": "定时查询SIM卡通信状态（开通/关闭）的周期",
+    "sort_order": 11,
+    "start_time": "",
+    "units": [
+      "分钟",
+      "天",
+      "月"
+    ],
+    "global_rule": false,
+    "continuous": true,
+    "deprecated": false,
+    "status": 1
+  },
+  {
+    "rule_key": "reserved_6",
+    "rule_name": "自动关停/复通",
+    "rule_value": "1",
+    "unit": "开关",
+    "description": "事件触发：开启后数据更新时自动检查达量阈值并执行关停/复通（非轮询，由状态开关控制开/关）",
+    "sort_order": 12,
+    "start_time": "",
+    "units": [
+      "开关"
+    ],
+    "global_rule": false,
+    "continuous": false,
+    "deprecated": false,
+    "status": 1
+  },
+  {
+    "rule_key": "monthly_usage_collect",
+    "rule_name": "月流量历史采集",
+    "rule_value": "1",
+    "unit": "月",
+    "description": "平台级（全局唯一配置）：每月指定日期时间批量采集上月全月流量→历史表（移动25U03/电信UQ017），为月账单出账（每月5号 00:30）提供数据源。开始时间格式 日-时:分，如 3-00:05；执行开关=左列状态开关",
+    "sort_order": 13,
+    "start_time": "3-00:05",
+    "units": [
+      "月"
+    ],
+    "global_rule": true,
+    "continuous": false,
+    "deprecated": false,
+    "status": 1
+  },
+  {
+    "rule_key": "daily_usage_collect",
+    "rule_name": "日流量历史采集",
+    "rule_value": "1",
+    "unit": "天",
+    "description": "平台级（全局唯一配置）：每天指定时间批量采集昨日流量→历史表（移动25U01/电信UQ016），支持当月每日用量查询。开始时间格式 时:分，如 09:00；执行开关=左列状态开关",
+    "sort_order": 14,
+    "start_time": "09:00",
+    "units": [
+      "天"
+    ],
+    "global_rule": true,
+    "continuous": false,
+    "deprecated": false,
+    "status": 1
+  },
+  {
+    "rule_key": "carrier_frozen_check",
+    "rule_name": "运营商管理停机核查",
+    "rule_value": "1",
+    "unit": "周",
+    "description": "平台级（全局唯一配置）：每周指定星期时间全量核查「后付费在网卡」是否被运营商管理停机（移动 2C0095 单卡查询，逐卡并发）。结果写入卡号列表「管理停机」列，并作为月账单「排除整月管理停机」的唯一判据。开始时间格式 星期-时:分，1=周一…7=周日，如 3-12:00 = 每周三中午12点。★ 必须早于「后付费账单-每月自动出账」。执行开关=左列状态开关",
+    "sort_order": 15,
+    "start_time": "3-12:00",
+    "units": [
+      "周"
+    ],
+    "global_rule": true,
+    "continuous": false,
+    "deprecated": false,
+    "status": 1
+  },
+  {
+    "rule_key": "postpaid_bill_generate",
+    "rule_name": "后付费账单-每月自动出账",
+    "rule_value": "1",
+    "unit": "月",
+    "description": "平台级（全局唯一配置）：每月指定日期时间为所有后付费客户生成上月账单并自动扣款。开始时间格式 日-时:分，如 5-00:30 = 每月5号凌晨0点30分（商务5号上午拉客户账单）。★ 必须晚于「月流量历史采集」（超额计费要用上月用量）。执行开关=左列状态开关",
+    "sort_order": 16,
+    "start_time": "5-00:30",
+    "units": [
+      "月"
+    ],
+    "global_rule": true,
+    "continuous": false,
+    "deprecated": false,
+    "status": 1
+  }
+]

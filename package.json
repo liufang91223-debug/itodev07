@@ -1,0 +1,25 @@
+{
+  "name": "iot-platform",
+  "version": "2.0.0",
+  "private": true,
+  "scripts": {
+    "setup": "npm --prefix frontend ci",
+    "env:init": "node scripts/init-env.mjs",
+    "dev": "node scripts/run.mjs dev",
+    "dev:backend": "node scripts/run.mjs backend",
+    "dev:frontend": "node scripts/run.mjs frontend",
+    "build": "node scripts/run.mjs build",
+    "start:backend": "node scripts/run.mjs start",
+    "test:integration": "node scripts/run.mjs test",
+    "test:e2e": "node scripts/run.mjs e2e",
+    "migration:check": "node scripts/check-migration.mjs",
+    "db:check": "node scripts/check-database.mjs",
+    "paths:check": "node scripts/check-paths.mjs",
+    "release:check": "node scripts/check-migration.mjs --release",
+    "format:web": "npm --prefix frontend run format",
+    "format:check": "npm --prefix frontend run format:check"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

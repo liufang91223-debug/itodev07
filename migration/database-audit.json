@@ -1,0 +1,11 @@
+{
+  "checked_at": "2026-12-02T08:49:32.142Z",
+  "passed": true,
+  "legacy_business_tables": 102,
+  "tables": 108,
+  "columns": 1451,
+  "indexes": 396,
+  "foreign_keys": 96,
+  "missing_chinese_comments": 0,
+  "errors": []
+}

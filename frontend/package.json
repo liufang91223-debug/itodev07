@@ -1,0 +1,29 @@
+{
+  "name": "iot-platform-web",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "test:e2e": "playwright test",
+    "format": "prettier --write src tests *.ts *.json index.html",
+    "format:check": "prettier --check src tests *.ts *.json index.html"
+  },
+  "dependencies": {
+    "lucide-vue-next": "0.468.0",
+    "pinia": "3.0.4",
+    "vue": "3.5.46",
+    "vue-router": "4.6.4"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.61.0",
+    "@types/node": "22.19.0",
+    "@vitejs/plugin-vue": "5.2.4",
+    "prettier": "3.5.3",
+    "typescript": "5.9.3",
+    "vite": "6.4.6",
+    "vue-tsc": "3.1.8"
+  }
+}

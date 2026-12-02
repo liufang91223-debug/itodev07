@@ -1,0 +1,799 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
+import {
+  Package,
+  Plus,
+  Search,
+  ShoppingCart,
+  MapPin,
+  RefreshCw,
+} from "lucide-vue-next";
+import { ApiError, money, request, type Row } from "../api/http";
+import { useSession } from "../stores/session";
+import { resources } from "../resources";
+import Modal from "../components/Modal.vue";
+import DeleteConfirmation from "../components/DeleteConfirmation.vue";
+
+const session = useSession(),
+  route = useRoute();
+const key = String(route.params.resource),
+  config = resources[key]!;
+const rows = ref<Row[]>([]),
+  addresses = ref<Row[]>([]),
+  total = ref(0),
+  page = ref(1),
+  keyword = ref("");
+const busy = ref(false),
+  saving = ref(false),
+  error = ref(""),
+  notice = ref(""),
+  formError = ref("");
+const quote = ref<Row | null>(null),
+  quoteError = ref("");
+const finance = computed(() => Number(session.user?.agent_level) === 1);
+const accessible = computed(() => session.actor === "client");
+const product = ref<Row | null>(null),
+  model = ref<Row>({}),
+  editing = ref(false),
+  editId = ref<number | null>(null);
+const sizes = computed<string[]>(
+  () => product.value?.materials?.[model.value.card_material] || [],
+);
+watch(
+  () => model.value.card_material,
+  () => {
+    if (product.value && !sizes.value.includes(model.value.card_size))
+      model.value.card_size = sizes.value[0];
+  },
+);
+let version = 0;
+onBeforeUnmount(() => {
+  version++;
+});
+const pendingKey = `iot_checkout_${session.user?.id}`;
+const pending = ref<Row | null>(null);
+try {
+  const stored = JSON.parse(sessionStorage.getItem(pendingKey) || "null");
+  if (
+    stored &&
+    /^[a-zA-Z0-9_-]{16,64}$/.test(stored.idempotency_key) &&
+    ["自提", "商家邮寄"].includes(stored.delivery_method) &&
+    [0, 1].includes(stored.auto_deduct) &&
+    (stored.remark === null || typeof stored.remark === "string") &&
+    (stored.delivery_address_id === null ||
+      Number.isSafeInteger(stored.delivery_address_id))
+  )
+    pending.value = stored;
+} catch {
+  /* Ignore invalid local recovery data. */
+}
+const checkoutOpen = ref(false),
+  checkout = ref<Row>({
+    delivery_method: "商家邮寄",
+    delivery_address_id: null,
+    auto_deduct: 1,
+    remark: "",
+  });
+
+async function load() {
+  if (!accessible.value) return;
+  const current = ++version;
+  busy.value = true;
+  error.value = "";
+  try {
+    const query = new URLSearchParams({
+      page: String(page.value),
+      size: "12",
+      keyword: keyword.value.trim(),
+    });
+    const result = await request(
+      key === "products" ? `/products?${query}` : `/${key}`,
+    );
+    if (current !== version) return;
+    rows.value =
+      key === "products" ? result.items : (result.data as unknown as Row[]);
+    total.value = key === "products" ? result.total : rows.value.length;
+    if (key === "shopping-cart" && finance.value) {
+      quote.value = null;
+      quoteError.value = "";
+      const [preview, delivery] = await Promise.allSettled([
+        request("/shopping-cart/quote"),
+        request<Row[]>("/addresses"),
+      ]);
+      if (current !== version) return;
+      if (preview.status === "fulfilled") quote.value = preview.value.data;
+      else
+        quoteError.value =
+          preview.reason instanceof Error
+            ? preview.reason.message
+            : "无法取得结算金额";
+      if (delivery.status === "fulfilled")
+        addresses.value = delivery.value.data;
+      else quoteError.value ||= "收货地址加载失败，请刷新后再试";
+    }
+  } catch (e) {
+    if (current === version) error.value = (e as Error).message;
+  } finally {
+    if (current === version) busy.value = false;
+  }
+}
+async function chooseProduct(row: Row) {
+  formError.value = "";
+  error.value = "";
+  try {
+    const result = await request(`/products/${row.id}`);
+    product.value = result.data;
+    model.value = {
+      agent_product_id: row.id,
+      quantity: 1,
+      period_count: 1,
+      card_material: "普通插拔卡",
+      card_size: "标准卡",
+      sharing_type: result.data.sharing_type || "non_shared",
+      agent_pool_id: null,
+      remark: "",
+    };
+  } catch (e) {
+    error.value = (e as Error).message;
+  }
+}
+function editRow(row?: Row) {
+  editId.value = row?.id || null;
+  formError.value = "";
+  model.value =
+    key === "addresses"
+      ? {
+          receiver_name: row?.receiver_name || "",
+          phone: row?.phone || "",
+          region: row?.region || "",
+          zipcode: row?.zipcode || "",
+          detail_address: row?.detail_address || "",
+          is_default: row?.is_default ? 1 : 0,
+        }
+      : { quantity: row?.quantity || 1, period_count: row?.period_count || 1 };
+  editing.value = true;
+}
+async function save() {
+  saving.value = true;
+  formError.value = "";
+  try {
+    const body = { ...model.value };
+    if (product.value) {
+      if (body.sharing_type !== "shared") body.agent_pool_id = null;
+      else if (body.agent_pool_id !== null && body.agent_pool_id !== "")
+        body.agent_pool_id = Number(body.agent_pool_id);
+    }
+    await request(
+      product.value
+        ? "/shopping-cart"
+        : `/${key}${editId.value ? `/${editId.value}` : ""}`,
+      {
+        method: product.value || !editId.value ? "POST" : "PUT",
+        body: JSON.stringify(body),
+      },
+    );
+    notice.value = product.value
+      ? "已加入购物车，可以继续选购或前往结算。"
+      : "已保存";
+    product.value = null;
+    editing.value = false;
+    await load();
+  } catch (e) {
+    formError.value = (e as Error).message;
+  } finally {
+    saving.value = false;
+  }
+}
+const deleting = ref<Row | null>(null);
+const deletionMessage = computed(() => {
+  const row = deleting.value;
+  if (!row) return "";
+  return key === "addresses"
+    ? `确认删除收货地址「${row.receiver_name} · ${row.region || ""} ${row.detail_address || ""}」？已被订单引用的地址无法删除。`
+    : `确认从购物车删除套餐「${row.product_name || row.name || row.id}」？`;
+});
+async function remove() {
+  if (!deleting.value || saving.value) return;
+  saving.value = true;
+  formError.value = "";
+  try {
+    await request(`/${key}/${deleting.value.id}`, { method: "DELETE" });
+    deleting.value = null;
+    notice.value = "已删除";
+    await load();
+  } catch (e) {
+    formError.value = (e as Error).message;
+  } finally {
+    saving.value = false;
+  }
+}
+function openCheckout() {
+  formError.value = "";
+  checkout.value = pending.value
+    ? { ...pending.value }
+    : {
+        delivery_method: "商家邮寄",
+        delivery_address_id:
+          addresses.value.find((a) => a.is_default)?.id ||
+          addresses.value[0]?.id ||
+          null,
+        auto_deduct: 1,
+        remark: "",
+      };
+  checkoutOpen.value = true;
+}
+async function submitCheckout() {
+  saving.value = true;
+  formError.value = "";
+  try {
+    if (!pending.value) {
+      const bytes = crypto.getRandomValues(new Uint8Array(24));
+      const id = Array.from(bytes, (n) => n.toString(16).padStart(2, "0")).join(
+        "",
+      );
+      const payload = {
+        ...checkout.value,
+        idempotency_key: id,
+        delivery_address_id:
+          checkout.value.delivery_method === "自提"
+            ? null
+            : checkout.value.delivery_address_id || null,
+        remark: checkout.value.remark.trim() || null,
+      };
+      // Persist before sending: retry uses precisely the same request after a lost response.
+      sessionStorage.setItem(pendingKey, JSON.stringify(payload));
+      pending.value = payload;
+    }
+    const result = await request("/orders/checkout", {
+      method: "POST",
+      body: JSON.stringify(pending.value),
+    });
+    sessionStorage.removeItem(pendingKey);
+    pending.value = null;
+    checkoutOpen.value = false;
+    notice.value = `${result.data.idempotent ? "已核对上次订单" : "下单成功"}：${result.data.order_no}。可前往采购订单查看详情。`;
+    await load();
+  } catch (e) {
+    if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
+      sessionStorage.removeItem(pendingKey);
+      pending.value = null;
+    }
+    formError.value =
+      (e as Error).message +
+      (pending.value
+        ? " 请使用“核对上次下单”重试，系统会避免重复创建订单。"
+        : "");
+  } finally {
+    saving.value = false;
+  }
+}
+onMounted(load);
+</script>
+
+<template>
+  <section class="purchase-page">
+    <div class="page-heading">
+      <div>
+        <span class="eyebrow">{{ config.group }}</span>
+        <h1>{{ config.title }}<span class="heading-dot">.</span></h1>
+        <p>{{ config.subtitle }}</p>
+      </div>
+      <div class="heading-actions">
+        <RouterLink
+          v-if="key === 'products'"
+          class="button primary"
+          to="/client/shopping-cart"
+          ><ShoppingCart :size="17" />查看购物车</RouterLink
+        ><button
+          v-if="key === 'addresses'"
+          class="button primary"
+          @click="editRow()"
+        >
+          <Plus :size="17" />新增地址</button
+        ><button class="button" :disabled="busy" @click="load">
+          <RefreshCw :size="16" />刷新
+        </button>
+      </div>
+    </div>
+    <div v-if="!accessible" class="panel empty-state">
+      请使用客户账号访问此页面。
+    </div>
+    <template v-else>
+      <div v-if="error" class="alert error" role="alert">{{ error }}</div>
+      <div v-if="notice" class="alert success" role="status">
+        {{ notice
+        }}<RouterLink v-if="key === 'shopping-cart'" to="/client/orders"
+          >查看订单</RouterLink
+        >
+      </div>
+      <div
+        v-if="pending && key === 'shopping-cart'"
+        class="alert"
+        role="status"
+      >
+        有一笔下单请求需要核对。核对完成后可继续修改购物车。<button
+          class="button primary"
+          :disabled="busy"
+          @click="openCheckout"
+        >
+          核对上次下单
+        </button>
+      </div>
+      <form
+        v-if="key === 'products'"
+        class="panel table-toolbar"
+        @submit.prevent="
+          page = 1;
+          load();
+        "
+      >
+        <div class="table-title">
+          <span class="live-dot" />
+          <h2>为你的设备选择套餐</h2>
+          <span class="count-tag">{{ total }} 款</span>
+        </div>
+        <div class="search-bar">
+          <div class="search-input">
+            <Search :size="17" /><input
+              v-model="keyword"
+              maxlength="100"
+              aria-label="搜索套餐名称"
+              placeholder="搜索套餐名称…"
+            />
+          </div>
+          <button class="button" :disabled="busy">查询</button>
+        </div>
+      </form>
+      <div v-if="busy" class="panel empty-state">正在加载…</div>
+      <div v-else-if="!rows.length" class="panel empty-state">
+        <component
+          :is="key === 'addresses' ? MapPin : Package"
+          :size="38"
+        /><strong>{{
+          key === "products"
+            ? "暂时没有可采购套餐"
+            : key === "shopping-cart"
+              ? "购物车还是空的"
+              : "还没有收货地址"
+        }}</strong
+        ><span>{{
+          key === "products"
+            ? "请联系管理员配置客户套餐与价格。"
+            : key === "shopping-cart"
+              ? "选好套餐后，在这里统一结算。"
+              : "添加常用地址，让配送更方便。"
+        }}</span
+        ><RouterLink
+          v-if="key === 'shopping-cart'"
+          class="button primary"
+          to="/client/products"
+          >去选购套餐</RouterLink
+        >
+      </div>
+      <div v-else-if="key === 'products'" class="product-grid">
+        <article v-for="row in rows" :key="row.id" class="panel product-card">
+          <div class="product-card-top">
+            <span class="product-symbol"><Package :size="25" /></span
+            ><span class="badge positive">{{ row.carrier_type }}</span>
+          </div>
+          <h2>{{ row.name }}</h2>
+          <p>
+            {{ row.package_capacity }} {{ row.capacity_unit }} ·
+            {{ row.user_business_type }}
+          </p>
+          <div class="product-meta">
+            <span>{{
+              row.billing_mode === "after_pay" ? "后付费" : "预付费"
+            }}</span
+            ><span>{{
+              row.sharing_type === "shared" ? "流量共享" : "独立套餐"
+            }}</span>
+          </div>
+          <button class="button primary" @click="chooseProduct(row)">
+            <Plus :size="17" />选规格与采购数量
+          </button>
+        </article>
+      </div>
+      <div v-else-if="key === 'addresses'" class="product-grid">
+        <article
+          v-for="row in rows"
+          :key="row.id"
+          class="panel product-card address-card"
+        >
+          <div class="product-card-top">
+            <h2>{{ row.receiver_name }}</h2>
+            <span v-if="row.is_default" class="badge positive">默认地址</span>
+          </div>
+          <strong>{{ row.phone }}</strong>
+          <p>{{ row.region }} {{ row.detail_address }}</p>
+          <p v-if="row.zipcode">邮编 {{ row.zipcode }}</p>
+          <div class="row-actions">
+            <button class="text-button" @click="editRow(row)">编辑</button
+            ><button
+              class="text-button danger-text"
+              @click="
+                deleting = row;
+                formError = '';
+              "
+            >
+              删除
+            </button>
+          </div>
+        </article>
+      </div>
+      <template v-else
+        ><section class="panel data-panel">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>套餐与卡片规格</th>
+                  <th>数量</th>
+                  <th>周期</th>
+                  <th>套餐价格快照</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in rows" :key="row.id">
+                  <td>
+                    <strong>{{ row.product_name }}</strong
+                    ><small class="cell-subtext"
+                      >{{ row.card_material }} · {{ row.card_size }}</small
+                    >
+                  </td>
+                  <td>{{ row.quantity }}</td>
+                  <td>
+                    {{
+                      row.billing_mode === "after_pay"
+                        ? "后付费"
+                        : row.period_count
+                    }}
+                  </td>
+                  <td class="amount">¥{{ money(row.unit_price) }}</td>
+                  <td>
+                    <div class="row-actions">
+                      <button
+                        class="text-button"
+                        :disabled="!!pending"
+                        @click="editRow(row)"
+                      >
+                        修改</button
+                      ><button
+                        class="text-button danger-text"
+                        :disabled="!!pending"
+                        @click="
+                          deleting = row;
+                          formError = '';
+                        "
+                      >
+                        移除
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <section v-if="finance" class="panel checkout-summary">
+          <div>
+            <h2>结算明细</h2>
+            <p>价格包含套餐费、卡板费与功能费，金额以服务端结算为准。</p>
+          </div>
+          <div v-if="quoteError" class="alert error" role="alert">
+            {{ quoteError }}
+          </div>
+          <div v-if="quote" class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>套餐</th>
+                  <th>套餐费</th>
+                  <th>卡板费</th>
+                  <th>功能费</th>
+                  <th>小计</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="item in quote.items" :key="item.cart_id">
+                  <td>{{ item.product_name }}</td>
+                  <td>¥{{ money(item.package_fee) }}</td>
+                  <td>¥{{ money(item.card_fee) }}</td>
+                  <td>¥{{ money(item.function_fee_total) }}</td>
+                  <td class="amount">¥{{ money(item.subtotal) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="checkout-total">
+            <span
+              >共 {{ quote?.total_quantity || 0 }} 张卡
+              <strong>¥{{ money(quote?.total_amount) }}</strong></span
+            ><button
+              class="button primary"
+              :disabled="busy || (!pending && (!quote || !!quoteError))"
+              @click="openCheckout"
+            >
+              {{ pending ? "核对上次下单" : "确认采购" }}
+            </button>
+          </div>
+          <p v-if="quote">
+            {{
+              quote.postpaid
+                ? "后付费订单在此阶段不冻结套餐资金，后续按账单支付。"
+                : "预付费订单提交后会冻结相应可用资金，撤回时解冻本订单资金。"
+            }}
+          </p>
+        </section>
+        <div v-else class="alert">
+          当前账号无独立财务结算权限，请由一级客户完成采购。
+        </div>
+      </template>
+      <div v-if="key === 'products' && total > 12" class="pagination">
+        <button
+          class="button"
+          :disabled="page <= 1 || busy"
+          @click="
+            page--;
+            load();
+          "
+        >
+          上一页</button
+        ><span>第 {{ page }} 页</span
+        ><button
+          class="button"
+          :disabled="page * 12 >= total || busy"
+          @click="
+            page++;
+            load();
+          "
+        >
+          下一页
+        </button>
+      </div>
+    </template>
+    <Modal
+      :open="!!product || editing"
+      :title="
+        product
+          ? `采购 · ${product.name}`
+          : key === 'addresses'
+            ? `${editId ? '编辑' : '新增'}收货地址`
+            : '调整采购数量'
+      "
+      :busy="saving"
+      wide
+      @close="
+        product = null;
+        editing = false;
+      "
+    >
+      <form @submit.prevent="save">
+        <div v-if="product" class="alert">
+          套餐价格快照 ¥{{ money(product.unit_price) }}；功能费 ¥{{
+            money(product.function_fee)
+          }}。卡板费用在结算明细中列出。
+        </div>
+        <div class="form-grid">
+          <template v-if="key === 'addresses'"
+            ><label class="field"
+              ><span>收件人 *</span
+              ><input
+                v-model="model.receiver_name"
+                required
+                maxlength="100"
+                :disabled="saving" /></label
+            ><label class="field"
+              ><span>联系电话 *</span
+              ><input
+                v-model="model.phone"
+                required
+                maxlength="20"
+                :disabled="saving" /></label
+            ><label class="field"
+              ><span>所在地区 *</span
+              ><input
+                v-model="model.region"
+                required
+                maxlength="200"
+                placeholder="省 / 市 / 区"
+                :disabled="saving" /></label
+            ><label class="field"
+              ><span>邮政编码</span
+              ><input
+                v-model="model.zipcode"
+                maxlength="20"
+                :disabled="saving" /></label
+            ><label class="field full-width"
+              ><span>详细地址 *</span
+              ><textarea
+                v-model="model.detail_address"
+                required
+                maxlength="500"
+                rows="3"
+                :disabled="saving"
+              /></label
+            ><label class="field"
+              ><span>默认地址</span
+              ><select v-model="model.is_default" :disabled="saving">
+                <option :value="0">否</option>
+                <option :value="1">是</option>
+              </select></label
+            ></template
+          >
+          <template v-else
+            ><label class="field"
+              ><span>采购数量 *</span
+              ><input
+                v-model.number="model.quantity"
+                type="number"
+                min="1"
+                max="999999"
+                step="1"
+                required
+                :disabled="saving" /></label
+            ><label class="field"
+              ><span>采购周期数 *</span
+              ><input
+                v-model.number="model.period_count"
+                type="number"
+                min="1"
+                max="999"
+                step="1"
+                required
+                :disabled="saving || product?.billing_mode === 'after_pay'"
+              /><small v-if="product?.billing_mode === 'after_pay'"
+                >后付费自然月套餐固定为1。</small
+              ></label
+            ><template v-if="product"
+              ><label class="field"
+                ><span>卡片材质 *</span
+                ><select v-model="model.card_material" :disabled="saving">
+                  <option
+                    v-for="(_, material) in product.materials"
+                    :key="material"
+                    :value="material"
+                  >
+                    {{ material }}
+                  </option>
+                </select></label
+              ><label class="field"
+                ><span>卡片尺寸 *</span
+                ><select v-model="model.card_size" :disabled="saving">
+                  <option v-for="size in sizes" :key="size">{{ size }}</option>
+                </select></label
+              ><label class="field"
+                ><span>共享类型 *</span
+                ><select
+                  v-model="model.sharing_type"
+                  :disabled="saving || product.sharing_type === 'shared'"
+                >
+                  <option value="non_shared">独立卡片</option>
+                  <option value="shared">流量共享</option>
+                </select></label
+              ><label v-if="model.sharing_type === 'shared'" class="field"
+                ><span>客户流量池编号 *</span
+                ><input
+                  v-model="model.agent_pool_id"
+                  type="number"
+                  min="1"
+                  step="1"
+                  required
+                  :disabled="saving" /></label
+              ><label class="field full-width"
+                ><span>备注</span
+                ><textarea
+                  v-model="model.remark"
+                  maxlength="200"
+                  rows="3"
+                  :disabled="saving"
+                /></label></template
+          ></template>
+        </div>
+        <div v-if="formError" class="alert error" role="alert">
+          {{ formError }}
+        </div>
+        <div class="form-actions">
+          <button
+            type="button"
+            class="button"
+            :disabled="saving"
+            @click="
+              product = null;
+              editing = false;
+            "
+          >
+            取消</button
+          ><button class="button primary" :disabled="saving">
+            {{ saving ? "正在保存…" : product ? "加入购物车" : "保存" }}
+          </button>
+        </div>
+      </form>
+    </Modal>
+    <DeleteConfirmation
+      :open="!!deleting"
+      :message="deletionMessage"
+      :busy="saving"
+      :error="formError"
+      @close="deleting = null"
+      @confirm="remove"
+    />
+    <Modal
+      :open="checkoutOpen"
+      :title="pending ? '核对上次下单' : '确认采购订单'"
+      :busy="saving"
+      @close="checkoutOpen = false"
+      ><form @submit.prevent="submitCheckout">
+        <p>
+          {{
+            pending
+              ? "将核对上次请求的结果，已成功的订单不会重复创建。"
+              : "提交后生成待审核订单，请确认配送信息。"
+          }}
+        </p>
+        <div class="form-grid single">
+          <label class="field"
+            ><span>配送方式 *</span
+            ><select
+              v-model="checkout.delivery_method"
+              :disabled="saving || !!pending"
+            >
+              <option>商家邮寄</option>
+              <option>自提</option>
+            </select></label
+          ><label v-if="checkout.delivery_method === '商家邮寄'" class="field"
+            ><span>收货地址 *</span
+            ><select
+              v-model="checkout.delivery_address_id"
+              required
+              :disabled="saving || !!pending"
+            >
+              <option :value="null" disabled>请选择收货地址</option>
+              <option v-for="a in addresses" :key="a.id" :value="a.id">
+                {{ a.receiver_name }} · {{ a.region }} {{ a.detail_address }}
+              </option></select
+            ><RouterLink
+              v-if="!addresses.length && !pending"
+              to="/client/addresses"
+              >先添加收货地址</RouterLink
+            ></label
+          ><label class="field"
+            ><span>自动扣款</span
+            ><select
+              v-model="checkout.auto_deduct"
+              :disabled="saving || !!pending"
+            >
+              <option :value="1">允许订单后续按规则自动扣款</option>
+              <option :value="0">关闭</option>
+            </select></label
+          ><label class="field"
+            ><span>订单备注</span
+            ><textarea
+              v-model="checkout.remark"
+              maxlength="500"
+              rows="3"
+              :disabled="saving || !!pending"
+            />
+          </label>
+        </div>
+        <div v-if="formError" class="alert error" role="alert">
+          {{ formError }}
+        </div>
+        <div class="form-actions">
+          <button
+            type="button"
+            class="button"
+            :disabled="saving"
+            @click="checkoutOpen = false"
+          >
+            稍后处理</button
+          ><button class="button primary" :disabled="saving">
+            {{ saving ? "正在处理…" : pending ? "核对上次下单" : "提交订单" }}
+          </button>
+        </div>
+      </form></Modal
+    >
+  </section>
+</template>

@@ -1,0 +1,43 @@
+server:
+  port: ${SERVER_PORT:8080}
+  error:
+    include-message: never
+spring:
+  application:
+    name: iot-platform
+  datasource:
+    url: ${DB_URL:jdbc:mysql://127.0.0.1:3306/iot_platform?connectionTimeZone=%2B08:00&forceConnectionTimeZoneToSession=true}
+    username: ${DB_USERNAME:iot}
+    password: ${DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:12}
+      transaction-isolation: TRANSACTION_READ_COMMITTED
+  flyway:
+    enabled: true
+    clean-disabled: true
+    baseline-on-migrate: false
+  jackson:
+    time-zone: Asia/Shanghai
+    date-format: yyyy-MM-dd HH:mm:ss
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 20MB
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+app:
+  jwt-secret: ${JWT_SECRET:}
+  bootstrap:
+    enabled: ${BOOTSTRAP_ENABLED:false}
+    account: ${BOOTSTRAP_ACCOUNT:admin}
+    password: ${BOOTSTRAP_PASSWORD:}
+debug: false
+logging:
+  level:
+    root: INFO

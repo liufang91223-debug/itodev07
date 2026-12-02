@@ -1,0 +1,235 @@
+package cn.iot.platform.inventory;
+
+import cn.iot.platform.common.*;
+import cn.iot.platform.identity.Actor;
+import java.time.LocalDate;
+import java.util.*;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class CardTransfers {
+  private final Db db;
+  private final Audit audit;
+  private static final Set<String> TYPES = Set.of("transfer", "revert", "transfer_again");
+
+  public CardTransfers(Db db, Audit audit) {
+    this.db = db;
+    this.audit = audit;
+  }
+
+  public Map<String, Object> list(
+      Actor actor,
+      int page,
+      int size,
+      String keyword,
+      String iccid,
+      String type,
+      String operator,
+      LocalDate fromDate,
+      LocalDate toDate) {
+    if (actor.admin()) actor.require("card-transfers", "view");
+    else actor.requireClient();
+    var args = new HashMap<String, Object>();
+    String from = "FROM card_transfer_records r WHERE 1=1";
+    if (!actor.admin()) {
+      from +=
+          " AND r.operator_agent_id IN (SELECT a.id FROM agents a JOIN agents me ON me.id=:me WHERE"
+              + " a.deleted_at IS NULL AND (a.id=me.id OR a.path LIKE CONCAT(me.path,'/%')))";
+      args.put("me", actor.id());
+    }
+    if (keyword != null && !keyword.isBlank()) {
+      if (keyword.length() > 200) throw Api.bad("关键词过长");
+      from +=
+          " AND CONCAT_WS(' ',r.iccid,r.batch_no,r.from_agent_name,r.to_agent_name,r.operator_name)"
+              + " LIKE :keyword";
+      args.put("keyword", "%" + keyword.trim() + "%");
+    }
+    if (iccid != null && !iccid.isBlank()) {
+      if (iccid.length() > 50) throw Api.bad("卡号过长");
+      from += " AND r.iccid LIKE :iccid";
+      args.put("iccid", "%" + iccid.trim() + "%");
+    }
+    if (type != null && !type.isBlank()) {
+      if (!TYPES.contains(type)) throw Api.bad("划拨类型不正确");
+      from += " AND r.transfer_type=:type";
+      args.put("type", type);
+    }
+    if (operator != null && !operator.isBlank()) {
+      if (operator.length() > 64) throw Api.bad("操作人名称过长");
+      from += " AND r.operator_name LIKE :operator";
+      args.put("operator", "%" + operator.trim() + "%");
+    }
+    if (fromDate != null) {
+      from += " AND r.created_at>=:start";
+      args.put("start", fromDate);
+    }
+    if (toDate != null) {
+      from += " AND r.created_at<:end";
+      args.put("end", toDate.plusDays(1));
+    }
+    if (fromDate != null && toDate != null && fromDate.isAfter(toDate))
+      throw Api.bad("起始日期不能晚于结束日期");
+    return db.paginate(
+        from,
+        "r.id,r.batch_no,r.iccid,r.card_id,r.from_agent_id,r.from_agent_name,r.to_agent_id,r.to_agent_name,r.operator_agent_id,r.operator_name,r.transfer_type,CASE"
+            + " r.transfer_type WHEN 'transfer' THEN '划拨' WHEN 'revert' THEN '回退' ELSE '转划拨' END"
+            + " transfer_type_display,r.deep_confirm,r.remark,r.created_at",
+        "r.id DESC",
+        args,
+        page,
+        size);
+  }
+
+  @Transactional
+  public Map<String, Object> transfer(Actor actor, Map<String, Object> body) {
+    actor.requireClient();
+    Values.only(
+        body, Set.of("iccids", "transfer_type", "target_agent_id", "deep_confirm", "remark"));
+    String type = Values.text(body, "transfer_type", 20, true);
+    if (!TYPES.contains(type)) throw Api.bad("划拨类型不正确");
+    if (!(body.get("iccids") instanceof List<?> raw) || raw.isEmpty() || raw.size() > 5000)
+      throw Api.bad("每次请提交1至5000个卡号");
+    var identifiers = new LinkedHashSet<String>();
+    for (Object item : raw) {
+      if (!(item instanceof String value) || !value.trim().matches("[0-9A-Za-z_-]{1,50}"))
+        throw Api.bad("卡号必须为1至50位字母、数字、下划线或短横线");
+      identifiers.add(value.trim());
+    }
+    if (body.containsKey("deep_confirm") && !(body.get("deep_confirm") instanceof Boolean))
+      throw Api.bad("deep_confirm 必须为布尔值");
+    boolean confirmed = Boolean.TRUE.equals(body.get("deep_confirm"));
+    String remark = Values.text(body, "remark", 256, false);
+
+    // Hold hierarchy rows while checking the target and writing both card representations.
+    var units =
+        db.rows(
+            "SELECT a.id,a.name,a.parent_id,a.agent_level,a.status FROM agents a JOIN agents me ON"
+                + " me.id=:me WHERE me.deleted_at IS NULL AND me.status=1 AND a.deleted_at IS NULL"
+                + " AND (a.id=me.id OR a.path LIKE CONCAT(me.path,'/%')) ORDER BY a.id FOR SHARE",
+            Map.of("me", actor.id()));
+    var byId = new HashMap<Long, Map<String, Object>>();
+    for (var unit : units) byId.put(Values.id(unit, "id"), unit);
+    if (!byId.containsKey(actor.id())) throw Api.denied();
+    Map<String, Object> target = null;
+    if (!type.equals("revert")) {
+      long targetId =
+          Values.integer(body.get("target_agent_id"), "target_agent_id", 1, Long.MAX_VALUE);
+      target = byId.get(targetId);
+      if (target == null
+          || target.get("parent_id") == null
+          || Values.id(target, "parent_id") != actor.id()
+          || Values.id(target, "status") != 1) throw Api.denied();
+    }
+
+    var args = new HashMap<String, Object>();
+    args.put("identifiers", identifiers);
+    args.put("units", byId.keySet());
+    args.put("me", actor.id());
+    var rows =
+        db.rows(
+            "SELECT c.id,c.iccid,c.msisdn,c.imsi,c.agent_id,c.current_holder_agent_id FROM"
+                + " agent_sim_cards c WHERE (c.agent_id=:me OR c.current_holder_agent_id IN"
+                + " (:units)) AND NOT EXISTS (SELECT 1 FROM cards d WHERE d.iccid=c.iccid AND"
+                + " d.deleted_at IS NOT NULL) AND (c.iccid IN (:identifiers) OR c.msisdn IN"
+                + " (:identifiers) OR c.imsi IN (:identifiers)) ORDER BY c.id FOR UPDATE",
+            args);
+    var resolved = new LinkedHashMap<String, Map<String, Object>>();
+    // Exact ICCID wins over phone, which wins over IMSI. Ambiguous phones never pick an arbitrary
+    // card.
+    for (String identifier : identifiers) {
+      List<Map<String, Object>> matches = List.of();
+      for (String field : List.of("iccid", "msisdn", "imsi")) {
+        matches = rows.stream().filter(r -> identifier.equals(r.get(field))).toList();
+        if (!matches.isEmpty()) break;
+      }
+      if (matches.isEmpty()) throw Api.missing();
+      if (matches.size() > 1) throw Api.conflict("号码对应多张卡，请改用ICCID后重试");
+      var card = matches.getFirst();
+      resolved.put(card.get("iccid").toString(), card);
+    }
+    var deepCards = new ArrayList<String>();
+    for (var card : resolved.values()) {
+      Long holder =
+          card.get("current_holder_agent_id") == null
+              ? null
+              : Values.id(card, "current_holder_agent_id");
+      if (type.equals("transfer")) {
+        if (holder != null && holder != actor.id()) throw Api.conflict("部分卡片不在当前单位，请刷新后重新选择");
+      } else {
+        if (holder == null || holder == actor.id() || !byId.containsKey(holder))
+          throw Api.conflict("回退或转划拨的卡片必须由下级持有");
+        var unit = byId.get(holder);
+        if (unit.get("parent_id") == null || Values.id(unit, "parent_id") != actor.id())
+          deepCards.add(card.get("iccid").toString());
+        if (target != null && holder == Values.id(target, "id"))
+          throw Api.conflict("目标单位已持有部分卡片，无需重复划拨");
+      }
+    }
+    if (!deepCards.isEmpty() && !confirmed)
+      return Map.of(
+          "need_confirm",
+          true,
+          "confirm_cards",
+          deepCards,
+          "message",
+          deepCards.size() + "张卡已划拨到次次级单位，继续后将从原持有单位收回，请再次确认。");
+
+    var mainCards =
+        db.rows(
+            "SELECT id,iccid,agent_id,current_holder_agent_id FROM cards WHERE iccid IN (:iccids)"
+                + " AND deleted_at IS NULL ORDER BY id FOR UPDATE",
+            Map.of("iccids", resolved.keySet()));
+    var mainByIccid = new HashMap<String, Map<String, Object>>();
+    for (var main : mainCards) mainByIccid.put(main.get("iccid").toString(), main);
+    String batch = "CT" + UUID.randomUUID().toString().replace("-", "");
+    for (var entry : resolved.entrySet()) {
+      var card = entry.getValue();
+      var main = mainByIccid.get(entry.getKey());
+      if (main != null
+          && (!Objects.equals(
+                  main.get("current_holder_agent_id"), card.get("current_holder_agent_id"))
+              || !Objects.equals(main.get("agent_id"), card.get("agent_id"))))
+        throw Api.conflict("卡片持有信息不一致，请联系管理员核对");
+      long owner = Values.id(card, "agent_id");
+      // A level-two unit reverts to itself, rather than making the card invisible by clearing its
+      // holder.
+      Long newHolder;
+      if (type.equals("revert")) newHolder = owner == actor.id() ? null : Long.valueOf(actor.id());
+      else newHolder = Values.id(target, "id");
+      var update = new HashMap<String, Object>();
+      update.put("holder", newHolder);
+      update.put("id", card.get("id"));
+      db.update(
+          "UPDATE agent_sim_cards SET current_holder_agent_id=:holder,updated_at=NOW(6) WHERE"
+              + " id=:id",
+          update);
+      if (main != null) {
+        update.put("id", main.get("id"));
+        db.update(
+            "UPDATE cards SET current_holder_agent_id=:holder,updated_at=NOW(6) WHERE id=:id",
+            update);
+      }
+      var record = new LinkedHashMap<String, Object>();
+      record.put("batch_no", batch);
+      record.put("iccid", entry.getKey());
+      record.put("card_id", main == null ? null : main.get("id"));
+      record.put("from_agent_id", card.get("current_holder_agent_id"));
+      var old =
+          card.get("current_holder_agent_id") == null
+              ? null
+              : byId.get(Values.id(card, "current_holder_agent_id"));
+      record.put("from_agent_name", old == null ? null : old.get("name"));
+      record.put("to_agent_id", newHolder);
+      record.put("to_agent_name", newHolder == null ? null : byId.get(newHolder).get("name"));
+      record.put("operator_agent_id", actor.id());
+      record.put("operator_name", actor.name());
+      record.put("transfer_type", type);
+      record.put("deep_confirm", deepCards.contains(entry.getKey()) ? 1 : 0);
+      record.put("remark", remark);
+      long recordId = db.insert("card_transfer_records", record);
+      audit.record(actor, type, "card_transfer_records", recordId);
+    }
+    return Map.of("need_confirm", false, "success_count", resolved.size(), "batch_no", batch);
+  }
+}

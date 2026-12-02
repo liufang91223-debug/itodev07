@@ -1,0 +1,29 @@
+{
+  "source_name": "民政部国家地名信息库",
+  "source_url": "https://dmfw.mca.gov.cn/9095/xzqh/getList",
+  "parameters": {
+    "maxLevel": 2,
+    "year": "未指定，接口最新年版"
+  },
+  "retrieved_on": "2026-11-30",
+  "source_version_year": "接口未返回年份，不将采集年宣称为数据版本年",
+  "source_sha256": "156e52b360008c3197d58e61d68a82c872ee5af533727a1c245758bc5b649145",
+  "source_counts": {
+    "province": 34,
+    "prefecture": 333,
+    "county": 2847
+  },
+  "normalized_counts": {
+    "province": 34,
+    "city_dropdown": 341,
+    "county": 2847,
+    "total": 3222
+  },
+  "virtual_nodes": 9,
+  "limitations": [
+    "港澳台仅返回省级节点，无下级数据；台湾省接口未提供代码，采用明确的本地占位编码TW-pending。",
+    "东莞、中山、嘉峪关等未设区县的地级市保留市级终点，不将乡镇混为区县。",
+    "虚拟联动节点仅为表单分组，不作为真实行政区划。"
+  ],
+  "migration": "V11__latest_administrative_regions.sql"
+}
