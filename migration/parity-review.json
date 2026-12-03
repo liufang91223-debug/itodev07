@@ -1,0 +1,234 @@
+{
+  "admin_page_map": {
+    "/": "dashboard",
+    "/sim_cards": "cards",
+    "/inventory_batches": "sim-card-inventories",
+    "/agents/:id": "agents",
+    "/agents/:id/info": "agents",
+    "/agents/:id/setting": "agents",
+    "/agents/:id/agent-products": "agent-products",
+    "/carrier_accounts/:id/info": "carrier-accounts",
+    "/agent_purchase_orders": "orders",
+    "/account_recharge": "recharge-orders",
+    "/businesses": "business-persons",
+    "/user_management": "admin-users",
+    "/operation_logs": "audit-events",
+    "/batch_operation_records": "async-tasks",
+    "/batch_operation_records/:id/info": "async-tasks",
+    "/wallets/:walletId": "wallets",
+    "/monthly_revenues/credit_record": "wallets",
+    "/agents/:id#packages": "agent-products",
+    "/agents/:id#cards": "cards",
+    "/agents/:id#finance": "wallets",
+    "/agents/:id#purchase_orders": "orders",
+    "/agents/:id#alloc_records": "card-transfers",
+    "/agents/:id/receive_addresses": "__missing_admin_customer_addresses"
+  },
+  "client_page_map": {
+    "/": "dashboard",
+    "products/:id": "products",
+    "cart": "shopping-cart",
+    "confirm-order": "shopping-cart",
+    "sim-cards": "cards",
+    "sim-cards/:id": "cards",
+    "recharge": "recharge-orders",
+    "bills": "monthly-bills",
+    "wallet": "wallets",
+    "balance-logs": "wallet-logs",
+    "credit": "wallets",
+    "profile": "settings",
+    "sim-cards/:iccid": "cards"
+  },
+  "admin_labels": {
+    "ServiceCycles": "服务周期",
+    "MonthlyBills": "客户月账单",
+    "EnterpriseClients": "企业客户",
+    "Allocation": "卡片分配",
+    "AgentTrafficPools": "客户流量池",
+    "UsageHistory": "用量历史",
+    "SmartDiagnosis": "智能诊断",
+    "ProfitByYear": "年度利润",
+    "SmsService": "短信服务"
+  },
+  "client_labels": {
+    "Dashboard": "首页",
+    "Products": "套餐商城",
+    "ProductDetail": "套餐详情",
+    "ShoppingCart": "购物车",
+    "ConfirmOrder": "确认采购",
+    "Orders": "采购订单",
+    "SimCards": "卡片管理",
+    "SimCardDetail": "卡片详情",
+    "Recharge": "账户充值",
+    "Bills": "月账单",
+    "Wallet": "钱包",
+    "BalanceLogs": "余额流水",
+    "Credit": "信用额度",
+    "Profile": "个人资料",
+    "SubUnits": "下级单位",
+    "ServiceCycles": "服务周期",
+    "RenewalOrders": "续费订单",
+    "TopupOrders": "加油包订单",
+    "PlanChangeOrders": "套餐变更订单",
+    "SmsService": "短信服务",
+    "TrafficPools": "流量池",
+    "Notifications": "消息通知"
+  },
+  "page_notes": {
+    "admin:/inventory_batches": "已合并入库存卡入口；已补批次筛选、完整属性详情、备注维护和关联卡片。后台仅允许删除无库存引用的空批次，不能用删除批次撤销入库。旧异步大批量入库执行器仍未迁移。",
+    "admin:/operation_logs": "统一审计事件已有入口；不等价于旧版每个模块的操作日志。",
+    "admin:/batch_operation_records": "任务列表已有入口；旧异步任务执行器尚未迁入。",
+    "admin:/monthly_revenues/credit_record": "钱包可以查看额度；不等价于旧版信用报表。",
+    "admin:/agents/:id/info": "客户维护已有入口；资质文件、VPDN、客户API配置仍缺。",
+    "admin:/carrier_accounts/:id/info": "已补账户套餐、独立资费、批量状态、账户卡片筛选/CSV和操作历史；短信和开放接口配置、真实运营商批量执行仍缺。",
+    "admin:/sim_cards": "已有入库、手动同步和划拨；服务周期、用量历史及续费等操作仍缺。",
+    "admin:/agents/:id#finance": "可在钱包等独立入口查看部分财务；旧客户详情汇总、信用及完整记录仍需迁移。",
+    "admin:/agents/:id#cards": "卡片列表可按客户筛选；不等于旧详情内的批量操作、用量历史等已迁移。",
+    "client:sim-cards/:iccid": "当前卡片有按ID打开的详情弹窗；旧ICCID链接、诊断、历史、续费等操作仍需核对。"
+  },
+  "endpoint_aliases": {},
+  "findings": [
+    {
+      "module": "运营商通用套餐与账户套餐",
+      "status": "implemented_verified",
+      "detail": "已补通用套餐维护、筛选和Excel导出，账户绑定/移除、独立资费、批量状态和历史；保留被引用的资费ID。专项MySQL回滚测试及浏览器测试已通过，未将旧完整接口契约标为通过。"
+    },
+    {
+      "module": "运营商账户卡片列表与导出",
+      "status": "implemented_verified",
+      "detail": "已新增账户范围内的卡片查询，区分库存状态、卡片业务状态和运营商状态；优先读卡号表状态/激活时间并兼容旧入库值，导出复用相同筛选。MySQL回滚测试验证账户隔离、来源优先级和CSV长号码/时间格式，浏览器测试通过。"
+    },
+    {
+      "module": "关联数据选择",
+      "status": "implemented_verified",
+      "detail": "已补客户上级按名称与层级选择、划拨目标只列有效直接下级，收回时不提交目标；前期已补签约主体、供应商、客户和通用套餐选择。浏览器与真实层级接口测试通过。"
+    },
+    {
+      "module": "入库账户隔离",
+      "status": "implemented_verified",
+      "detail": "禁止选择未绑定到该运营商账户的共享套餐；不再把未绑定通用套餐当成所有账户通用。"
+    },
+    {
+      "module": "运营商账户周期与保号字段",
+      "status": "implemented_verified",
+      "detail": "补账期日、销卡日、普通卡/NB卡停机保号期限的维护和取值校验；字段维护不代表自动计费或销卡执行器已迁移。"
+    },
+    {
+      "module": "库存与入库",
+      "status": "partial",
+      "detail": "已补截图中的八组入库属性、Excel/粘贴、预校验和移动手动同步；本次补批次筛选、完整详情、备注维护及引用保护。旧异步大批量导入、部分批量卡片操作及历史仍不完整。旧批次页面没有已实现的撤销入库功能，不能误列为照搬项。"
+    },
+    {
+      "module": "采购与发货",
+      "status": "partial",
+      "detail": "可创建采购、维护入库和查询运营商信息；旧分配、发货、服务周期和完成状态联动尚未全部迁入。"
+    },
+    {
+      "module": "客户资料与客户设置",
+      "status": "partial",
+      "detail": "客户层级、账户开关、多联系人和区域已维护；资质附件、企业认证、VPDN及客户接口设置仍缺。"
+    },
+    {
+      "module": "通用套餐和客户套餐",
+      "status": "partial",
+      "detail": "现有基础资料与定价；旧版部分组合定价、续费和加油包参数仍需逐字段迁移。"
+    },
+    {
+      "module": "流量池",
+      "status": "partial",
+      "detail": "已迁运营商流量池查看和移动手动同步；客户流量池分配、历史及关联操作仍缺。"
+    },
+    {
+      "module": "服务周期、续费、加油包和套餐变更",
+      "status": "missing_workflow",
+      "detail": "旧前后端存在业务实现；当前没有完整的创建、审批、扣费、执行和回滚闭环，不能视为细节已补齐。"
+    },
+    {
+      "module": "财务与利润",
+      "status": "partial",
+      "detail": "现有充值、钱包和账单支付；自动月账生成、后付账单、成本利润及旧版报表仍不完整。"
+    },
+    {
+      "module": "短信",
+      "status": "missing_workflow",
+      "detail": "短信发送/接收、账户规则、客户短信权限、运营商回执链路尚未迁移。"
+    },
+    {
+      "module": "开放API和Token",
+      "status": "missing_workflow",
+      "detail": "客户开放查询、操作和续费接口及对应鉴权配额尚未迁移。当前登录令牌不等价于旧开放API。"
+    },
+    {
+      "module": "定时任务与异步执行",
+      "status": "missing_executor",
+      "detail": "已维护轮询配置和任务列表，未迁入旧调度执行器；配置保存不能当作定时任务已执行。"
+    },
+    {
+      "module": "系统配置",
+      "status": "partial",
+      "detail": "有角色、基础字典和轮询设置；旧短信、支付、文件、平台配置需逐项迁移。"
+    },
+    {
+      "module": "文件与导入导出",
+      "status": "partial",
+      "detail": "有库存Excel输入和通用CSV导出；旧附件上传、公共下载、部分业务Excel格式仍缺。"
+    },
+    {
+      "module": "旧版占位内容",
+      "status": "requires_review",
+      "detail": "旧版套餐关联卡数固定为0；账户卡片批量激活/冻结/销卡只修改本地库存状态，未请求运营商，且混用库存/运营商状态。当前不复制该错误。客户详情中的嵌套标签属于真实入口，已单独登记；仅菜单且未挂载的条目另行甄别。"
+    },
+    {
+      "module": "外部联调与历史数据",
+      "status": "external_validation_pending",
+      "detail": "尚无旧业务数据库快照，也未使用真实移动账户联调；已做的本地回滚测试和模拟网关不能替代这两项验收。"
+    }
+  ],
+  "additions": [
+    {
+      "name": "统一审计事件",
+      "status": "保留，待确认展示范围",
+      "detail": "集中查看关键操作；与旧各模块历史并存，需确认最终菜单和可见范围。"
+    },
+    {
+      "name": "入库中快捷创建账户专属套餐",
+      "status": "暂时保留，待确认入口",
+      "detail": "通用套餐和账户绑定链路已补；请确认是否继续保留入库内的简化新建入口。"
+    },
+    {
+      "name": "通用CSV导出",
+      "status": "保留，待确认格式",
+      "detail": "作为额外导出格式；不能替代旧版有指定列和格式的Excel。"
+    },
+    {
+      "name": "凭据不回显、空白保留",
+      "status": "保留，待确认交互",
+      "detail": "查询账户不会返回现存密码和密钥，编辑时留空保留；前端显示已配置提示。"
+    },
+    {
+      "name": "已引用资费的保护",
+      "status": "保留，待确认业务规则",
+      "detail": "修改档位保留原ID，入库已引用的档位或绑定禁止删除，可改为无效；旧实现曾删除后重建。"
+    },
+    {
+      "name": "客户账户开关、多联系人和区域联动",
+      "status": "按此前需求保留",
+      "detail": "这是当前项目已有的改进；本次不删除。"
+    },
+    {
+      "name": "移动手动查询允许部分成功同步",
+      "status": "按此前需求保留",
+      "detail": "流量和状态独立显示结果，只同步成功字段，且仅更新当前账户名下的卡。"
+    },
+    {
+      "name": "真实关联卡数与整批引用保护",
+      "status": "保留，待确认业务规则",
+      "detail": "套餐导出显示实际未删除卡数；批量移除前检查全部引用，任一已使用项阻止整批删除，避免旧版先删除部分数据。"
+    },
+    {
+      "name": "导出数量限制与空批次保护",
+      "status": "保留，待确认规模要求",
+      "detail": "套餐Excel单次5000条、账户卡片CSV单次50000条，超出明确提示而不静默截断；有库存引用的批次禁止删除。大规模导出需后续接入异步任务。"
+    }
+  ]
+}

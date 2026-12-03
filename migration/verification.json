@@ -109,6 +109,50 @@
     {
       "name": "移动账户配置与手动查询页面、部分失败和手机布局（模拟平台接口）",
       "test": "frontend/tests/cmcc.spec.ts"
+    },
+    {
+      "name": "签约主体名称下拉与供应商关联保护",
+      "test": "frontend/tests/supplier-parties.spec.ts"
+    },
+    {
+      "name": "客户套餐按已维护客户和通用套餐选择",
+      "test": "frontend/tests/agent-product-options.spec.ts"
+    },
+    {
+      "name": "运营商账户供应商选择与查询凭据维护",
+      "test": "frontend/tests/carrier-accounts.spec.ts"
+    },
+    {
+      "name": "运营商流量池筛选详情、移动手动同步与权限",
+      "test": "frontend/tests/carrier-traffic-pools.spec.ts"
+    },
+    {
+      "name": "运营商流量池真实MySQL账户隔离与同步",
+      "test": "backend/src/test/java/cn/iot/platform/carrier/CarrierTrafficPoolsDatabaseTest.java"
+    },
+    {
+      "name": "入库八组属性、Excel预览、级联选择、批次详情和错误恢复",
+      "test": "frontend/tests/inbound.spec.ts"
+    },
+    {
+      "name": "入库事务、账户套餐资费隔离、批次引用保护与采购创建",
+      "test": "backend/src/test/java/cn/iot/platform/inventory/InboundDatabaseTest.java"
+    },
+    {
+      "name": "运营商通用套餐维护导出、独立资费ID、批量绑定保护、账户卡片来源与导出隔离",
+      "test": "backend/src/test/java/cn/iot/platform/carrier/CarrierProductsDatabaseTest.java"
+    },
+    {
+      "name": "运营商套餐账户绑定、批量生效失效与删除确认、资费读取失败保护、账户卡片筛选导出",
+      "test": "frontend/tests/carrier-products.spec.ts"
+    },
+    {
+      "name": "客户上级和划拨目标名称选择、收回目标清除、完整批次详情与备注维护",
+      "test": "frontend/tests/parity-details.spec.ts"
+    },
+    {
+      "name": "运营商账户账期销卡日和保号期限校验",
+      "test": "backend/src/test/java/cn/iot/platform/carrier/CarrierAccountServiceTest.java"
     }
   ]
 }

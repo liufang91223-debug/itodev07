@@ -71,6 +71,57 @@ class CmccClientTest {
     String base = "http://127.0.0.1:" + server.getAddress().getPort();
     client = new CmccClient(json, store, base + "/v5/ec", base, clock);
   }
+  final List<CarrierCallObserver.Call> logged = new CopyOnWriteArrayList<>();
+  void observe() {
+    String base = "http://127.0.0.1:" + server.getAddress().getPort();
+    client = new CmccClient(json, store, base + "/v5/ec", base, clock, logged::add);
+  }
+  @Test void logsEveryAuthAndRetryAttemptWithoutCredentialsAndMarksInvalidPayloadFailed() {
+    observe(); stored("old-secret-token");
+    responder = c -> c.path.endsWith("get/token") ? token("new-secret-token", 3500)
+        : "old-secret-token".equals(c.query.get("token")) ? Map.of("status", "12021", "message", "private-data") : status();
+    client.status(app, iccid);
+    assertEquals(3, logged.size()); assertEquals(3, calls.size());
+    assertEquals(List.of("cmcc.status", "cmcc.token", "cmcc.status"), logged.stream().map(CarrierCallObserver.Call::event).toList());
+    assertEquals(List.of(1, 0, 1), logged.stream().map(CarrierCallObserver.Call::cards).toList());
+    assertEquals(List.of(0, 0, 1), logged.stream().map(CarrierCallObserver.Call::attempt).toList());
+    assertEquals(CarrierResponse.Error.AUTH_EXPIRED, logged.getFirst().error());
+    assertEquals(CarrierResponse.Error.NONE, logged.getLast().error());
+    assertFalse(logged.toString().contains("secret")); assertFalse(logged.toString().contains("private-data"));
+    responder = c -> ok(Map.of("apnList", List.of(Map.of("apnUseAmount", "bad"))));
+    assertThrows(Api.Failure.class, () -> client.usage(app, iccid));
+    assertEquals(CarrierResponse.Error.INVALID_RESPONSE, logged.getLast().error());
+    assertTrue(logged.stream().allMatch(c -> c.durationMs() >= 0));
+  }
+  @Test void invalidTokenPayloadIsLoggedAsFailureForAdoptionAndIssuance() {
+    observe(); responder = c -> token("", 3500);
+    assertThrows(Api.Failure.class, () -> client.status(app, iccid));
+    assertEquals(2, calls.size()); assertEquals(2, logged.size());
+    assertTrue(logged.stream().allMatch(c -> c.event().equals("cmcc.token")
+        && c.cards() == 0 && c.error() == CarrierResponse.Error.INVALID_RESPONSE));
+  }
+  @Test void fallbackFailuresAreBoundedWithoutAffectingExplicitManualQueries() {
+    observe(); stored("ready"); responder = c -> Map.of("status", "system_error");
+    var fallback = new CarrierContracts.Context(CarrierContracts.Priority.POLLING, true);
+    for (int i = 0; i < 3; i++) assertThrows(Api.Failure.class, () -> client.status(app, iccid, fallback));
+    assertEquals(3, calls.size());
+    assertThrows(Api.Failure.class, () -> client.status(app, iccid, fallback));
+    assertEquals(3, calls.size()); assertEquals(3, logged.size());
+    responder = c -> status(); client.status(app, iccid);
+    assertEquals(4, calls.size());
+  }
+  @Test void fallbackRateLimitStopsAfterFirstWireAttemptAndNeverFansOut() {
+    observe(); stored("ready"); responder = c -> Map.of("status", "S00004");
+    var fallback = new CarrierContracts.Context(CarrierContracts.Priority.INBOUND, true);
+    assertThrows(Api.Failure.class, () -> client.status(app, iccid, fallback));
+    assertThrows(Api.Failure.class, () -> client.status(app, iccid, fallback));
+    assertEquals(1, calls.size()); assertEquals(CarrierResponse.Error.RATE_LIMITED, logged.getFirst().error());
+  }
+  @Test void concurrencyOneStillAllowsTokenAdoptionWithoutNestedGateDeadlock() {
+    var one = new CmccClient.Account(1, "appid_password", app.appid(), app.password(), "", "", 0, 1);
+    assertTimeoutPreemptively(Duration.ofSeconds(3), () -> client.status(one, iccid));
+    assertEquals(2, calls.size());
+  }
   @AfterEach void teardown() { server.stop(0); workers.shutdownNow(); }
   static Map<String, Object> ok(Object row) { return Map.of("status", "0", "result", List.of(row)); }
   static Object token(String value, int ttl) { return ok(Map.of("token", value, "ttl", ttl)); }
@@ -194,18 +245,28 @@ class CmccClientTest {
     assertEquals(5, calls.size());
   }
 
-  @Test void usageSumsApnBytesSkipsMalformedNumbersAndUsesLegacyRounding() {
+  @Test void usageSumsExactApnBytesAndRejectsMalformedPartialTotals() {
     stored("ready");
     responder = c -> ok(Map.of("apnList", List.of(Map.of("apnUseAmount", "1048576"),
-        Map.of("apnUseAmount", "1293942"), Map.of("apnUseAmount", "bad"), Map.of())));
+        Map.of("apnUseAmount", "1293942"), Map.of())));
     assertEquals("2.23", client.usage(app, iccid).get("flow_used").toString());
     assertEquals("/v5/ec/query/sim-data-usage-inpool", calls.getFirst().path);
     responder = c -> ok(Map.of());
     assertEquals("0.00", client.usage(app, iccid).get("flow_used").toString());
     responder = c -> ok(Collections.singletonMap("apnList", null));
     assertEquals("0.00", client.usage(app, iccid).get("flow_used").toString());
-    responder = c -> ok(Map.of("apnList", List.of(Map.of("apnUseAmount", "NaN"))));
-    assertThrows(Api.Failure.class, () -> client.usage(app, iccid));
+    for (String invalid : List.of("bad", "NaN", "Infinity", "-1", "104857600000000000000")) {
+      responder = c -> ok(Map.of("apnList", List.of(Map.of("apnUseAmount", "1048576"), Map.of("apnUseAmount", invalid))));
+      assertThrows(Api.Failure.class, () -> client.usage(app, iccid));
+    }
+    // Exact half-even boundary: binary floating point must not turn 1.005 into 1.01.
+    responder = c -> ok(Map.of("apnList", List.of(Map.of("apnUseAmount", "1053818.88"))));
+    assertEquals("1.00", client.usage(app, iccid).get("flow_used").toString());
+    responder = c -> "{\"status\":\"0\",\"result\":[{\"apnList\":[{\"apnUseAmount\":1053818.88000000001}]}]}";
+    assertEquals("1.01", client.usage(app, iccid).get("flow_used").toString());
+    // Aggregate before rounding: two 0.005 MB APNs total 0.01 MB.
+    responder = c -> ok(Map.of("apnList", List.of(Map.of("apnUseAmount", "5242.88"), Map.of("apnUseAmount", "5242.88"))));
+    assertEquals("0.01", client.usage(app, iccid).get("flow_used").toString());
   }
 
   @Test void akSkUsesSignedSortedPostWithNoTokenOrTransid() throws Exception {
@@ -249,6 +310,33 @@ class CmccClientTest {
       assertEquals(date, CmccClient.parseTime(value));
     assertEquals(date.withSecond(0), CmccClient.parseTime("2026-11-30 15:30"));
     assertEquals(date.toLocalDate().atStartOfDay(), CmccClient.parseTime("2026-11-30"));
+    assertEquals(date.toLocalDate().atStartOfDay(), CmccClient.parseTime("20261130"));
     for (Object value : Arrays.asList(null, "", "unknown", "20260230120000")) assertNull(CmccClient.parseTime(value));
+  }
+
+  @Test void detailsUseLegacyIdentityAndBasicPathsAndPreserveLeadingZeros() {
+    stored("ready");
+    responder = c -> c.path.endsWith("/sim-card-info/batch")
+        ? ok(Map.of("status", "0", "iccid", iccid, "msisdn", "1064000000001", "imsi", "001234567890123"))
+        : ok(Map.of("openDate", "20261130", "activeDate", "20261201102030"));
+    assertEquals("001234567890123", client.identity(app, iccid).get("imsi"));
+    var basic = client.basic(app, iccid);
+    assertEquals(LocalDateTime.of(2026,11,30,0,0), basic.get("open_date"));
+    assertEquals(LocalDateTime.of(2026,12,1,10,20,30), basic.get("activate_time"));
+    assertEquals("/v5/ec/query/sim-card-info/batch", calls.getFirst().path);
+    assertEquals(iccid, calls.getFirst().query.get("iccids"));
+    assertFalse(calls.getFirst().query.containsKey("iccid"));
+    assertEquals("/v5/ec/query/sim-basic-info", calls.get(1).path);
+    assertEquals(iccid, calls.get(1).query.get("iccid"));
+  }
+
+  @Test void identityMismatchAndInvalidBasicDatesCannotBecomeLocalData() {
+    stored("ready");
+    responder = c -> ok(Map.of("status", "0", "iccid", "89860000000000000002", "msisdn", "1064000000001"));
+    assertEquals(502, assertThrows(Api.Failure.class, () -> client.identity(app, iccid)).status);
+    responder = c -> ok(Map.of("openDate", "20260230"));
+    assertEquals(502, assertThrows(Api.Failure.class, () -> client.basic(app, iccid)).status);
+    responder = c -> ok(Map.of("openDate", "", "activeDate", ""));
+    assertTrue(client.basic(app, iccid).isEmpty());
   }
 }

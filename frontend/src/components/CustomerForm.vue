@@ -121,7 +121,7 @@ function provinceChanged(row: Row) {
               <th>省 / 市 / 区</th>
               <th>详细地址</th>
               <th>默认</th>
-              <th>操作</th>
+              <th class="table-actions-heading">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -250,16 +250,18 @@ function provinceChanged(row: Row) {
                   @change="defaultContact(index)"
                 />
               </td>
-              <td>
-                <button
-                  type="button"
-                  class="icon-button contact-remove"
-                  :aria-label="`删除联系人${index + 1}`"
-                  :disabled="busy"
-                  @click="deletingContact = contact"
-                >
-                  <Trash2 :size="17" />
-                </button>
+              <td class="table-actions">
+                <div class="row-actions">
+                  <button
+                    type="button"
+                    class="button danger contact-remove"
+                    :aria-label="`删除联系人${index + 1}`"
+                    :disabled="busy"
+                    @click="deletingContact = contact"
+                  >
+                    <Trash2 :size="15" />删除
+                  </button>
+                </div>
               </td>
             </tr>
           </tbody>

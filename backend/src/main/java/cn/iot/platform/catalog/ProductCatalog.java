@@ -171,6 +171,17 @@ public class ProductCatalog {
     return Map.of("card_types", db.rows("SELECT id,name FROM card_types ORDER BY id", Map.of()));
   }
 
+  public Map<String, Object> agentFormOptions(Actor actor) {
+    actor.require("agent-products", "create");
+    return Map.of(
+        "agents",
+        db.rows(
+            "SELECT id,name FROM agents WHERE status=1 AND deleted_at IS NULL ORDER BY name,id",
+            Map.of()),
+        "base_products",
+        db.rows("SELECT id,name,carrier_type,status FROM base_products ORDER BY name,id", Map.of()));
+  }
+
   private Map<String, Object> baseFields(Map<String, Object> body, Map<String, Object> previous) {
     var result = new HashMap<String, Object>();
     var merged = new HashMap<>(previous);

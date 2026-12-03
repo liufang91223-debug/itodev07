@@ -1,10 +1,19 @@
 <script setup lang="ts">
+import StatusBadge from "../components/StatusBadge.vue";
 import { computed, onMounted, ref } from "vue";
-import { Plus, Radio, Search, Settings } from "lucide-vue-next";
+import { Radio, Search, Settings } from "lucide-vue-next";
 import { request, date, type Row } from "../api/http";
 import { useSession } from "../stores/session";
 import DataPage from "./DataPage.vue";
 import Modal from "../components/Modal.vue";
+import CarrierAccountForm from "../components/CarrierAccountForm.vue";
+import ExternalApiCategories from "../components/ExternalApiCategories.vue";
+const categoriesOpen = ref(false),
+  externalCategories = ref<Row[]>([]);
+import CarrierQueryTasks from "../components/CarrierQueryTasks.vue";
+const queryAccount = ref<Row | null>(null);
+import CarrierAccountProducts from "../components/CarrierAccountProducts.vue";
+const productAccount = ref<Row | null>(null);
 
 const session = useSession();
 interface QueryResult {
@@ -18,7 +27,6 @@ const visible = computed(
   () => session.actor === "admin" && session.can("carrier-accounts"),
 );
 const canEdit = computed(() => session.can("carrier-accounts", "edit"));
-const canCreate = computed(() => session.can("carrier-accounts", "create"));
 const accounts = ref<Row[]>([]),
   accountId = ref(""),
   version = ref(0);
@@ -36,6 +44,7 @@ const iccid = ref(""),
 const editing = ref(false),
   editId = ref<number | null>(null);
 const form = ref<Row>({});
+const suppliers = ref<Row[]>([]);
 const selected = computed(() =>
   accounts.value.find((a) => String(a.id) === accountId.value),
 );
@@ -57,24 +66,60 @@ async function load(preferred = accountId.value) {
     loading.value = false;
   }
 }
-async function openEditor(create: boolean) {
+async function openEditor(row?: Row) {
   if (occupied.value) return;
   formError.value = "";
+  error.value = "";
   opening.value = true;
   try {
-    editId.value = create ? null : Number(accountId.value);
-    form.value = create
-      ? {
+    editId.value = row ? Number(row.id) : null;
+    const [options, detail] = await Promise.all([
+      request("/carrier-accounts/form-options"),
+      row
+        ? request(`/carrier-accounts/${editId.value}`)
+        : Promise.resolve(null),
+    ]);
+    suppliers.value = options.data.suppliers;
+    externalCategories.value = options.data.external_categories || [];
+    form.value = detail
+      ? detail.data
+      : {
           name: "",
           supplier_id: "",
-          api_enabled: 1,
+          carrier_type: "移动",
+          status: 1,
+          account_type: "运营商API",
+          api_enabled: 0,
           auth_method: "appid_password",
           api_app_code: "",
-        }
-      : (await request(`/cmcc/accounts/${editId.value}`)).data;
-    form.value.api_password = "";
-    form.value.api_access_key = "";
-    form.value.api_secret_key = "";
+          billing_cycle_day: 27,
+          cancel_card_day: 1,
+          suspend_duration_normal: 3,
+          suspend_duration_nb: 3,
+        };
+    for (const [field, value] of Object.entries({
+      billing_cycle_day: 27,
+      cancel_card_day: 1,
+      suspend_duration_normal: 3,
+      suspend_duration_nb: 3,
+    }))
+      if (form.value[field] == null) form.value[field] = value;
+    form.value.carrier_type =
+      (
+        {
+          中国移动: "移动",
+          中国联通: "联通",
+          中国电信: "电信",
+          中国广电: "广电",
+        } as Record<string, string>
+      )[form.value.carrier_type] || form.value.carrier_type;
+    for (const key of [
+      "api_password",
+      "api_access_key",
+      "api_secret_key",
+      "platform_password",
+    ])
+      form.value[key] = "";
     editing.value = true;
   } catch (e) {
     error.value = (e as Error).message;
@@ -96,16 +141,36 @@ async function save() {
     for (const key of [
       "name",
       "supplier_id",
+      "carrier_type",
+      "province_city",
+      "contact_person",
+      "contact_phone",
+      "contact_email",
+      "platform_url",
+      "platform_account",
+      "platform_password",
+      "status",
+      "account_type",
+      "cust_nbr",
+      "remarks",
       "api_enabled",
       "auth_method",
+      "api_adapter",
+      "external_api_category",
+      "api_server_domain",
       "api_app_code",
       "api_password",
       "api_access_key",
       "api_secret_key",
+      "billing_cycle_day",
+      "cancel_card_day",
+      "suspend_duration_normal",
+      "suspend_duration_nb",
     ])
       payload[key] = form.value[key];
+    payload.supplier_id = Number(form.value.supplier_id);
     const response = await request(
-      editId.value ? `/cmcc/accounts/${editId.value}` : "/cmcc/accounts",
+      editId.value ? `/carrier-accounts/${editId.value}` : "/carrier-accounts",
       {
         method: editId.value ? "PUT" : "POST",
         body: JSON.stringify(payload),
@@ -114,7 +179,7 @@ async function save() {
     editing.value = false;
     form.value = {};
     result.value = null;
-    notice.value = "账户配置已保存，可手动查询流量和卡状态。";
+    notice.value = "运营商账户已保存。";
     version.value++;
     await load(String(response.data.id));
   } catch (e) {
@@ -152,21 +217,49 @@ onMounted(() => {
 </script>
 
 <template>
-  <DataPage :key="version" />
+  <DataPage
+    :key="version"
+    external-editor
+    @create="openEditor()"
+    @edit="openEditor"
+  >
+    <template #heading-actions
+      ><button v-if="visible" class="button" @click="categoriesOpen = true">
+        外部分类字典
+      </button></template
+    >
+    <template #row-actions="{ row }"
+      ><button class="button small" @click="productAccount = row">
+        账户套餐、卡片与历史</button
+      ><button class="button small" @click="queryAccount = row">
+        接口调试与任务
+      </button></template
+    >
+  </DataPage>
+  <ExternalApiCategories
+    v-if="categoriesOpen"
+    @close="categoriesOpen = false"
+    @changed="
+      version++;
+      load();
+    "
+  />
+  <CarrierQueryTasks
+    v-if="queryAccount"
+    :account="queryAccount"
+    @close="queryAccount = null"
+  />
+  <CarrierAccountProducts
+    v-if="productAccount"
+    :account="productAccount"
+    @close="productAccount = null"
+  />
   <section v-if="visible" class="cmcc-panel panel">
     <div class="cmcc-heading">
       <div>
         <h2><Radio :size="20" />中国移动接入与查询</h2>
         <p>配置移动账户，查询单卡实时流量与运营商状态。</p>
       </div>
-      <button
-        v-if="canCreate"
-        class="button secondary"
-        :disabled="occupied"
-        @click="openEditor(true)"
-      >
-        <Plus :size="16" />新增移动账户
-      </button>
     </div>
     <div v-if="error" class="alert error" role="alert">{{ error }}</div>
     <p v-if="notice" role="status">{{ notice }}</p>
@@ -205,7 +298,7 @@ onMounted(() => {
               v-if="canEdit"
               type="button"
               class="button secondary"
-              @click="openEditor(false)"
+              @click="openEditor(selected)"
             >
               <Settings :size="16" />配置账户
             </button>
@@ -241,7 +334,7 @@ onMounted(() => {
       <dl>
         <template v-if="result.reading.carrier_card_status"
           ><dt>运营商卡状态</dt>
-          <dd>{{ result.reading.carrier_card_status }}</dd>
+          <dd><StatusBadge :value="result.reading.carrier_card_status" /></dd>
           <dt>状态变更时间</dt>
           <dd>
             {{ date(result.reading.carrier_status_changed_at) }}
@@ -267,94 +360,22 @@ onMounted(() => {
   </section>
   <Modal
     :open="editing"
-    :title="editId ? '配置移动账户' : '新增移动账户'"
+    :title="editId ? '编辑运营商账户' : '新增运营商账户'"
     :busy="saving"
+    wide
     @close="closeEditor"
   >
     <form @submit.prevent="save">
       <div v-if="formError" class="alert error" role="alert">
         {{ formError }}
       </div>
-      <fieldset :disabled="saving" class="cmcc-fields form-grid">
-        <label class="field"
-          >账户名称<input v-model="form.name" required maxlength="200"
-        /></label>
-        <label class="field"
-          >供应商编号<input
-            v-model="form.supplier_id"
-            required
-            type="number"
-            min="1"
-            step="1"
-          /><small>使用“供应商”页面中已有的供应商编号。</small></label
-        >
-        <label class="field"
-          >鉴权方式<select v-model="form.auth_method">
-            <option value="appid_password">AppID / Password</option>
-            <option value="ak_sk">AK / SK</option>
-          </select></label
-        >
-        <label class="field"
-          >API 状态<select v-model="form.api_enabled">
-            <option :value="1">启用</option>
-            <option :value="0">停用</option>
-          </select></label
-        >
-        <template v-if="form.auth_method === 'appid_password'">
-          <label class="field"
-            >AppID<input
-              v-model="form.api_app_code"
-              :required="Number(form.api_enabled) === 1"
-              maxlength="200"
-              autocomplete="off"
-          /></label>
-          <label class="field"
-            >Password<input
-              v-model="form.api_password"
-              type="password"
-              maxlength="500"
-              autocomplete="new-password"
-              :required="
-                Number(form.api_enabled) === 1 && !form.api_password_configured
-              "
-            /><small>{{
-              form.api_password_configured
-                ? "已配置，留空保留现有密码。"
-                : "填写移动平台提供的接口密码。"
-            }}</small></label
-          >
-        </template>
-        <template v-else>
-          <label class="field"
-            >Access Key<input
-              v-model="form.api_access_key"
-              type="password"
-              maxlength="200"
-              autocomplete="new-password"
-              :required="
-                Number(form.api_enabled) === 1 &&
-                !form.api_access_key_configured
-              "
-            /><small v-if="form.api_access_key_configured"
-              >已配置，留空保留。</small
-            ></label
-          >
-          <label class="field"
-            >Secret Key<input
-              v-model="form.api_secret_key"
-              type="password"
-              maxlength="500"
-              autocomplete="new-password"
-              :required="
-                Number(form.api_enabled) === 1 &&
-                !form.api_secret_key_configured
-              "
-            /><small v-if="form.api_secret_key_configured"
-              >已配置，留空保留。</small
-            ></label
-          >
-        </template>
-      </fieldset>
+      <CarrierAccountForm
+        :model="form"
+        :suppliers="suppliers"
+        :categories="externalCategories"
+        :busy="saving"
+      />
+
       <div class="cmcc-buttons">
         <button
           type="button"
@@ -364,7 +385,7 @@ onMounted(() => {
         >
           取消</button
         ><button class="button primary" :disabled="saving">
-          {{ saving ? "保存中…" : "保存配置" }}
+          {{ saving ? "保存中…" : "保存账户" }}
         </button>
       </div>
     </form>
@@ -407,6 +428,7 @@ onMounted(() => {
   justify-content: flex-end;
   gap: 12px;
   flex-wrap: wrap;
+  margin-top: 20px;
 }
 .cmcc-sync {
   display: flex;

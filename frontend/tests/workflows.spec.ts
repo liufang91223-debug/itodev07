@@ -496,8 +496,12 @@ test("套餐配置、采购和退回重购使用真实接口，丢失下单响�
     const product = (await products.json()).items[0];
     await page.goto("/admin/agent-products");
     await page.getByRole("button", { name: "新增", exact: true }).click();
-    await dialog.getByLabel("客户编号").fill(String(customer.id));
-    await dialog.getByLabel("通用套餐编号").fill(String(product.id));
+    await dialog
+      .getByRole("combobox", { name: /^客户 \*/ })
+      .selectOption(String(customer.id));
+    await dialog
+      .getByRole("combobox", { name: /^通用套餐 \*/ })
+      .selectOption(String(product.id));
     await dialog.getByRole("button", { name: "确认保存" }).click();
     await expect(dialog).not.toBeVisible();
     await expect(

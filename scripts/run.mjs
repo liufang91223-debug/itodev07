@@ -42,7 +42,11 @@ try {
     case 'dev': requireDatabase(); await Promise.all([backend(), frontend()]); break
     case 'start': requireDatabase(); await run('java', ['-jar', 'backend/target/iot-platform-2.0.0-SNAPSHOT.jar']); break
     case 'build': await run('mvn', ['-B', '-f', 'backend/pom.xml', 'package', '-DskipTests']); await run('npm', ['run', 'build'], `${root}frontend`); break
-    case 'test': requireDatabase(); await run('mvn', ['-B', '-f', 'backend/pom.xml', 'verify'], root, { IOT_MYSQL_TESTS: 'true' }); break
+    case 'test': requireDatabase(); await run('mvn', ['-B', '-f', 'backend/pom.xml', 'verify'], root, {
+      IOT_MYSQL_TESTS: 'true', IOT_CMCC_DB_TESTS: 'true', IOT_POOL_DB_TESTS: 'true',
+      IOT_INBOUND_DB_TESTS: 'true', IOT_CARRIER_PRODUCT_DB_TESTS: 'true',
+      IOT_CARRIER_JOB_DB_TESTS: 'true', CARRIER_WORKER_ENABLED: 'false', CARRIER_SCHEDULER_ENABLED: 'false'
+    }); break
     case 'e2e':
       requireDatabase()
       if (!/jdbc:mysql:\/\/[^/]+\/[a-zA-Z0-9_]*_verify_[a-zA-Z0-9_]+(?:\?.*)?$/.test(env.DB_URL)) throw new Error('浏览器验收仅允许 *_verify_* 隔离数据库，且必须连接对应测试后端。')

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import StatusBadge from "../components/StatusBadge.vue";
 import { computed, onMounted, ref } from "vue";
 import { Save, RefreshCw, Timer, Info } from "lucide-vue-next";
 import { request, type Row } from "../api/http";
@@ -16,10 +17,12 @@ interface Rule {
   global_rule: boolean;
   continuous: boolean;
   deprecated: boolean;
+  execution_ready?: boolean;
 }
 const session = useSession();
 const accounts = ref<Row[]>([]),
   accountId = ref("");
+const schedules = ref<Row[]>([]);
 const rules = ref<Rule[]>([]),
   baseline = ref("");
 const busy = ref(false),
@@ -73,6 +76,11 @@ async function load() {
     notice.value = result.data.execution_notice;
     baseline.value = JSON.stringify(rules.value);
     loaded.value = true;
+    schedules.value = (
+      await request<Row[]>(
+        `/carrier-accounts/${accountId.value}/queries/schedules`,
+      )
+    ).data;
   } catch (e) {
     error.value = (e as Error).message;
   } finally {
@@ -122,9 +130,14 @@ async function save() {
       },
     );
     rules.value = result.data.rules;
+    schedules.value = (
+      await request<Row[]>(
+        `/carrier-accounts/${accountId.value}/queries/schedules`,
+      )
+    ).data;
     baseline.value = JSON.stringify(rules.value);
     message.value =
-      "配置已保存。平台定时任务已同步至全部账户；执行器尚未接入。";
+      "配置已保存。平台规则已同步至全部账户；已启用且受支持的查询会自动提交后台任务。";
   } catch (e) {
     error.value = (e as Error).message;
   } finally {
@@ -198,13 +211,15 @@ onMounted(async () => {
         </select></label
       >
       <div v-if="selectedAccount" class="polling-account-meta">
-        <span
-          class="badge"
-          :class="Number(selectedAccount.api_enabled) === 1 ? 'positive' : ''"
-          >接口{{
-            Number(selectedAccount.api_enabled) === 1 ? "已启用" : "未启用"
-          }}</span
-        ><span>{{
+        <StatusBadge
+          :value="selectedAccount.api_enabled"
+          :label="
+            Number(selectedAccount.api_enabled) === 1
+              ? '接口已启用'
+              : '接口未启用'
+          "
+        />
+        <span>{{
           selectedAccount.auth_method === "ak_sk"
             ? "AK / SK 签名"
             : "Token 认证"
@@ -215,12 +230,11 @@ onMounted(async () => {
     <div class="polling-notice">
       <Info :size="19" />
       <div>
-        <strong>执行状态：待接入</strong>
+        <strong
+          >执行状态：<StatusBadge value="active" label="查询任务已接通"
+        /></strong>
         <p>
-          {{
-            notice ||
-            "当前仅保存配置，运营商轮询与定时任务执行器尚未接入，保存后不会自动调用运营商或生成账单。"
-          }}
+          {{ notice || "已启用且保存的查询规则由服务器执行。" }}
         </p>
       </div>
     </div>
@@ -229,8 +243,45 @@ onMounted(async () => {
       暂无运营商账户。接入运营商账户后，即可按账户配置轮询规则。
     </div>
     <template v-if="loaded">
+      <div v-if="schedules.length" class="panel table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>调度规则</th>
+              <th>下次执行（北京时间）</th>
+              <th>最近任务</th>
+              <th>异常</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="s in schedules" :key="s.rule_key">
+              <td>
+                {{
+                  rules.find((r) => r.rule_key === s.rule_key)?.rule_name ||
+                  s.rule_key
+                }}
+              </td>
+              <td>
+                <template
+                  v-if="
+                    rules.find((r) => r.rule_key === s.rule_key)?.status ===
+                      1 &&
+                    Number(
+                      rules.find((r) => r.rule_key === s.rule_key)?.rule_value,
+                    ) > 0
+                  "
+                  >{{ s.next_run_at }}</template
+                >
+                <StatusBadge v-else value="已停用" />
+              </td>
+              <td>{{ s.last_job_id ? `#${s.last_job_id}` : "尚未执行" }}</td>
+              <td>{{ s.last_error || "—" }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
       <p class="polling-help">
-        轮询间隔为 0 表示连续轮询，停用请使用状态开关。天 /
+        间隔为 0 的规则暂不自动执行，请设置正数并启用。天 /
         月按固定时点执行，沿用旧版调度方式。账户接口未启用时，可预先保存配置。
       </p>
       <section v-for="group in groups" :key="group.title" class="polling-group">
@@ -263,6 +314,9 @@ onMounted(async () => {
               >
             </div>
             <p>{{ rule.description }}</p>
+            <small v-if="rule.execution_ready === false"
+              >此协议未接入此任务，不会执行。</small
+            >
             <div class="polling-inputs">
               <label
                 v-if="!rule.global_rule && rule.rule_key !== 'reserved_6'"
@@ -305,7 +359,7 @@ onMounted(async () => {
             <small
               v-if="rule.continuous && String(rule.rule_value) === '0'"
               class="polling-rule-hint"
-              >连续模式：完成一轮后继续下一轮。</small
+              >间隔为 0，暂不自动执行。</small
             >
             <small
               v-if="rule.rule_key === 'token_refresh_interval'"

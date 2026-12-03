@@ -41,3 +41,7 @@ debug: false
 logging:
   level:
     root: INFO
+
+carrier:
+  worker-enabled: ${CARRIER_WORKER_ENABLED:true}
+  scheduler-enabled: ${CARRIER_SCHEDULER_ENABLED:true}

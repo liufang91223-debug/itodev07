@@ -109,7 +109,9 @@ public class AgentService {
     actor.require("agents", "view");
     return Map.of(
         "managers",
-        db.rows("SELECT id,name FROM business_persons WHERE status=1 ORDER BY name,id", Map.of()));
+        db.rows("SELECT id,name FROM business_persons WHERE status=1 ORDER BY name,id", Map.of()),
+        "parents",
+        db.rows("SELECT id,name,agent_level FROM agents WHERE status=1 AND deleted_at IS NULL AND agent_level IN (1,2) ORDER BY name,id", Map.of()));
   }
 
   @Transactional

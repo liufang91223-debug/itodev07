@@ -432,7 +432,7 @@ onMounted(load);
                   <th>数量</th>
                   <th>周期</th>
                   <th>套餐价格快照</th>
-                  <th>操作</th>
+                  <th class="table-actions-heading">操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -452,7 +452,7 @@ onMounted(load);
                     }}
                   </td>
                   <td class="amount">¥{{ money(row.unit_price) }}</td>
-                  <td>
+                  <td class="table-actions">
                     <div class="row-actions">
                       <button
                         class="text-button"

@@ -18,6 +18,12 @@ public class CardTransfers {
     this.audit = audit;
   }
 
+  public Object options(Actor actor) {
+    actor.requireClient();
+    db.one("SELECT id FROM agents WHERE id=:id AND status=1 AND deleted_at IS NULL AND agent_level<3", Map.of("id",actor.id()));
+    return Api.ok(Map.of("targets", db.rows("SELECT id,name FROM agents WHERE parent_id=:id AND status=1 AND deleted_at IS NULL ORDER BY name,id", Map.of("id",actor.id()))));
+  }
+
   public Map<String, Object> list(
       Actor actor,
       int page,

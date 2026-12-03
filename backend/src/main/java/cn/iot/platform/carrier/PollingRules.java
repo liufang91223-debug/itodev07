@@ -48,7 +48,7 @@ public class PollingRules {
   private Map<String, Object> snapshot(long accountId) {
     var account =
         db.one(
-            "SELECT id,name,carrier_type,api_enabled,auth_method FROM carrier_accounts WHERE"
+            "SELECT id,name,carrier_type,api_enabled,auth_method,account_type,api_adapter FROM carrier_accounts WHERE"
                 + " id=:id",
             Map.of("id", accountId));
     var existing = new HashMap<String, Map<String, Object>>();
@@ -99,13 +99,14 @@ public class PollingRules {
           !Boolean.TRUE.equals(rule.get("deprecated"))
               && status == 1
               && (global || apiEnabled(account)));
+      rule.put("execution_ready", CarrierScheduler.supports(account,Objects.toString(rule.get("rule_key"),"")) || Set.of("rate_limit","batch_query_concurrency").contains(rule.get("rule_key")));
       rules.add(rule);
     }
     var data = new LinkedHashMap<String, Object>();
     data.put("account", account);
     data.put("rules", rules);
-    data.put("execution_ready", false);
-    data.put("execution_notice", "中国移动手动流量与卡状态查询已在运营商账户页面接入，并读取本账户的频率与并发规则。自动轮询与定时任务尚未接入，保存后不会自动查询或生成账单。");
+    data.put("execution_ready", true);
+    data.put("execution_notice", "已接通持久化后台任务；仅已保存且启用的受支持查询规则自动执行。可在运营商账户的“接口调试与任务”中查看进度。自动停复机、账单生成未接入，不会执行。");
     return data;
   }
 
@@ -184,6 +185,7 @@ public class PollingRules {
   }
 
   private void upsert(long accountId, Map<String, Object> rule, Map<String, Object> definition) {
+    if(CarrierScheduler.MODES.containsKey(rule.get("rule_key")))db.update("UPDATE carrier_schedule_runs SET next_run_at=:next,last_error=NULL WHERE account_id=:account AND rule_key=:key",Map.of("account",accountId,"key",rule.get("rule_key"),"next",CarrierScheduler.next(rule,java.time.LocalDateTime.now(CmccClient.ZONE))));
     var args = new LinkedHashMap<>(rule);
     args.put("carrier_account_id", accountId);
     var rows =

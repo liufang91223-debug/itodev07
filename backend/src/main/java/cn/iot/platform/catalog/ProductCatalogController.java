@@ -29,6 +29,11 @@ public class ProductCatalogController {
     return Api.ok(catalog.detail(Actor.current(), resource.equals("agent-products"), id));
   }
 
+  @GetMapping("/agent-products/form-options")
+  Object agentFormOptions() {
+    return Api.ok(catalog.agentFormOptions(Actor.current()));
+  }
+
   @GetMapping("/{resource:base-products|agent-products}/pricing-options")
   Object pricingOptions(@PathVariable String resource) {
     return Api.ok(catalog.pricingOptions(Actor.current(), resource.equals("agent-products")));

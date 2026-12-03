@@ -5,6 +5,7 @@ import { useRouter } from "vue-router";
 import { ShieldCheck, UserRound, LockKeyhole } from "lucide-vue-next";
 import { request } from "../api/http";
 import { useSession } from "../stores/session";
+import { clearSavedLogin } from "../stores/saved-login";
 const session = useSession(),
   router = useRouter(),
   oldPassword = ref(""),
@@ -32,6 +33,7 @@ async function save() {
       }),
     });
     const area = session.actor;
+    clearSavedLogin(area);
     session.clear();
     await router.replace(`/${area}/login?passwordChanged=1`);
   } catch (e) {

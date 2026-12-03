@@ -36,7 +36,7 @@
     "rule_name": "SIM卡状态轮询间隔（已废弃）",
     "rule_value": "60",
     "unit": "分钟",
-    "description": "【已废弃·改了不生效】历史遗留规则，后端无任何读取点。SIM卡状态轮询实际由「状态变更查询间隔」驱动（先查当天变更，0 变更才兜底全量逐卡）。保留此行仅为兼容旧页面，请勿再配置。",
+    "description": "已废弃；请使用状态变更查询间隔规则驱动后台卡状态查询。",
     "sort_order": 3,
     "start_time": "",
     "units": [
@@ -54,7 +54,7 @@
     "rule_name": "状态变更查询间隔",
     "rule_value": "30",
     "unit": "分钟",
-    "description": "定时查询指定日期状态变更的周期（CMIOT_API23E00）",
+    "description": "按周期将本账户卡状态查询加入后台队列，逐卡刷新；指定日期的变更清单可在接口调试中单独查询。",
     "sort_order": 4,
     "start_time": "",
     "units": [
@@ -72,7 +72,7 @@
     "rule_name": "运营商激活时间补齐",
     "rule_value": "30",
     "unit": "分钟",
-    "description": "定时扫描「运营商已激活、但激活时间为空」的卡，调运营商接口取回激活时间补齐（移动=单卡基本信息查询逐卡并发 / 电信=批量资料查询100张每次）。只补空、不覆盖已有值；无缺口时不产生任何接口调用",
+    "description": "仅扫描码号、开卡日期或激活时间为空的库存卡，加入资料补齐任务；只写入空字段。",
     "sort_order": 5,
     "start_time": "",
     "units": [
@@ -142,7 +142,7 @@
     "rule_name": "APN信息查询间隔",
     "rule_value": "60",
     "unit": "分钟",
-    "description": "定时查询SIM卡已开通APN信息的周期（CMIOT_API23M45）。与「PCCcode查询间隔」共用同一次接口调用，一个到期即同时刷新 APN+PCC 两个字段",
+    "description": "定时查询 SIM 卡 APN 信息，移动查询也会保存同次返回的 PCC 编码。",
     "sort_order": 9,
     "start_time": "",
     "units": [
@@ -160,7 +160,7 @@
     "rule_name": "PCCcode查询间隔",
     "rule_value": "60",
     "unit": "分钟",
-    "description": "定时查询SIM卡PCC策略编码的周期（CMIOT_API23M45）。与「APN信息查询间隔」共用同一次接口调用，一个到期即同时刷新 APN+PCC 两个字段",
+    "description": "定时查询移动 SIM 卡 PCC 编码，并保存同次返回的 APN 信息。",
     "sort_order": 10,
     "start_time": "",
     "units": [
@@ -244,7 +244,7 @@
     "rule_name": "运营商管理停机核查",
     "rule_value": "1",
     "unit": "周",
-    "description": "平台级（全局唯一配置）：每周指定星期时间全量核查「后付费在网卡」是否被运营商管理停机（移动 2C0095 单卡查询，逐卡并发）。结果写入卡号列表「管理停机」列，并作为月账单「排除整月管理停机」的唯一判据。开始时间格式 星期-时:分，1=周一…7=周日，如 3-12:00 = 每周三中午12点。★ 必须早于「后付费账单-每月自动出账」。执行开关=左列状态开关",
+    "description": "按周查询移动账户的库存卡管理停机/冻结状态，写入卡片管理停机字段。时间格式为星期-HH:mm，1=周一，7=周日。",
     "sort_order": 15,
     "start_time": "3-12:00",
     "units": [
@@ -270,5 +270,23 @@
     "continuous": false,
     "deprecated": false,
     "status": 1
+  },
+  {
+    "rule_key": "package_sync_interval",
+    "rule_name": "运营商套餐同步",
+    "rule_value": "60",
+    "unit": "分钟",
+    "description": "同步移动套餐用量/余量，或电信已订购套餐至远端快照；不生成本地资费。",
+    "sort_order": 17,
+    "start_time": "",
+    "units": [
+      "分钟",
+      "小时",
+      "天"
+    ],
+    "global_rule": false,
+    "continuous": true,
+    "deprecated": false,
+    "status": 0
   }
 ]

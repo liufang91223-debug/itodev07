@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import StatusBadge from "../components/StatusBadge.vue";
 import { computed, onMounted, ref } from "vue";
 import {
   UsersRound,
@@ -274,8 +275,11 @@ const ring = computed(() => {
                 <i
                   :style="{ background: colors[Number(i) % colors.length] }"
                 ></i
-                ><span>{{ labels[item.status] || item.status }}</span
-                ><strong>{{ Number(item.count).toLocaleString() }}</strong>
+                ><StatusBadge
+                  :value="item.status"
+                  :label="labels[item.status] || item.status"
+                />
+                <strong>{{ Number(item.count).toLocaleString() }}</strong>
               </div>
             </div>
             <p v-else class="empty-note">接入卡片后即可查看状态分布</p>
@@ -325,11 +329,7 @@ const ring = computed(() => {
                 <td>{{ order.quantity }} 张</td>
                 <td class="amount">¥{{ money(order.totalAmount) }}</td>
                 <td>
-                  <span
-                    class="badge"
-                    :class="order.status === '已完成' ? 'positive' : 'neutral'"
-                    >{{ order.status }}</span
-                  >
+                  <StatusBadge :value="order.status" />
                 </td>
                 <td class="muted">{{ date(order.createdAt) }}</td>
               </tr>

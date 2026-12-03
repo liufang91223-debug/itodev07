@@ -37,7 +37,7 @@ public class Purchasing {
           "工业级贴片卡", List.of("5mm*6mm", "2mm*2mm"),
           "车规级贴片卡", List.of("5mm*6mm", "2mm*2mm"));
   private static final String ORDER_COLUMNS =
-      "id,order_no,agent_id,status,return_reason,returned_at,delivery_method,express_company,tracking_no,auto_deduct,total_quantity,total_amount,reserved_amount,projects,project_no,project_status,delivery_address_id,remarks,created_at,updated_at";
+      "id,order_no,agent_id,status,return_reason,returned_at,delivery_method,express_company,tracking_no,auto_deduct,total_quantity,total_amount,reserved_amount,settlement_status,settled_amount,settled_at,postpaid_card_reserved,projects,project_no,project_status,delivery_address_id,receiver_name,receiver_phone,delivery_address,logistics_remarks,remarks,created_at,updated_at";
 
   public Purchasing(Db db, ClientPolicy policy, Audit audit, ObjectMapper json) {
     this.db = db;
@@ -125,10 +125,10 @@ public class Purchasing {
         db.rows(
             own.isEmpty()
                 ? "SELECT card_type_name,is_enabled,distributor_price FROM base_product_card_prices"
-                      + " WHERE base_product_id=:bp ORDER BY card_type_id,id"
+                    + " WHERE base_product_id=:bp ORDER BY card_type_id,id"
                 : "SELECT card_type_name,is_enabled,distributor_price FROM"
-                      + " agent_product_card_prices WHERE agent_product_id=:ap ORDER BY"
-                      + " card_type_id,id",
+                    + " agent_product_card_prices WHERE agent_product_id=:ap ORDER BY"
+                    + " card_type_id,id",
             args);
     BigDecimal price, function = BigDecimal.ZERO;
     long cycles;
@@ -192,6 +192,44 @@ public class Purchasing {
             != 1) throw Api.bad("流量池不可用或不属于当前客户与套餐");
     if ("shared".equals(product.get("sharing_type")) && !"shared".equals(sharing))
       throw Api.bad("共享套餐必须选择共享类型与客户流量池");
+  }
+
+  Map<String, Object> adminLine(Actor admin, long agent, Map<String, Object> body) {
+    admin.require("orders", "operate");
+    Values.only(body, CART_FIELDS);
+    var client = new Actor(agent, "client", "", "", "", Map.of());
+    var account = lockClient(client);
+    var product =
+        product(client, Values.integer(body.get("agent_product_id"), "客户套餐", 1, Long.MAX_VALUE));
+    var cart = new HashMap<String, Object>(body);
+    cart.put("id", 0L);
+    cart.put("quantity", Values.integer(body.get("quantity"), "数量", 1, 999999));
+    cart.put("period_count", Values.integer(body.getOrDefault("period_count", 1), "周期数", 1, 999));
+    cart.put("unit_price", pricing(product).get("unit_price"));
+    var line = priceCart(client, account, List.of(cart)).lines().getFirst();
+    line.remove("cart_id");
+    line.put("remarks", Values.text(body, "remark", 500, false));
+    return line;
+  }
+
+  Map<String, Object> adminProductOptions(Actor admin, long agent) {
+    admin.require("orders", "view");
+    var result = new HashMap<String, Object>();
+    result.put(
+        "products",
+        db.rows(
+            "SELECT ap.id,ap.base_product_id,b.name,b.billing_mode,b.sharing_type FROM"
+                + " agent_products ap JOIN base_products b ON b.id=ap.base_product_id WHERE"
+                + " ap.agent_id=:agent AND ap.status='有效' AND b.status='有效' ORDER BY b.name,ap.id",
+            Map.of("agent", agent)));
+    result.put("materials", MATERIALS);
+    result.put(
+        "pools",
+        db.rows(
+            "SELECT id,pool_name AS name,base_product_id FROM agent_traffic_pools WHERE"
+                + " agent_id=:agent AND status='正常' ORDER BY pool_name,id",
+            Map.of("agent", agent)));
+    return result;
   }
 
   @Transactional
@@ -454,6 +492,7 @@ public class Purchasing {
     order.put("idempotency_key", key);
     order.put("checkout_request_hash", hash);
     order.put("reserved_amount", postpaid ? BigDecimal.ZERO : total);
+    order.put("settlement_status", postpaid ? "postpaid_pending" : "reserved");
     long orderId = db.insert("purchase_orders", order);
     for (int i = 0; i < lines.size(); i++) {
       var line = lines.get(i);
@@ -567,6 +606,7 @@ public class Purchasing {
               "user_business_type",
               "billing_mode",
               "billing_rule")) line.put(field, product.get(field));
+      line.put("agent_product_id", c.get("agent_product_id"));
       line.put("product_name", product.get("name"));
       line.put("service_cycle", Objects.toString(product.get("service_cycle"), ""));
       line.put("capacity", product.get("package_capacity"));
@@ -659,7 +699,7 @@ public class Purchasing {
         "items",
         db.rows(
             "SELECT"
-                + " id,base_product_id,product_name,carrier_type,user_business_type,billing_mode,billing_rule,service_cycle,capacity,card_type_desc,period_count,quantity,unit_price,card_price,function_fee,package_fee,card_fee,function_fee_total,subtotal,sharing_type,agent_pool_id,remarks"
+                + " id,agent_product_id,base_product_id,product_name,carrier_type,user_business_type,billing_mode,billing_rule,service_cycle,capacity,card_type_desc,period_count,quantity,unit_price,card_price,function_fee,package_fee,card_fee,function_fee_total,subtotal,sharing_type,agent_pool_id,remarks"
                 + " FROM order_items WHERE order_id=:id ORDER BY id",
             args));
     return result;
@@ -734,7 +774,7 @@ public class Purchasing {
     args.put("reason", reason);
     db.update(
         "UPDATE purchase_orders SET"
-            + " status=:status,project_status=:status,projects=:projects,reserved_amount=0,version=version+1,updated_at=NOW(6)"
+            + " status=:status,project_status=:status,projects=:projects,reserved_amount=0,settlement_status='released',version=version+1,updated_at=NOW(6)"
             + ("return".equals(action) ? ",return_reason=:reason,returned_at=NOW(6)" : "")
             + " WHERE id=:id",
         args);

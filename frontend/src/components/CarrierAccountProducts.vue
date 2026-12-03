@@ -1,0 +1,500 @@
+<script setup lang="ts">
+import StatusBadge from "./StatusBadge.vue";
+import { computed, ref, watch, onBeforeUnmount } from "vue";
+import { request, money, date, type Row } from "../api/http";
+import { useSession } from "../stores/session";
+import Modal from "./Modal.vue";
+import DeleteConfirmation from "./DeleteConfirmation.vue";
+import CarrierProductPricing from "./CarrierProductPricing.vue";
+import CarrierAccountCards from "./CarrierAccountCards.vue";
+const props = defineProps<{ account: Row }>();
+const emit = defineEmits<{ close: [] }>();
+const session = useSession();
+const editable = computed(() => session.can("carrier-accounts", "edit"));
+const rows = ref<Row[]>([]),
+  total = ref(0),
+  page = ref(1),
+  keyword = ref(""),
+  tab = ref("products");
+const loading = ref(false),
+  busy = ref(false),
+  error = ref(""),
+  notice = ref("");
+const importing = ref(false),
+  available = ref<Row[]>([]),
+  availableTotal = ref(0),
+  importPage = ref(1),
+  importKeyword = ref(""),
+  selected = ref<number[]>([]);
+const pricing = ref<Row | null>(null),
+  deleting = ref<Row | null>(null);
+const base = computed(() => `/carrier-accounts/${props.account.id}`);
+let loadVersion = 0,
+  optionVersion = 0;
+const batchSelected = ref<number[]>([]),
+  deletingBatch = ref(false);
+onBeforeUnmount(() => {
+  loadVersion++;
+  optionVersion++;
+});
+function closeImport() {
+  optionVersion++;
+  importing.value = false;
+  loading.value = false;
+}
+async function load() {
+  const version = ++loadVersion;
+  if (tab.value === "cards") {
+    loading.value = false;
+    return;
+  }
+  loading.value = true;
+  error.value = "";
+  try {
+    const q = new URLSearchParams({
+      page: String(page.value),
+      size: "20",
+      keyword: keyword.value,
+    });
+    const result = await request(`${base.value}/${tab.value}?${q}`);
+    if (version === loadVersion) {
+      rows.value = result.items;
+      total.value = result.total;
+      batchSelected.value = [];
+      if (page.value > 1 && !rows.value.length) {
+        page.value--;
+        void load();
+      }
+    }
+  } catch (e) {
+    if (version === loadVersion) error.value = (e as Error).message;
+  } finally {
+    if (version === loadVersion) loading.value = false;
+  }
+}
+async function options() {
+  const version = ++optionVersion;
+  importing.value = true;
+  loading.value = true;
+  error.value = "";
+  try {
+    const q = new URLSearchParams({
+      page: String(importPage.value),
+      size: "20",
+      keyword: importKeyword.value,
+    });
+    const result = await request(
+      `${base.value}/products/available-for-import?${q}`,
+    );
+    if (version === optionVersion) {
+      available.value = result.items;
+      availableTotal.value = result.total;
+    }
+  } catch (e) {
+    if (version === optionVersion) error.value = (e as Error).message;
+  } finally {
+    if (version === optionVersion) loading.value = false;
+  }
+}
+async function bind() {
+  if (busy.value || !selected.value.length) return;
+  busy.value = true;
+  error.value = "";
+  try {
+    const result = await request(`${base.value}/products/batch-import`, {
+      method: "POST",
+      body: JSON.stringify({ base_product_ids: selected.value }),
+    });
+    notice.value = `已导入 ${result.data.imported} 个套餐，跳过 ${result.data.skipped} 个重复。`;
+    selected.value = [];
+    importing.value = false;
+    page.value = 1;
+    await load();
+  } catch (e) {
+    error.value = (e as Error).message;
+  } finally {
+    busy.value = false;
+  }
+}
+async function unbind() {
+  if (!deleting.value || busy.value) return;
+  busy.value = true;
+  error.value = "";
+  try {
+    await request(`${base.value}/products/${deleting.value.id}`, {
+      method: "DELETE",
+    });
+    deleting.value = null;
+    await load();
+  } catch (e) {
+    error.value = (e as Error).message;
+  } finally {
+    busy.value = false;
+  }
+}
+async function batch(status?: number) {
+  if (busy.value || !batchSelected.value.length) return;
+  busy.value = true;
+  error.value = "";
+  const remove = status === undefined;
+  try {
+    await request(
+      `${base.value}/products/${remove ? "batch-delete" : "batch-toggle-status"}`,
+      {
+        method: "POST",
+        body: JSON.stringify(
+          remove
+            ? { binding_ids: batchSelected.value }
+            : { ids: batchSelected.value, status },
+        ),
+      },
+    );
+    notice.value = `已${remove ? "移除" : status === 1 ? "生效" : "失效"} ${batchSelected.value.length} 个账户套餐。`;
+    deletingBatch.value = false;
+    batchSelected.value = [];
+    await load();
+  } catch (e) {
+    error.value = (e as Error).message;
+  } finally {
+    busy.value = false;
+  }
+}
+watch(
+  () => props.account.id,
+  () => {
+    page.value = 1;
+    void load();
+  },
+  { immediate: true },
+);
+function switchTab(value: string) {
+  tab.value = value;
+  page.value = 1;
+  keyword.value = "";
+  void load();
+}
+</script>
+<template>
+  <Modal
+    open
+    :title="`${account.name} · 账户套餐、卡片与历史`"
+    :busy="busy"
+    wide
+    @close="emit('close')"
+  >
+    <div class="form-actions">
+      <button
+        type="button"
+        class="button"
+        :aria-pressed="tab === 'products'"
+        :disabled="loading"
+        @click="switchTab('products')"
+      >
+        账户套餐</button
+      ><button
+        type="button"
+        class="button"
+        :aria-pressed="tab === 'logs'"
+        :disabled="loading"
+        @click="switchTab('logs')"
+      >
+        操作历史</button
+      ><button
+        type="button"
+        class="button"
+        :aria-pressed="tab === 'cards'"
+        :disabled="loading || busy"
+        @click="switchTab('cards')"
+      >
+        账户卡片
+      </button>
+    </div>
+    <div
+      v-if="error && !importing && !deleting && !deletingBatch"
+      class="alert error"
+      role="alert"
+    >
+      {{ error }}
+    </div>
+    <p v-if="notice" role="status">{{ notice }}</p>
+    <CarrierAccountCards
+      v-if="tab === 'cards'"
+      :account-id="Number(account.id)"
+    />
+    <form
+      v-if="tab === 'products'"
+      class="form-actions"
+      @submit.prevent="
+        page = 1;
+        load();
+      "
+    >
+      <label class="field"
+        >套餐名称<input v-model="keyword" maxlength="200" /></label
+      ><button class="button" :disabled="loading">查询</button
+      ><button
+        v-if="editable"
+        type="button"
+        class="button primary"
+        :disabled="loading"
+        @click="
+          importPage = 1;
+          selected = [];
+          options();
+        "
+      >
+        导入通用套餐
+      </button>
+    </form>
+    <div
+      v-if="tab === 'products' && editable && rows.length"
+      class="form-actions"
+    >
+      <span>已选 {{ batchSelected.length }} 个</span
+      ><button
+        class="button"
+        :disabled="busy || loading || !batchSelected.length"
+        @click="batch(1)"
+      >
+        批量生效</button
+      ><button
+        class="button"
+        :disabled="busy || loading || !batchSelected.length"
+        @click="batch(0)"
+      >
+        批量失效</button
+      ><button
+        class="button danger"
+        :disabled="busy || loading || !batchSelected.length"
+        @click="
+          error = '';
+          deletingBatch = true;
+        "
+      >
+        批量移除
+      </button>
+    </div>
+    <p v-if="loading" role="status">正在加载…</p>
+    <div v-if="tab !== 'cards'" class="table-scroll">
+      <table v-if="tab === 'products'">
+        <thead>
+          <tr>
+            <th v-if="editable">选择</th>
+            <th>套餐名称</th>
+            <th>运营商套餐ID</th>
+            <th>容量(MB)</th>
+            <th>计费模式</th>
+            <th>流量属性</th>
+            <th>停机保号费</th>
+            <th>状态</th>
+            <th class="table-actions-heading">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="r in rows" :key="r.id">
+            <td v-if="editable">
+              <input
+                v-model="batchSelected"
+                type="checkbox"
+                :value="Number(r.id)"
+                :disabled="busy || loading"
+                :aria-label="`选择账户套餐 ${r.name}`"
+              />
+            </td>
+            <td>{{ r.name }}</td>
+            <td>{{ r.operator_product_id || "—" }}</td>
+            <td>{{ r.capacity }}</td>
+            <td>{{ r.billing_mode }}</td>
+            <td>{{ r.traffic_attribute || "—" }}</td>
+            <td>{{ r.suspend_fee == null ? "—" : money(r.suspend_fee) }}</td>
+            <td>
+              <StatusBadge
+                :value="r.status"
+                :label="Number(r.status) === 1 ? '有效' : '无效'"
+              />
+            </td>
+            <td class="table-actions">
+              <div class="row-actions">
+                <button class="button small" @click="pricing = r">
+                  {{ editable ? "配置与资费" : "查看配置" }}</button
+                ><button
+                  v-if="editable"
+                  class="button small danger"
+                  @click="
+                    error = '';
+                    deleting = r;
+                  "
+                >
+                  移除绑定
+                </button>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <table v-else>
+        <thead>
+          <tr>
+            <th>操作人</th>
+            <th>操作</th>
+            <th>详情</th>
+            <th>时间</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="r in rows" :key="r.id">
+            <td>{{ r.operator }}</td>
+            <td>{{ r.action }}</td>
+            <td>{{ r.detail }}</td>
+            <td>{{ date(r.created_at) }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p v-if="tab !== 'cards' && !loading && !rows.length">
+      暂无{{ tab === "products" ? "账户套餐" : "操作历史" }}。
+    </p>
+    <div v-if="tab !== 'cards'" class="form-actions">
+      <span>共 {{ total }} 条 · 第 {{ page }} 页</span
+      ><button
+        class="button"
+        :disabled="loading || page <= 1"
+        @click="
+          page--;
+          load();
+        "
+      >
+        上一页</button
+      ><button
+        class="button"
+        :disabled="loading || page * 20 >= total"
+        @click="
+          page++;
+          load();
+        "
+      >
+        下一页
+      </button>
+    </div>
+  </Modal>
+  <Modal
+    :open="importing"
+    title="导入已维护的运营商通用套餐"
+    :busy="busy"
+    wide
+    @close="closeImport"
+  >
+    <div v-if="error" class="alert error" role="alert">{{ error }}</div>
+    <p>
+      套餐由“通用套餐（运营商）”维护；导入后只建立账户绑定，可单独维护账户资费。
+    </p>
+    <form
+      class="form-actions"
+      @submit.prevent="
+        importPage = 1;
+        options();
+      "
+    >
+      <label class="field"
+        >搜索通用套餐<input v-model="importKeyword" maxlength="200" /></label
+      ><button class="button" :disabled="loading || busy">查询</button>
+    </form>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>选择</th>
+            <th>套餐名称</th>
+            <th>共享属性</th>
+            <th>计费模式</th>
+            <th>容量(MB)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="p in available" :key="p.id">
+            <td>
+              <label
+                ><input
+                  v-model="selected"
+                  type="checkbox"
+                  :value="Number(p.id)"
+                  :disabled="!!Number(p.already_bound) || busy || loading"
+                  :aria-label="`选择 ${p.name}`"
+                />{{ Number(p.already_bound) ? "已绑定" : "" }}</label
+              >
+            </td>
+            <td>{{ p.name }}</td>
+            <td>{{ p.share_type }}</td>
+            <td>{{ p.billing_mode }}</td>
+            <td>{{ p.capacity }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="form-actions">
+      <span>共 {{ availableTotal }} 条，已选 {{ selected.length }} 个</span
+      ><button
+        class="button"
+        :disabled="busy || loading || importPage <= 1"
+        @click="
+          importPage--;
+          options();
+        "
+      >
+        上一页</button
+      ><button
+        class="button"
+        :disabled="busy || loading || importPage * 20 >= availableTotal"
+        @click="
+          importPage++;
+          options();
+        "
+      >
+        下一页</button
+      ><button
+        class="button primary"
+        :disabled="busy || loading || !selected.length"
+        @click="bind"
+      >
+        {{ busy ? "导入中…" : "确认导入" }}
+      </button>
+    </div>
+  </Modal>
+  <CarrierProductPricing
+    v-if="pricing"
+    :endpoint="`${base}/products/${pricing.id}`"
+    :name="pricing.name"
+    binding
+    :readonly="!editable"
+    @close="pricing = null"
+    @saved="load"
+  />
+  <DeleteConfirmation
+    :open="!!deleting || deletingBatch"
+    :busy="busy"
+    :error="error"
+    :message="
+      deletingBatch
+        ? `移除选中的 ${batchSelected.length} 个账户套餐绑定？已入库引用的任一绑定会阻止整批删除。`
+        : `移除 ${deleting?.name || ''} 的账户绑定？已被入库引用的绑定不能移除。`
+    "
+    @close="
+      deleting = null;
+      deletingBatch = false;
+    "
+    @confirm="deletingBatch ? batch() : unbind()"
+  />
+</template>
+<style scoped>
+.table-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+th,
+td {
+  padding: 12px;
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+}
+</style>

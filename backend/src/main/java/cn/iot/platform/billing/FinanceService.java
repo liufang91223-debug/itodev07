@@ -311,6 +311,17 @@ public class FinanceService {
     var frozen = amount(wallet, "frozen_amount");
     var cardFee = amount(bill, "postpaid_card_fee");
     if (cardFee.compareTo(frozen) > 0) throw Api.conflict("账单卡板费与冻结金额不一致，请联系管理员核对");
+    // An unrelated bill must never release the locks owned by newly delivered orders.
+    var protectedFees =
+        amount(
+            db.one(
+                "SELECT COALESCE(SUM(postpaid_card_reserved),0) fees FROM purchase_orders"
+                    + " WHERE agent_id=:agent AND postpaid_card_reserved>0"
+                    + " AND (card_fee_bill_id IS NULL OR card_fee_bill_id<>:bill)",
+                Map.of("agent", actor.id(), "bill", id)),
+            "fees");
+    if (cardFee.compareTo(frozen.subtract(protectedFees)) > 0)
+      throw Api.conflict("该账单尚未关联对应订单卡板费，不能释放其他订单冻结资金");
     var available = before.subtract(frozen.subtract(cardFee)).max(BigDecimal.ZERO);
     var fromBalance = available.min(value);
     var fromCredit = value.subtract(fromBalance);
@@ -337,10 +348,13 @@ public class FinanceService {
             cardFee));
     if (cardFee.signum() > 0)
       db.update(
-          "UPDATE purchase_orders p SET p.card_fee_deducted=1,p.updated_at=NOW(6) WHERE"
-              + " p.agent_id=:agent AND p.status='已完成' AND p.card_fee_deducted=0 AND EXISTS(SELECT"
-              + " 1 FROM order_items i WHERE i.order_id=p.id AND i.billing_mode='after_pay')",
-          Map.of("agent", actor.id()));
+          "UPDATE purchase_orders p SET"
+              + " p.card_fee_deducted=1,p.settled_amount=p.settled_amount+p.postpaid_card_reserved,"
+              + " p.postpaid_card_reserved=0,p.settlement_status='postpaid_card_settled',p.updated_at=NOW(6)"
+              + " WHERE p.agent_id=:agent AND p.card_fee_bill_id=:bill AND p.status='已完成' AND"
+              + " p.card_fee_deducted=0 AND EXISTS(SELECT 1 FROM order_items i WHERE"
+              + " i.order_id=p.id AND i.billing_mode='after_pay')",
+          Map.of("agent", actor.id(), "bill", id));
     db.insert(
         "wallet_logs",
         Map.of(

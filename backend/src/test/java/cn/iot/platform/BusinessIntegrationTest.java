@@ -80,6 +80,40 @@ class BusinessIntegrationTest {
     return account;
   }
 
+  @Autowired cn.iot.platform.carrier.JdbcCarrierCallLogs carrierCallLogs;
+  @Autowired org.springframework.transaction.PlatformTransactionManager transactions;
+
+  @Test
+  void carrierLogsCommitIndependentlyOfBusinessRollback() {
+    long account = pollingAccount("appid_password", 1);
+    try {
+      new org.springframework.transaction.support.TransactionTemplate(transactions).execute(status -> {
+        carrierCallLogs.record(new cn.iot.platform.carrier.CarrierCallObserver.Call(account, "移动",
+            "cmcc.status", 1, "89860000000000000001", java.time.Instant.now(), 123,
+            cn.iot.platform.carrier.CarrierResponse.Error.NOT_OWNED, "12009", 0));
+        status.setRollbackOnly(); return null;
+      });
+      var log = db.one("SELECT * FROM api_call_logs WHERE carrier_account_id=:id", Map.of("id", account));
+      assertThat(log).containsEntry("status", "失败").containsEntry("iccid", "89860000000000000001");
+      assertThat(log.get("event_content").toString()).contains("\"card_count\":1", "\"duration_ms\":123", "NOT_OWNED");
+      assertThat(log.get("actual_start_time")).isNotNull(); assertThat(log.get("actual_end_time")).isNotNull();
+    } finally {
+      db.update("DELETE FROM api_call_logs WHERE carrier_account_id=:id", Map.of("id", account));
+    }
+  }
+
+  @Test
+  void carrierCapabilitiesRequirePermissionAndDescribeOnlyImplementedOperations() {
+    String path = "/api/v1/admin/carrier-accounts/integration-capabilities?carrier=";
+    assertThat(get(null, path + "移动").getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    var mobile = data(get(admin, path + "中国移动"));
+    assertThat(mobile.get("implemented")).isEqualTo(true);
+    assertThat((Map<String, Boolean>) mobile.get("capabilities")).containsEntry("status", true).containsEntry("pcc", true).containsEntry("status_change", false);
+    var telecom = data(get(admin, path + "电信"));
+    assertThat(telecom.get("implemented")).isEqualTo(true);
+    assertThat((Map<String, Boolean>) telecom.get("capabilities")).containsEntry("status", true).containsEntry("usage", true).containsEntry("pcc", false);
+  }
+
   Map<String, Object> pollingRule(String key, String value, String unit, String time, int status) {
     return Map.of(
         "rule_key", key, "rule_value", value, "unit", unit, "start_time", time, "status", status);
@@ -96,10 +130,10 @@ class BusinessIntegrationTest {
   void pollingDefaultsAreReadOnlyAndAccountRulesRemainIsolated() {
     long a = pollingAccount("appid_password", 1), b = pollingAccount("ak_sk", 1);
     String path = "/api/v1/admin/carrier-accounts/" + a + "/api-call-rules";
-    assertThat(pollingRows(a)).hasSize(16);
+    assertThat(pollingRows(a)).hasSize(17);
     assertThat(count("SELECT COUNT(*) FROM api_call_rules WHERE carrier_account_id=:id", a))
         .isZero();
-    assertThat(data(get(admin, path)).get("execution_ready")).isEqualTo(false);
+    assertThat(data(get(admin, path)).get("execution_ready")).isEqualTo(true);
     assertThat(
             put(admin, path, Map.of("rules", List.of(pollingRule("reserved_2", "0", "分钟", "", 1))))
                 .getStatusCode())
@@ -1816,6 +1850,9 @@ class BusinessIntegrationTest {
         grand = customer("0", "0", 3, child.id()),
         foreign = customer("0", "0");
     long card = transferableCard(root, "13800000001");
+    @SuppressWarnings("unchecked") var targetOptions=(List<Map<String,Object>>)data(get(root.token(), "/api/v1/client/card-transfers/form-options")).get("targets");
+    assertThat(targetOptions.stream().map(row -> ((Number)row.get("id")).longValue()).toList())
+        .containsExactlyInAnyOrder(child.id(),sibling.id());
     String iccid =
         db.one("SELECT iccid FROM cards WHERE id=:id", Map.of("id", card)).get("iccid").toString();
     var body = transferBody(card, "transfer", child.id(), false);

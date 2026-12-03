@@ -84,8 +84,8 @@ public class Resources {
               "carrier-accounts",
               new Spec(
                   "carrier_accounts",
-                  "r.id,r.name,r.supplier_id,r.carrier_type,r.province_city,r.contact_person,r.contact_email,r.contact_phone,r.sms_enabled,r.api_enabled,r.account_type,r.created_at,r.updated_at",
-                  "r.name",
+                  "r.id,r.name,r.supplier_id,(SELECT s.name FROM suppliers s WHERE s.id=r.supplier_id) supplier_name,r.external_api_category,(SELECT d.name FROM external_api_categories d WHERE d.code=r.external_api_category) external_api_category_name,r.carrier_type,r.province_city,r.contact_person,r.contact_email,r.contact_phone,r.sms_enabled,r.api_enabled,r.account_type,r.platform_account,r.status,r.created_at,r.updated_at",
+                  "CONCAT_WS(' ',r.name,r.external_api_category,(SELECT d.name FROM external_api_categories d WHERE d.code=r.external_api_category))",
                   false,
                   Map.of(),
                   Set.of())),
@@ -255,6 +255,16 @@ public class Resources {
     access(actor, resource, "view");
     var q = query(actor, resource, keyword, status);
     return db.paginate(q.from(), spec(resource).columns(), "r.id DESC", q.args(), page, size);
+  }
+
+  public Map<String, Object> supplierFormOptions(Actor actor) {
+    if (!actor.allowed("suppliers", "create") && !actor.allowed("suppliers", "edit"))
+      throw Api.denied();
+    return Map.of(
+        "contracting_parties",
+        db.rows(
+            "SELECT id,name,credit_code,status FROM contracting_parties ORDER BY name,id",
+            Map.of()));
   }
 
   public Map<String, Object> detail(Actor actor, String resource, long id) {

@@ -10,6 +10,9 @@ test("移动账户配置保留已存密码，展示流量、状态和部分失�
     id: 1,
     name: "模拟移动账户",
     supplier_id: 1,
+    carrier_type: "移动",
+    account_type: "运营商API",
+    status: 1,
     api_enabled: 1,
     auth_method: "appid_password",
     api_app_code: "mock-app",
@@ -29,6 +32,28 @@ test("移动账户配置保留已存密码，展示流量、状态和部分失�
         user: { name: "模拟管理员", role_code: "SUPER_ADMIN" },
         permissions: {},
       };
+    else if (path.endsWith("/carrier-accounts/form-options"))
+      data = {
+        external_categories: [
+          {
+            code: "CMCC",
+            name: "中国移动",
+            handler: "CMCC",
+            account_type: "运营商API",
+            carrier_type: "移动",
+            status: 1,
+          },
+          {
+            code: "CMTE",
+            name: "中国电信",
+            handler: "CMTE",
+            account_type: "运营商API",
+            carrier_type: "电信",
+            status: 1,
+          },
+        ],
+        suppliers: [{ id: 1, name: "模拟供应商", status: 1 }],
+      };
     else if (path.endsWith("/cmcc/accounts/1/query")) {
       const body = request.postDataJSON();
       queried.push(body);
@@ -44,7 +69,7 @@ test("移动账户配置保留已存密码，展示流量、状态和部分失�
         complete: queried.length === 1,
         synced: !!body.sync,
       };
-    } else if (path.endsWith("/cmcc/accounts/1")) {
+    } else if (path.endsWith("/carrier-accounts/1")) {
       if (request.method() === "PUT") {
         saved.push(request.postDataJSON());
         data = { id: 1 };
@@ -76,11 +101,11 @@ test("移动账户配置保留已存密码，展示流量、状态和部分失�
   ).toBeVisible();
   await page.getByRole("button", { name: "配置账户", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("textbox", { name: /^Password/ })).toHaveValue(
+  await expect(dialog.getByRole("textbox", { name: /^查询密码/ })).toHaveValue(
     "",
   );
   await expect(dialog).toContainText("已配置，留空保留现有密码");
-  await dialog.getByRole("button", { name: "保存配置", exact: true }).click();
+  await dialog.getByRole("button", { name: "保存账户", exact: true }).click();
   await expect(dialog).not.toBeVisible();
   expect(saved).toHaveLength(1);
   expect(saved[0].api_password).toBe("");
@@ -116,7 +141,7 @@ test("移动账户配置保留已存密码，展示流量、状态和部分失�
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBe(true);
-  await page.getByRole("button", { name: "新增移动账户", exact: true }).click();
+  await page.getByRole("button", { name: "新增", exact: true }).click();
   await dialog.getByLabel("鉴权方式").selectOption("ak_sk");
   await expect(dialog.getByLabel("Access Key", { exact: true })).toBeVisible();
   await expect(dialog.getByLabel("Secret Key", { exact: true })).toBeVisible();
@@ -161,6 +186,6 @@ test("只有查看权限的管理员不能配置或触发移动查询", async ({
     page.getByRole("button", { name: "配置账户", exact: true }),
   ).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "新增移动账户", exact: true }),
+    page.getByRole("button", { name: "新增", exact: true }),
   ).toHaveCount(0);
 });

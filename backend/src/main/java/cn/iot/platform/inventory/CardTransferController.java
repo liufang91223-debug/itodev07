@@ -43,4 +43,7 @@ public class CardTransferController {
   Object transfer(@RequestBody Map<String, Object> body) {
     return Api.ok(transfers.transfer(Actor.current(), body));
   }
+
+  @GetMapping("/api/v1/client/card-transfers/form-options")
+  Object options() { return transfers.options(Actor.current()); }
 }

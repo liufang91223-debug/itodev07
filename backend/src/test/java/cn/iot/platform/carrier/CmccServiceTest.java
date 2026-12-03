@@ -11,6 +11,45 @@ import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
 class CmccServiceTest {
+  @Test void informationQueryDoesNotRequestStatusOrUsageAndWritesInventoryDates() {
+    when(client.identity(any(),eq(iccid))).thenReturn(Map.of("msisdn","1442578058669", "imsi","460130478058669"));
+    when(client.basic(any(),eq(iccid))).thenReturn(Map.of("activate_time",java.time.LocalDateTime.of(2026,11,18,9,21)));
+    when(db.update(startsWith("UPDATE cards"),anyMap())).thenReturn(1);
+    var result = data(service.query(admin,1,Map.of("iccid",iccid,"query","info","sync",true)));
+    assertEquals(true,result.get("complete")); assertEquals(true,result.get("synced"));
+    verify(client,never()).status(any(),anyString()); verify(client,never()).usage(any(),anyString());
+    verify(db).update(contains("i.activation_time=c.activate_time"),eq(Map.of("account",1L,"iccid",iccid)));
+  }
+
+  @Test void informationSyncRequiresInventoryPermissionAndThirdPartyAccountsNeverContactCmcc() {
+    var limited = new Actor(2,"admin","limited","Limited","OPERATOR",Map.of(
+        "/carrier_accounts",Map.of("edit",true),"/sim_cards",Map.of("edit",true)));
+    assertEquals(403, assertThrows(Api.Failure.class, () -> service.query(limited,1,Map.of("iccid",iccid,"query","info","sync",true))).status);
+    verifyNoInteractions(db,client);
+    account.put("account_type","第三方API");
+    assertEquals(409, assertThrows(Api.Failure.class, () -> service.query(admin,1,Map.of("iccid",iccid,"query","info"))).status);
+    verifyNoInteractions(client);
+  }
+
+  @Test void detailSyncRequiresInventoryPermissionBeforeAnyExternalCall() {
+    var limited = new Actor(2,"admin","limited","Limited","OPERATOR",Map.of(
+        "/carrier_accounts",Map.of("edit",true),"/sim_cards",Map.of("edit",true)));
+    assertEquals(403, assertThrows(Api.Failure.class, () -> service.query(limited,1,Map.of("iccid",iccid,"query","details","sync",true))).status);
+    verifyNoInteractions(db,client);
+  }
+
+  @Test void detailsPersistSuccessfulFieldsAndReportIndependentFailures() {
+    when(client.identity(any(),eq(iccid))).thenReturn(Map.of("imsi","001234567890123"));
+    when(client.basic(any(),eq(iccid))).thenThrow(CmccClient.upstream("基本信息失败","upstream"));
+    when(client.status(any(),eq(iccid))).thenReturn(Map.of("carrier_card_status","停机"));
+    when(client.usage(any(),eq(iccid))).thenReturn(Map.of("flow_used",new BigDecimal("2.00"),"unit","MB"));
+    when(db.update(startsWith("UPDATE cards"),anyMap())).thenReturn(1);
+    var result=data(service.query(admin,1,Map.of("iccid",iccid,"query","details","sync",true)));
+    assertEquals(false,result.get("complete")); assertEquals(true,result.get("synced"));
+    assertTrue(((Map<?,?>)result.get("errors")).containsKey("basic"));
+    verify(db).update(argThat(sql -> sql.startsWith("UPDATE cards") && sql.contains("c.imsi=:imsi") && !sql.contains("open_date=")),argThat(args -> args.get("imsi").equals("001234567890123")));
+    verify(db).update(argThat(sql -> sql.startsWith("UPDATE sim_card_inventories") && sql.contains("carrier_status=") && !sql.contains("activation_time=")),eq(Map.of("account",1L,"iccid",iccid)));
+  }
   Db db;
   Audit audit;
   CmccClient client;
@@ -20,10 +59,12 @@ class CmccServiceTest {
   final String iccid = "89860000000000000001";
   @BeforeEach void setup() {
     db = mock(Db.class); audit = mock(Audit.class); client = mock(CmccClient.class);
-    service = new CmccService(db, audit, client);
+    service = new CmccService(db, audit, client, new CarrierAccountService(db, audit, client));
     account = new HashMap<>(Map.of("id", 1L, "name", "test", "supplier_id", 1L, "api_enabled", 1,
         "status", 1, "auth_method", "appid_password", "api_app_code", "test-app", "api_password", "secret"));
+    account.put("carrier_type", "中国移动");
     when(db.one(contains("FROM carrier_accounts"), anyMap())).thenReturn(account);
+    when(db.one(contains("FROM external_api_categories"),anyMap())).thenReturn(Map.of("code","CMCC","name","中国移动","handler","CMCC","account_type","运营商API","status",1));
     when(db.rows(contains("FROM api_call_rules"), anyMap())).thenReturn(List.of());
   }
   @SuppressWarnings("unchecked")

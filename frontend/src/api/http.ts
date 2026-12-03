@@ -44,11 +44,21 @@ export async function request<T = Row>(
   }
   return result;
 }
-export async function download(path: string, name: string) {
+export async function download(
+  path: string,
+  name: string,
+  options: RequestInit = {},
+) {
+  const headers = new Headers(options.headers);
+  headers.set(
+    "Authorization",
+    `Bearer ${sessionStorage.getItem("iot_token") || ""}`,
+  );
+  if (options.body && !(options.body instanceof FormData))
+    headers.set("Content-Type", "application/json");
   const response = await fetch(`/api/v1/${area()}${path}`, {
-    headers: {
-      Authorization: `Bearer ${sessionStorage.getItem("iot_token") || ""}`,
-    },
+    ...options,
+    headers,
   });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));

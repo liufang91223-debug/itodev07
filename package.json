@@ -13,6 +13,7 @@
     "test:integration": "node scripts/run.mjs test",
     "test:e2e": "node scripts/run.mjs e2e",
     "migration:check": "node scripts/check-migration.mjs",
+    "migration:audit": "python3 scripts/audit-parity.py",
     "db:check": "node scripts/check-database.mjs",
     "paths:check": "node scripts/check-paths.mjs",
     "release:check": "node scripts/check-migration.mjs --release",

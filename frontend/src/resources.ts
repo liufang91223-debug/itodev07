@@ -32,6 +32,7 @@ export interface Field {
   required?: boolean;
   max?: number;
   options?: [string | number, string][];
+  clearable?: boolean;
   createOnly?: boolean;
   editOnly?: boolean;
   hint?: string;
@@ -39,7 +40,7 @@ export interface Field {
 export interface Column {
   key: string;
   label: string;
-  format?: "money" | "date" | "status" | "progress";
+  format?: "money" | "date" | "status" | "progress" | "months" | "traffic";
 }
 export interface Resource {
   title: string;
@@ -47,6 +48,7 @@ export interface Resource {
   group: string;
   icon: any;
   columns: Column[];
+  clientColumns?: Column[];
   detailKey?: string;
   fields?: Field[];
   client?: boolean;
@@ -63,6 +65,90 @@ const col = (
   format?: Column["format"],
 ): Column => ({ key, label, format });
 export const resources: Record<string, Resource> = {
+  "base-carrier-products": {
+    export: true,
+    title: "通用套餐（运营商）",
+    subtitle: "维护运营商套餐原件和资费，供账户绑定与库存入库使用。",
+    group: "基础资料",
+    icon: Package,
+    columns: [
+      col("name", "套餐名称"),
+      col("tags", "标签"),
+      col("share_type", "共享属性"),
+      col("billing_mode", "计费模式"),
+      col("billing_rule", "计费规则"),
+      col("capacity", "容量(MB)"),
+      col("service_cycle_type", "服务周期类型"),
+      col("service_cycle_value", "服务周期数量"),
+      col("status", "状态"),
+    ],
+    fields: [
+      { key: "name", label: "套餐名称", required: true, max: 200 },
+      { key: "tags", label: "标签", max: 100 },
+      {
+        key: "share_type",
+        label: "共享属性",
+        type: "select",
+        required: true,
+        options: [
+          ["单卡", "单卡"],
+          ["流量共享", "流量共享"],
+          ["流量池", "流量池"],
+        ],
+      },
+      {
+        key: "billing_mode",
+        label: "计费模式",
+        type: "select",
+        required: true,
+        options: [
+          ["预付", "预付"],
+          ["后付", "后付"],
+        ],
+      },
+      {
+        key: "billing_rule",
+        label: "计费规则",
+        type: "select",
+        clearable: true,
+        options: [
+          ["单档位计费", "单档位计费"],
+          ["阶梯计费", "阶梯计费"],
+          ["按时长计费", "按时长计费"],
+        ],
+      },
+      {
+        key: "capacity",
+        label: "套餐容量(MB)",
+        type: "number",
+        required: true,
+      },
+      {
+        key: "service_cycle_type",
+        label: "服务周期类型",
+        type: "select",
+        required: true,
+        options: [
+          ["自然月", "自然月"],
+          ["按天", "按天"],
+        ],
+      },
+      {
+        key: "service_cycle_value",
+        label: "服务周期数量",
+        type: "number",
+      },
+      {
+        key: "status",
+        label: "状态",
+        type: "select",
+        options: [
+          [1, "有效"],
+          [0, "无效"],
+        ],
+      },
+    ],
+  },
   products: {
     title: "套餐采购",
     subtitle: "选择合适的连接方案，轻松开启业务。",
@@ -128,10 +214,10 @@ export const resources: Record<string, Resource> = {
       },
       {
         key: "target_agent_id",
-        label: "目标单位编号",
-        type: "number",
+        label: "目标单位",
+        type: "select",
         required: true,
-        hint: "填写直接下级单位的编号，可在下级单位记录详情查看。",
+        hint: "选择已维护的有效直接下级单位。",
       },
       { key: "remark", label: "备注", type: "textarea", max: 256 },
     ],
@@ -238,10 +324,10 @@ export const resources: Record<string, Resource> = {
       },
       {
         key: "parent_id",
-        label: "上级客户编号",
-        type: "number",
+        label: "上级客户",
+        type: "select",
         createOnly: true,
-        hint: "一级客户留空，二、三级填写直接上级客户编号",
+        hint: "选择对应层级的有效上级客户。",
       },
       { key: "credit_limit", label: "信用额度（元）", type: "money" },
       {
@@ -264,6 +350,21 @@ export const resources: Record<string, Resource> = {
     icon: Radio,
     client: true,
     search: "输入至少6位卡号前缀",
+    clientColumns: [
+      col("iccid", "ICCID"),
+      col("msisdn", "手机号码"),
+      col("imsi", "IMSI"),
+      col("carrier", "运营商"),
+      col("current_holder_name", "当前持有单位"),
+      col("customer_package_name", "运营商套餐"),
+      col("customer_pool_name", "运营商流量池"),
+      col("customer_package_capacity", "套餐流量", "traffic"),
+      col("current_topup", "加油包", "traffic"),
+      col("customer_open_card_date", "开卡时间", "date"),
+      col("status", "SIM卡状态", "status"),
+      col("online_status", "联网状态", "status"),
+      col("activation_time", "激活时间", "date"),
+    ],
     columns: [
       col("iccid", "ICCID"),
       col("msisdn", "MSISDN"),
@@ -282,12 +383,30 @@ export const resources: Record<string, Resource> = {
     search: "输入至少6位卡号前缀",
     columns: [
       col("iccid", "ICCID"),
-      col("msisdn", "MSISDN"),
+      col("msisdn", "手机号码"),
+      col("imsi", "IMSI"),
       col("supplier_name", "供应商"),
+      col("carrier_type", "运营商种类"),
       col("carrier_account_name", "运营商账户"),
+      col("vpdn_group_id", "VPDN分组ID"),
       col("billing_mode", "计费模式"),
-      col("status", "库存状态", "status"),
+      col("product_name", "运营商套餐"),
+      col("apn_params", "APN参数"),
+      col("carrier_status", "运营商状态", "status"),
+      col("card_material", "卡片材质"),
+      col("card_size", "卡片尺寸"),
+      col("overspeed_stop", "超套停", "status"),
       col("inbound_time", "入库时间", "date"),
+      col("test_months", "运营商测试期", "months"),
+      col("silence_period", "运营商沉默期", "months"),
+      col("activation_time", "运营商激活时间", "date"),
+      col("data_update_time", "数据更新时间", "date"),
+      col("batch_no", "入库批次"),
+      col("carrier_package_name", "供应商实际套餐"),
+      col("carrier_expire_time", "供应商到期时间", "date"),
+      col("flow_used", "运营商用量（MB）"),
+      col("open_date", "开卡日期", "date"),
+      col("status", "库存状态", "status"),
     ],
   },
   "base-products": {
@@ -450,19 +569,21 @@ export const resources: Record<string, Resource> = {
     fields: [
       {
         key: "agent_id",
-        label: "客户编号",
-        type: "number",
+        label: "客户",
+        type: "select",
+        options: [],
         required: true,
         createOnly: true,
-        hint: "在客户管理的列表或详情中查看客户编号。",
+        hint: "从已维护的有效客户中选择。",
       },
       {
         key: "base_product_id",
-        label: "通用套餐编号",
-        type: "number",
+        label: "通用套餐",
+        type: "select",
+        options: [],
         required: true,
         createOnly: true,
-        hint: "在通用套餐列表中查看套餐编号。",
+        hint: "从已维护的通用套餐中选择。",
       },
       {
         key: "price",
@@ -495,6 +616,57 @@ export const resources: Record<string, Resource> = {
       col("total_amount", "订单金额", "money"),
       col("status", "订单状态", "status"),
       col("created_at", "创建时间", "date"),
+    ],
+    fields: [
+      {
+        key: "agent_id",
+        label: "客户",
+        type: "select",
+        required: true,
+        options: [],
+        createOnly: true,
+      },
+      {
+        key: "order_no",
+        label: "订单编号",
+        max: 100,
+        hint: "留空由系统生成",
+        createOnly: true,
+      },
+      {
+        key: "total_quantity",
+        label: "总张数",
+        type: "number",
+        required: true,
+        createOnly: true,
+      },
+      {
+        key: "total_amount",
+        label: "总金额（元）",
+        type: "money",
+        required: true,
+        createOnly: true,
+      },
+      {
+        key: "delivery_method",
+        label: "配送方式",
+        type: "select",
+        required: true,
+        options: [
+          ["商家邮寄", "商家邮寄"],
+          ["自提", "自提"],
+        ],
+        createOnly: true,
+      },
+      { key: "express_company", label: "快递公司", max: 100, createOnly: true },
+      { key: "tracking_no", label: "快递单号", max: 100, createOnly: true },
+      {
+        key: "remarks",
+        label: "备注",
+        type: "textarea",
+        max: 500,
+        createOnly: true,
+      },
     ],
   },
   wallets: {
@@ -670,9 +842,11 @@ export const resources: Record<string, Resource> = {
       { key: "code", label: "供应商编码", max: 50 },
       {
         key: "contracting_party_id",
-        label: "签约主体编号",
-        type: "number",
-        hint: "填写签约主体页面中的编号，可留空",
+        label: "签约主体",
+        type: "select",
+        options: [],
+        clearable: true,
+        hint: "从已维护的签约主体中选择，可留空",
       },
       { key: "contact_person", label: "联系人", max: 100 },
       { key: "contact_phone", label: "联系手机", max: 20 },
@@ -722,16 +896,42 @@ export const resources: Record<string, Resource> = {
   },
   "carrier-accounts": {
     title: "运营商账户",
-    subtitle: "管理接入账户，配置中国移动鉴权并查询流量和卡状态。",
+    subtitle: "关联供应商，维护运营商平台账号与接口查询凭据。",
     group: "基础资料",
     icon: NetworkIcon(),
     columns: [
       col("name", "账户名称"),
       col("carrier_type", "运营商"),
-      col("supplier_id", "供应商编号"),
+      col("supplier_name", "所属供应商"),
+      col("external_api_category", "外部分类"),
+      col("platform_account", "平台账号"),
       col("province_city", "区域"),
       col("contact_person", "联系人"),
       col("contact_phone", "联系电话"),
+      col("api_enabled", "接口调用", "status"),
+      col("status", "状态", "status"),
+    ],
+  },
+  "carrier-traffic-pools": {
+    title: "运营商流量池",
+    subtitle: "查看运营商流量池、所属账户与池内卡片。",
+    group: "基础资料",
+    icon: Layers3,
+    export: true,
+    columns: [
+      col("name", "流量池名称"),
+      col("pool_code", "流量池编号"),
+      col("supplier_name", "供应商"),
+      col("carrier_account_name", "运营商账户"),
+      col("capacity", "容量(MB)"),
+      col("oversell_ratio_book", "账面超卖比例"),
+      col("oversell_ratio_pool", "入池超卖比例"),
+      col("status", "状态"),
+      col("billing_mode", "计费模式"),
+      col("monthly_limit", "本月限额"),
+      col("card_count", "池内卡数"),
+      col("operator_usage", "运营商已用(MB)"),
+      col("customer_usage", "客户已用(MB)"),
     ],
   },
   "card-types": {

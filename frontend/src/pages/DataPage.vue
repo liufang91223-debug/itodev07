@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, ref, watch } from "vue";
+import { isStatusField } from "../status";
+import StatusBadge from "../components/StatusBadge.vue";
+import {
+  computed,
+  onMounted,
+  onBeforeUnmount,
+  ref,
+  watch,
+  useSlots,
+} from "vue";
 import { useRoute } from "vue-router";
 import {
   Plus,
@@ -19,10 +28,22 @@ import Modal from "../components/Modal.vue";
 import DeleteConfirmation from "../components/DeleteConfirmation.vue";
 import ProductPricing from "../components/ProductPricing.vue";
 import CustomerForm from "../components/CustomerForm.vue";
+const props = defineProps<{
+  externalEditor?: boolean;
+  externalCreateOnly?: boolean;
+  selectable?: (row: Row) => boolean;
+}>();
+const slots = useSlots();
+const emit = defineEmits<{ create: []; edit: [row: Row] }>();
 const route = useRoute(),
   session = useSession();
 const key = String(route.params.resource),
   config = resources[key]!;
+const columns = computed(() =>
+  session.actor === "client"
+    ? config.clientColumns || config.columns
+    : config.columns,
+);
 const rows = ref<Row[]>([]),
   total = ref(0),
   page = ref(1),
@@ -31,6 +52,20 @@ const rows = ref<Row[]>([]),
   busy = ref(false),
   error = ref(""),
   notice = ref("");
+const selectedIds = ref<number[]>([]);
+const selectableRows = computed(() =>
+  rows.value.filter((row) => props.selectable?.(row)),
+);
+const selectedRows = computed(() =>
+  selectableRows.value.filter((row) =>
+    selectedIds.value.includes(Number(row.id)),
+  ),
+);
+function selectRow(row: Row, checked: boolean) {
+  selectedIds.value = checked
+    ? [...selectedIds.value, Number(row.id)]
+    : selectedIds.value.filter((id) => id !== Number(row.id));
+}
 const accessible = computed(
   () =>
     session.can(key) &&
@@ -45,7 +80,9 @@ const can = (action: string) =>
 const canCreate = computed(
   () =>
     accessible.value &&
-    ((!!config.fields && key !== "card-transfers" && can("create")) ||
+    (((!!config.fields || props.externalEditor) &&
+      key !== "card-transfers" &&
+      can("create")) ||
       (session.actor === "client" &&
         (key === "recharge-orders" ||
           (config.clientCreate &&
@@ -57,6 +94,21 @@ onBeforeUnmount(() => {
   loadVersion++;
 });
 const pages = computed(() => Math.max(1, Math.ceil(total.value / size.value)));
+const carrierFilters = ref<Record<string, string>>({
+  share_type: "",
+  billing_mode: "",
+  billing_rule: "",
+  status: "",
+});
+const carrierFilterFields = computed(() =>
+  key === "base-carrier-products"
+    ? config.fields!.filter((f) =>
+        ["share_type", "billing_mode", "billing_rule", "status"].includes(
+          f.key,
+        ),
+      )
+    : [],
+);
 function query() {
   const q = new URLSearchParams({
     page: String(page.value),
@@ -67,6 +119,11 @@ function query() {
       key === "recharge-orders" ? "trade_no" : "keyword",
       keyword.value.trim(),
     );
+  if (key === "sim-card-inventories" && route.query.batch_id)
+    q.set("batch_id", String(route.query.batch_id));
+  if (key === "base-carrier-products")
+    for (const [field, value] of Object.entries(carrierFilters.value))
+      if (value !== "") q.set(field, value);
   return q.toString();
 }
 async function load() {
@@ -78,6 +135,7 @@ async function load() {
     const result = await request(`/${config.endpoint || key}?${query()}`);
     if (version !== loadVersion) return;
     rows.value = result.items;
+    selectedIds.value = [];
     total.value = result.total;
     if (page.value > pages.value) {
       page.value = pages.value;
@@ -99,13 +157,31 @@ function changePage(delta: number) {
 }
 function showValue(row: Row, column: Column) {
   const v = row[column.key];
+  if (v == null || v === "") return "—";
+  if (column.key === "overspeed_stop")
+    return Number(v) === 1 ? "已开启" : "已关闭";
+  if (key === "carrier-accounts" && column.key === "api_enabled")
+    return Number(v) === 1 ? "启用" : "停用";
   if (key === "business-persons" && column.key === "status")
     return Number(v) === 1 ? "在职" : "离职";
+  if (
+    [
+      "carrier-accounts",
+      "base-carrier-products",
+      "contracting-parties",
+    ].includes(key) &&
+    column.key === "status"
+  )
+    return Number(v) === 1 ? "有效" : "无效";
+  if (key === "suppliers" && column.key === "status")
+    return Number(v) === 1 ? "有效" : "停用";
   if (column.key === "account_enabled")
     return Number(v) === 1 ? "已开启" : "已关闭";
-  if (v == null || v === "") return "—";
   if (column.format === "money") return `¥${money(v)}`;
   if (column.format === "date") return date(v);
+  if (column.format === "months") return `${v}个月`;
+  if (column.format === "traffic")
+    return `${Number(v).toFixed(2)} ${column.key === "current_topup" ? "MB" : row.customer_capacity_unit || "MB"}`;
   if (column.format === "progress") return `${v}%`;
   if (column.format === "status" && typeof v === "number")
     return (
@@ -113,25 +189,6 @@ function showValue(row: Row, column: Column) {
       String(v)
     );
   return labels[String(v)] || String(v);
-}
-function badge(v: unknown) {
-  return [
-    "1",
-    "normal",
-    "active",
-    "approved",
-    "completed",
-    "success",
-    "paid",
-    "已发布",
-    "已完成",
-  ].includes(String(v))
-    ? "positive"
-    : ["2", "failed", "rejected", "cancelled", "已下架", "冻结"].includes(
-          String(v),
-        )
-      ? "negative"
-      : "neutral";
 }
 const detail = ref<Row | null>(null);
 const pricing = ref<Row | null>(null);
@@ -147,6 +204,7 @@ function availableActions(row: Row) {
     can("operate") &&
     ["待审核", "处理中", "待划拨", "审核无效"].includes(row.status);
   return {
+    pools: key === "carrier-accounts" && session.can("carrier-traffic-pools"),
     pricing:
       ["base-products", "agent-products"].includes(key) &&
       can("edit") &&
@@ -159,7 +217,11 @@ function availableActions(row: Row) {
     returnOrder: operableOrder,
     toCart:
       key === "orders" && session.actor === "client" && row.status === "已退回",
-    edit: !!config.fields && can("edit"),
+    edit:
+      key !== "orders" &&
+      !props.externalCreateOnly &&
+      (!!config.fields || props.externalEditor) &&
+      can("edit"),
     permissions:
       key === "roles" && session.isSuper && row.code !== "SUPER_ADMIN",
     review:
@@ -173,13 +235,18 @@ function availableActions(row: Row) {
       Number(row.total_amount) > 0,
     delete:
       !!config.fields &&
+      key !== "orders" &&
       can("delete") &&
       !(key === "roles" && row.code === "SUPER_ADMIN") &&
       !(key === "admin-users" && row.id === session.user?.id),
   };
 }
-const showActions = computed(() =>
-  rows.value.some((row) => Object.values(availableActions(row)).some(Boolean)),
+const showActions = computed(
+  () =>
+    !!slots["row-actions"] ||
+    rows.value.some((row) =>
+      Object.values(availableActions(row)).some(Boolean),
+    ),
 );
 async function openDetail(row: Row) {
   error.value = "";
@@ -197,7 +264,7 @@ async function openDetail(row: Row) {
   }
 }
 const detailColumns = computed(() => {
-  const cols = [...config.columns];
+  const cols = [...columns.value];
   for (const f of config.fields || [])
     if (
       !(key === "agents" && f.key === "manager_id") &&
@@ -226,7 +293,10 @@ const editing = ref(false),
   model = ref<Row>({}),
   saving = ref(false),
   formError = ref(""),
-  roleOptions = ref<[number, string][]>([]);
+  roleOptions = ref<[number, string][]>([]),
+  contractingPartyOptions = ref<[number, string][]>([]),
+  productCustomerOptions = ref<[number, string][]>([]),
+  baseProductOptions = ref<[number, string][]>([]);
 const fields = computed<Field[]>(() => {
   if (key === "recharge-orders")
     return [
@@ -264,6 +334,14 @@ const fields = computed<Field[]>(() => {
       (f) =>
         !(
           key === "agents" &&
+          f.key === "parent_id" &&
+          Number(model.value.agent_level) === 1
+        ),
+    )
+    .filter(
+      (f) =>
+        !(
+          key === "agents" &&
           f.key === "credit_limit" &&
           Number(model.value.agent_level) !== 1
         ),
@@ -277,6 +355,51 @@ const fields = computed<Field[]>(() => {
         ),
     )
     .map((f) => {
+      if (key === "agents" && f.key === "parent_id")
+        return {
+          ...f,
+          required: true,
+          options: parentOptions.value
+            .filter(
+              (p) =>
+                Number(p.agent_level) === Number(model.value.agent_level) - 1,
+            )
+            .map((p) => [Number(p.id), p.name] as [number, string]),
+        };
+      if (key === "card-transfers" && f.key === "target_agent_id")
+        return {
+          ...f,
+          options: transferTargets.value,
+          hint: transferTargets.value.length
+            ? f.hint
+            : "暂无可用的直接下级单位，请先维护下级单位。",
+        };
+      if (key === "orders" && f.key === "agent_id")
+        return { ...f, options: productCustomerOptions.value };
+      if (key === "agent-products" && f.key === "agent_id")
+        return {
+          ...f,
+          options: productCustomerOptions.value,
+          hint: productCustomerOptions.value.length
+            ? f.hint
+            : "暂无有效客户，请先在“客户管理”页面维护。",
+        };
+      if (key === "agent-products" && f.key === "base_product_id")
+        return {
+          ...f,
+          options: baseProductOptions.value,
+          hint: baseProductOptions.value.length
+            ? f.hint
+            : "暂无通用套餐，请先在“通用套餐”页面维护。",
+        };
+      if (key === "suppliers" && f.key === "contracting_party_id")
+        return {
+          ...f,
+          options: contractingPartyOptions.value,
+          hint: contractingPartyOptions.value.length
+            ? f.hint
+            : "暂无签约主体，请先在基础资料的“签约主体”页面维护，也可暂不选择",
+        };
       if (key === "agents" && f.key === "manager_id")
         return { ...f, options: managerOptions.value };
       if (key === "agents" && f.key === "login_account")
@@ -294,6 +417,14 @@ const fields = computed<Field[]>(() => {
 });
 const managerOptions = ref<[number, string][]>([]),
   regions = ref<Row[]>([]);
+const parentOptions = ref<Row[]>([]),
+  transferTargets = ref<[number, string][]>([]);
+watch(
+  () => model.value.agent_level,
+  () => {
+    if (!editId.value) model.value.parent_id = "";
+  },
+);
 const originallyEnabled = ref(false),
   hasLoginPassword = ref(false),
   accountDisableConfirmed = ref(false),
@@ -323,6 +454,12 @@ watch(
   { deep: true },
 );
 async function openEdit(row?: Row) {
+  if (props.externalEditor) {
+    if (row) emit("edit", row);
+    else emit("create");
+    return;
+  }
+  error.value = "";
   formError.value = "";
   if (row && ["agents", "base-products", "agent-products"].includes(key)) {
     try {
@@ -361,6 +498,15 @@ async function openEdit(row?: Row) {
     amount_type: "bank_transfer",
     transfer_type: "transfer",
   };
+  if (key === "base-carrier-products")
+    Object.assign(model.value, {
+      billing_mode: "预付",
+      billing_rule: "单档位计费",
+      share_type: "单卡",
+      capacity: 0,
+      service_cycle_type: "自然月",
+      service_cycle_value: 1,
+    });
   if (row)
     for (const f of config.fields || [])
       if (!f.key.includes("password"))
@@ -369,6 +515,69 @@ async function openEdit(row?: Row) {
           f.options?.some((o) => typeof o[0] === "number")
             ? Number(row[f.key])
             : (row[f.key] ?? "");
+  if (key === "agent-products") {
+    model.value.agent_name = row?.agent_name;
+    model.value.product_name = row?.product_name;
+    if (!row) {
+      model.value.agent_id = "";
+      model.value.base_product_id = "";
+      try {
+        const result = await request("/agent-products/form-options");
+        productCustomerOptions.value = result.data.agents.map((r: Row) => [
+          Number(r.id),
+          r.name,
+        ]);
+        baseProductOptions.value = result.data.base_products.map((r: Row) => [
+          Number(r.id),
+          `${r.name}${r.carrier_type ? ` · ${r.carrier_type}` : ""}${r.status === "失效" ? "（失效）" : ""}`,
+        ]);
+      } catch (e) {
+        error.value = (e as Error).message;
+        return;
+      }
+    }
+  }
+  if (key === "card-transfers") {
+    model.value.target_agent_id = "";
+    try {
+      transferTargets.value = (
+        await request("/card-transfers/form-options")
+      ).data.targets.map((r: Row) => [Number(r.id), r.name]);
+    } catch (e) {
+      error.value = (e as Error).message;
+      return;
+    }
+  }
+  if (key === "orders") {
+    model.value.agent_id = "";
+    model.value.delivery_method = "自提";
+    try {
+      const result = await request("/orders/form-options");
+      productCustomerOptions.value = result.data.agents.map((r: Row) => [
+        Number(r.id),
+        r.name,
+      ]);
+    } catch (e) {
+      error.value = (e as Error).message;
+      return;
+    }
+  }
+  if (key === "suppliers") {
+    model.value.contracting_party_id =
+      row?.contracting_party_id == null ? "" : Number(row.contracting_party_id);
+    try {
+      const result = await request("/suppliers/form-options");
+      contractingPartyOptions.value = result.data.contracting_parties.map(
+        (r: Row) => [
+          Number(r.id),
+          `${r.name}${r.credit_code ? `（${r.credit_code}）` : ""}${Number(r.status) === 0 ? "（无效）" : ""}`,
+        ],
+      );
+    } catch (e) {
+      error.value = (e as Error).message;
+      return;
+    }
+  }
   if (key === "agents") {
     model.value.contacts = (row?.contacts || []).map((c: Row) =>
       Object.fromEntries(
@@ -399,6 +608,7 @@ async function openEdit(row?: Row) {
         Number(r.id),
         r.name,
       ]);
+      parentOptions.value = options.data.parents || [];
       regions.value = geography.data.items;
       if (
         !managerOptions.value.some(
@@ -587,10 +797,19 @@ async function exportRows() {
   exportBusy.value = true;
   error.value = "";
   try {
-    await download(
-      `/${key}/export?${query()}`,
-      `${config.title}-${new Date().toISOString().slice(0, 10)}.csv`,
-    );
+    if (key === "base-carrier-products") {
+      await download(`/${key}/export`, `${config.title}.xlsx`, {
+        method: "POST",
+        body: JSON.stringify({
+          keyword: keyword.value,
+          ...carrierFilters.value,
+        }),
+      });
+    } else
+      await download(
+        `/${key}/export?${query()}`,
+        `${config.title}-${new Date().toISOString().slice(0, 10)}.csv`,
+      );
     notice.value = "导出文件已下载";
   } catch (e) {
     error.value = (e as Error).message;
@@ -664,6 +883,7 @@ onMounted(load);
         <p>{{ config.subtitle }}</p>
       </div>
       <div class="heading-actions">
+        <slot name="heading-actions" />
         <button
           v-if="config.export && can('export')"
           class="button"
@@ -738,6 +958,36 @@ onMounted(load);
             </button>
           </form>
         </div>
+        <slot
+          name="table-actions"
+          :selected="selectedRows"
+          :busy="busy"
+          :refresh="load"
+        />
+        <form
+          v-if="carrierFilterFields.length"
+          class="form-grid carrier-filters"
+          @submit.prevent="search"
+        >
+          <label
+            v-for="field in carrierFilterFields"
+            :key="field.key"
+            class="field"
+            >{{ field.label }}筛选<select
+              v-model="carrierFilters[field.key]"
+              @change="search"
+            >
+              <option value="">全部</option>
+              <option
+                v-for="option in field.options"
+                :key="option[0]"
+                :value="String(option[0])"
+              >
+                {{ option[1] }}
+              </option>
+            </select></label
+          >
+        </form>
         <div v-if="busy && !rows.length" class="empty-state">
           <LoaderCircle class="spinning" :size="30" /><span>正在读取数据…</span>
         </div>
@@ -755,20 +1005,63 @@ onMounted(load);
           <table>
             <thead>
               <tr>
-                <th v-for="c in config.columns" :key="c.key">{{ c.label }}</th>
-                <th v-if="showActions" class="sticky-actions">操作</th>
+                <th v-if="selectable">
+                  <input
+                    type="checkbox"
+                    aria-label="选择本页可查询卡片"
+                    :disabled="busy || !selectableRows.length"
+                    :checked="
+                      !!selectableRows.length &&
+                      selectedRows.length === selectableRows.length
+                    "
+                    :indeterminate="
+                      !!selectedRows.length &&
+                      selectedRows.length < selectableRows.length
+                    "
+                    @change="
+                      selectedIds = ($event.target as HTMLInputElement).checked
+                        ? selectableRows.map((row) => Number(row.id))
+                        : []
+                    "
+                  />
+                </th>
+                <th v-for="c in columns" :key="c.key">{{ c.label }}</th>
+                <th
+                  v-if="showActions"
+                  class="table-actions-heading sticky-actions"
+                >
+                  操作
+                </th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="row in rows" :key="row.id">
+                <td v-if="selectable">
+                  <input
+                    type="checkbox"
+                    :aria-label="`选择卡片 ${row.iccid || row.id}`"
+                    :disabled="busy || !selectable(row)"
+                    :checked="selectedIds.includes(Number(row.id))"
+                    @change="
+                      selectRow(
+                        row,
+                        ($event.target as HTMLInputElement).checked,
+                      )
+                    "
+                  />
+                </td>
                 <td
-                  v-for="c in config.columns"
+                  v-for="c in columns"
                   :key="c.key"
                   :class="{
                     amount: c.format === 'money',
-                    mono: ['iccid', 'msisdn', 'order_no', 'trade_no'].includes(
-                      c.key,
-                    ),
+                    mono: [
+                      'iccid',
+                      'msisdn',
+                      'imsi',
+                      'order_no',
+                      'trade_no',
+                    ].includes(c.key),
                   }"
                 >
                   <button
@@ -781,17 +1074,26 @@ onMounted(load);
                   >
                     {{ detailLabel(row, c) }}
                   </button>
-                  <span
-                    v-else-if="c.format === 'status'"
-                    class="badge"
-                    :class="badge(row[c.key])"
-                    >{{ showValue(row, c) }}</span
-                  ><span v-else class="cell-text" :title="showValue(row, c)">{{
+                  <StatusBadge
+                    v-else-if="c.format === 'status' || isStatusField(c.key)"
+                    :value="row[c.key]"
+                    :label="showValue(row, c)"
+                  /><span v-else class="cell-text" :title="showValue(row, c)">{{
                     showValue(row, c)
                   }}</span>
                 </td>
-                <td v-if="showActions" class="sticky-actions">
+                <td v-if="showActions" class="table-actions sticky-actions">
                   <div class="row-actions">
+                    <slot name="row-actions" :row="row" />
+                    <RouterLink
+                      v-if="availableActions(row).pools"
+                      class="text-button"
+                      :to="{
+                        path: '/admin/carrier-traffic-pools',
+                        query: { carrier_account_id: row.id },
+                      }"
+                      >流量池</RouterLink
+                    >
                     <button
                       v-if="availableActions(row).pricing"
                       class="text-button"
@@ -808,7 +1110,7 @@ onMounted(load);
                       </button>
                       <button
                         v-if="availableActions(row).returnOrder"
-                        class="text-button"
+                        class="text-button danger-text"
                         @click="confirmAction('return-order', row)"
                       >
                         退回
@@ -834,7 +1136,7 @@ onMounted(load);
                       权限</button
                     ><template v-if="availableActions(row).review"
                       ><button
-                        class="text-button"
+                        class="text-button primary"
                         @click="confirmAction('approve', row)"
                       >
                         通过</button
@@ -846,7 +1148,7 @@ onMounted(load);
                       </button></template
                     ><button
                       v-if="availableActions(row).pay"
-                      class="text-button"
+                      class="text-button primary"
                       @click="confirmAction('pay', row)"
                     >
                       支付</button
@@ -913,7 +1215,14 @@ onMounted(load);
           }"
         >
           <dt>{{ c.label }}</dt>
-          <dd>{{ showValue(detail, c) }}</dd>
+          <dd>
+            <StatusBadge
+              v-if="c.format === 'status' || isStatusField(c.key)"
+              :value="detail[c.key]"
+              :label="showValue(detail, c)"
+            />
+            <template v-else>{{ showValue(detail, c) }}</template>
+          </dd>
         </div>
       </dl>
       <section v-if="key === 'agents'" class="customer-section">
@@ -1012,6 +1321,14 @@ onMounted(load);
       :wide="fields.length > 5"
       @close="editing = false"
       ><form @submit.prevent="save">
+        <div v-if="key === 'orders'" class="alert">
+          此入口登记客户采购订单，不冻结钱包资金。供应商卡片请在“库存卡管理”中批量入库；需要套餐定价和余额锁定时，请通过客户端套餐采购下单。
+        </div>
+        <div v-if="key === 'agent-products' && editId" class="alert">
+          <p>客户：{{ model.agent_name }}</p>
+          <p>通用套餐：{{ model.product_name }}</p>
+          <small>客户和通用套餐关联创建后不能修改。</small>
+        </div>
         <CustomerForm
           v-if="key === 'agents'"
           :fields="fields"
@@ -1041,7 +1358,9 @@ onMounted(load);
               :required="f.required"
               :disabled="saving"
             >
-              <option value="" disabled>请选择</option>
+              <option value="" :disabled="!f.clearable">
+                {{ f.clearable ? "不选择" : "请选择" }}
+              </option>
               <option
                 v-for="option in f.options"
                 :key="option[0]"

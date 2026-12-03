@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from "vue";
+import { ref, computed, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
   ArrowRight,
@@ -11,26 +11,53 @@ import {
 } from "lucide-vue-next";
 import { useSession } from "../stores/session";
 import BrandLogo from "../components/BrandLogo.vue";
+import {
+  clearSavedLogin,
+  readSavedLogin,
+  saveLogin,
+} from "../stores/saved-login";
 const route = useRoute(),
   router = useRouter(),
   session = useSession();
-const type = ref<"admin" | "client">(
+const type = computed<"admin" | "client">(() =>
   route.params.area === "client" ? "client" : "admin",
 );
 const account = ref(""),
   password = ref(""),
   visible = ref(false),
   busy = ref(false),
+  remember = ref(false),
   error = ref("");
+watch(
+  type,
+  (area) => {
+    const saved = readSavedLogin(area);
+    account.value = saved?.account || "";
+    password.value = saved?.password || "";
+    remember.value = saved !== null;
+    visible.value = false;
+    error.value = "";
+  },
+  { immediate: true },
+);
+function changeRemember() {
+  if (!remember.value) clearSavedLogin(type.value);
+}
 const title = computed(() =>
   type.value === "admin" ? "让连接，更有价值。" : "你的连接，尽在掌握。",
 );
 async function submit() {
+  const loginArea = type.value,
+    loginAccount = account.value.trim(),
+    loginPassword = password.value;
   busy.value = true;
   error.value = "";
   try {
-    await session.login(type.value, account.value.trim(), password.value);
-    await router.replace(`/${type.value}`);
+    await session.login(loginArea, loginAccount, loginPassword);
+    if (remember.value)
+      saveLogin(loginArea, { account: loginAccount, password: loginPassword });
+    else clearSavedLogin(loginArea);
+    await router.replace(`/${loginArea}`);
   } catch (e) {
     error.value = (e as Error).message;
   } finally {
@@ -41,7 +68,7 @@ async function submit() {
 <template>
   <main class="login-page">
     <section class="login-story">
-      <a class="brand" href="/"
+      <a class="brand" :href="`/${type}/login`"
         ><BrandLogo /> <span>砚云物联<small>YANYUN CONNECT</small></span></a
       >
       <div class="story-content">
@@ -70,37 +97,14 @@ async function submit() {
     <section class="login-panel">
       <form class="login-form" @submit.prevent="submit">
         <span class="eyebrow">WELCOME BACK</span>
-        <h2>欢迎回来</h2>
-        <p class="muted">登录你的账户，开启高效的一天。</p>
+        <h2>{{ type === "admin" ? "管理端登录" : "客户端登录" }}</h2>
+        <p class="muted login-intro">登录你的账户，开启高效的一天。</p>
         <div
           v-if="route.query.passwordChanged"
           class="alert success"
           role="status"
         >
           密码已修改，请使用新密码登录。
-        </div>
-        <div class="segmented" aria-label="登录身份">
-          <button
-            type="button"
-            :disabled="busy"
-            :class="{ active: type === 'admin' }"
-            @click="
-              type = 'admin';
-              error = '';
-            "
-          >
-            管理端</button
-          ><button
-            type="button"
-            :disabled="busy"
-            :class="{ active: type === 'client' }"
-            @click="
-              type = 'client';
-              error = '';
-            "
-          >
-            客户端
-          </button>
         </div>
         <label class="field"
           >登录账号<input
@@ -133,6 +137,17 @@ async function submit() {
                 :size="18"
               /></button></span
         ></label>
+        <div class="login-remember">
+          <label
+            ><input
+              v-model="remember"
+              type="checkbox"
+              :disabled="busy"
+              @change="changeRemember"
+            />保存密码</label
+          >
+          <small>仅保存在当前浏览器</small>
+        </div>
         <div v-if="error" class="alert error" role="alert">{{ error }}</div>
         <button
           type="submit"

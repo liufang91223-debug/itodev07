@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import StatusBadge from "../components/StatusBadge.vue";
 import { computed, onMounted, ref } from "vue";
 import {
   ArrowUpRight,
@@ -152,11 +153,10 @@ onMounted(load);
             <div>
               <dt>账户状态</dt>
               <dd>
-                <span
-                  class="badge"
-                  :class="Number(wallet.status) === 1 ? 'positive' : 'negative'"
-                  >{{ Number(wallet.status) === 1 ? "正常" : "冻结" }}</span
-                >
+                <StatusBadge
+                  :value="wallet.status"
+                  :label="Number(wallet.status) === 1 ? '正常' : '冻结'"
+                />
               </dd>
             </div>
           </dl>

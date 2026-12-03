@@ -10,11 +10,15 @@ import WalletPage from "./pages/Wallet.vue";
 import Purchasing from "./pages/Purchasing.vue";
 import PollingRules from "./pages/PollingRules.vue";
 import CarrierAccounts from "./pages/CarrierAccounts.vue";
+import CarrierProducts from "./pages/CarrierProducts.vue";
+import CarrierTrafficPools from "./pages/CarrierTrafficPools.vue";
+import Inventory from "./pages/Inventory.vue";
+import Orders from "./pages/Orders.vue";
 import { resources } from "./resources";
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: "/login", component: Login },
+    { path: "/login", redirect: "/admin/login" },
     { path: "/:area(admin|client)/login", component: Login },
     {
       path: "/:area(admin|client)",
@@ -22,6 +26,21 @@ export const router = createRouter({
       children: [
         { path: "", component: Dashboard },
         { path: "settings", component: Settings },
+        {
+          path: ":resource(base-carrier-products)",
+          component: CarrierProducts,
+          beforeEnter: (to) => (to.params.area === "admin" ? true : "/client"),
+        },
+        {
+          path: ":resource(sim-card-inventories)",
+          component: Inventory,
+          beforeEnter: (to) => (to.params.area === "admin" ? true : "/client"),
+        },
+        {
+          path: ":resource(carrier-traffic-pools)",
+          component: CarrierTrafficPools,
+          beforeEnter: (to) => (to.params.area === "admin" ? true : "/client"),
+        },
         {
           path: ":resource(carrier-accounts)",
           component: CarrierAccounts,
@@ -32,6 +51,7 @@ export const router = createRouter({
           component: PollingRules,
           beforeEnter: (to) => (to.params.area === "admin" ? true : "/client"),
         },
+        { path: ":resource(orders)", component: Orders },
         { path: ":resource(wallets)", component: WalletPage },
         {
           path: ":resource(products|shopping-cart|addresses)",
@@ -47,7 +67,7 @@ export const router = createRouter({
     },
     {
       path: "/",
-      redirect: () => `/${sessionStorage.getItem("iot_area") || "admin"}`,
+      redirect: "/admin",
     },
     { path: "/:pathMatch(.*)*", component: NotFound },
   ],
@@ -58,13 +78,15 @@ router.beforeEach(async (to) => {
   const session = useSession();
   if (!sessionStorage.getItem("iot_token"))
     return { path: `/${to.params.area}/login` };
+  if (to.params.area !== (sessionStorage.getItem("iot_area") || "admin"))
+    return `/${to.params.area}/login`;
   try {
     await session.restore();
   } catch {
     session.clear();
     return `/${to.params.area}/login`;
   }
-  if (to.params.area !== session.actor) return `/${session.actor}`;
+  if (to.params.area !== session.actor) return `/${to.params.area}/login`;
   if (to.path === "/admin" && !session.can("dashboard")) {
     const first = Object.entries(resources).find(
       ([key, item]) =>
