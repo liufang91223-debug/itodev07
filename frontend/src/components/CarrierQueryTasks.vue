@@ -250,7 +250,7 @@ onBeforeUnmount(() => {
         目录保存为供应商快照，容量与用量统一为
         MB。不会自动创建客户套餐或修改销售价格。
       </p>
-      <div v-if="supplierData" class="table-wrap">
+      <div v-if="supplierData" class="list-table table-wrap">
         <table>
           <thead>
             <tr>
@@ -295,7 +295,7 @@ onBeforeUnmount(() => {
           >仅查询，不创建库存或修改本地卡片。已入库卡片请使用下方任务勾选同步。</small
         >
       </form>
-      <div v-if="preview" class="table-wrap">
+      <div v-if="preview" class="list-table table-wrap">
         <p v-if="Object.keys(preview.errors).length" class="alert error">
           部分查询失败：{{ pretty(preview.errors) }}
         </p>
@@ -409,7 +409,7 @@ onBeforeUnmount(() => {
       </div>
     </form>
     <h3>最近任务</h3>
-    <div class="table-scroll">
+    <div class="list-table table-scroll">
       <table>
         <thead>
           <tr>

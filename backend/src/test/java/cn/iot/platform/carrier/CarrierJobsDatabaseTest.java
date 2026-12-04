@@ -80,6 +80,30 @@ class CarrierJobsDatabaseTest {
       long filled=jobs.enqueue(0,account,Map.of("query","fill_info","all_cards",true,"sync",true,"request_key",UUID.randomUUID().toString()),0);
       assertEquals("succeeded",db.one("SELECT state FROM carrier_query_jobs WHERE id=:id",Map.of("id",filled)).get("state"));
       assertEquals(0,db.count("SELECT COUNT(*) FROM carrier_query_items WHERE job_id=:id",Map.of("id",filled)));
+      // Automatic polling excludes terminal aliases, but keeps pre-cancelled/unknown cards.
+      var automatic=Map.<String,Object>of("query","status","all_cards",true,"request_key",UUID.randomUUID().toString());
+      for(String closed:List.of("cancelled","已销户","已销卡")){
+        db.update("UPDATE cards SET status=:status WHERE id=:card",Map.of("status",closed,"card",card));
+        var request=new HashMap<>(automatic);request.put("request_key",UUID.randomUUID().toString());
+        long empty=jobs.enqueue(0,account,request,0);
+        assertEquals(0,db.count("SELECT COUNT(*) FROM carrier_query_items WHERE job_id=:id",Map.of("id",empty)));
+        assertEquals("succeeded",db.one("SELECT state FROM carrier_query_jobs WHERE id=:id",Map.of("id",empty)).get("state"));
+      }
+      // Explicit manual diagnosis remains available even for a terminal card.
+      long manualClosed=jobs.create(actor,account,Map.of("query","status","iccids",List.of(iccid),"request_key",UUID.randomUUID().toString()));
+      assertEquals(1,db.count("SELECT COUNT(*) FROM carrier_query_items WHERE job_id=:id",Map.of("id",manualClosed)));jobs.cancel(actor,account,manualClosed);
+      db.update("UPDATE cards SET status='pre_cancelled' WHERE id=:card",p);
+      long beforeClose=jobs.enqueue(0,account,automatic,0);
+      assertEquals(1,db.count("SELECT COUNT(*) FROM carrier_query_items WHERE job_id=:id",Map.of("id",beforeClose)));
+      db.update("UPDATE cards SET status='cancelled' WHERE id=:card",p);jobs.work(account);
+      assertEquals("cancelled",db.one("SELECT state FROM carrier_query_items WHERE job_id=:id",Map.of("id",beforeClose)).get("state"));
+      assertEquals(1,calls.get("/v5/ec/query/sim-status").get());
+      db.update("UPDATE cards SET status=NULL,msisdn=NULL WHERE id=:card",p);
+      long noNumberGroup=jobs.enqueue(0,account,Map.of("query","group","all_cards",true,"request_key",UUID.randomUUID().toString()),0);
+      assertEquals(0,db.count("SELECT COUNT(*) FROM carrier_query_items WHERE job_id=:id",Map.of("id",noNumberGroup)));
+      long identityFill=jobs.enqueue(0,account,Map.of("query","fill_info","all_cards",true,"request_key",UUID.randomUUID().toString()),0);
+      assertEquals(1,db.count("SELECT COUNT(*) FROM carrier_query_items WHERE job_id=:id",Map.of("id",identityFill)));jobs.cancel(actor,account,identityFill);
+      db.update("UPDATE cards SET msisdn='1440000000000' WHERE id=:card",p);
       assertTrue(CarrierScheduler.supports(Map.of("account_type","第三方API","api_adapter","CTBOSS"),"activate_time_fill_interval"));
       var polling=new PollingRules(db,audit,json);polling.save(actor,account,Map.of("rules",List.of(Map.of("rule_key","status_change_interval","rule_value","1","unit","分钟","start_time","","status",1))));
       var scheduler=new CarrierScheduler(db,jobs,manager,true);scheduler.tick();

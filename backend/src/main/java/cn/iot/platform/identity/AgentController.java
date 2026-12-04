@@ -20,8 +20,8 @@ public class AgentController {
       @RequestParam(defaultValue = "20") int size,
       @RequestParam(required = false) String keyword,
       @RequestParam(required = false) Integer status,
-      @RequestParam(required = false) Integer agent_level) {
-    return service.list(Actor.current(), page, size, keyword, status, agent_level);
+      @RequestParam(required = false) Integer agent_level, @RequestParam Map<String,String> filters) {
+    return service.list(Actor.current(), page, size, keyword, status, agent_level, filters);
   }
 
   @GetMapping("/form-options")

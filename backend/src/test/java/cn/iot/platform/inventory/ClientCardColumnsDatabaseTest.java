@@ -62,7 +62,8 @@ class ClientCardColumnsDatabaseTest {
         assertEquals(LocalDateTime.of(2026, 11, 2, 10, 0), row.get("customer_open_card_date"));
         assertEquals(LocalDateTime.of(2026, 11, 3, 11, 22, 33), row.get("activation_time"));
         assertEquals("active", row.get("status"));
-        assertEquals("停机", row.get("online_status"));
+        assertNull(row.get("online_status"));
+        assertEquals("停机", row.get("carrier_network_status"));
         assertEquals(row, ((Map<String, Object>) controller.detail(card)).get("data"));
         assertThrows(Api.Failure.class, () -> controller.detail(hidden));
         assertEquals(0, ((Number) ((Map<String, Object>) controller.list(1, 20, "X" + iccid.substring(1), null, null)).get("total")).intValue());

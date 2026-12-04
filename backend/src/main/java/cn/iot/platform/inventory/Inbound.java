@@ -165,7 +165,7 @@ public class Inbound {
 
   public Object detail(Actor actor,long id) {
     actor.require("sim-card-inventories","view");
-    return Api.ok(db.one("SELECT i.*,c.iccid,c.msisdn,c.imsi,c.open_date,c.carrier_card_status,c.carrier_package_code,c.carrier_package_name,c.carrier_expire_time,b.batch_no,b.service_cycle,b.open_card_date,b.test_enabled,b.test_days,b.test_traffic,b.card_price,b.total_card_price,s.name supplier_name,a.name carrier_account_name,p.name product_name,t.period_count tier_period_count,t.price tier_price FROM sim_card_inventories i JOIN cards c ON c.id=i.card_id LEFT JOIN inventory_batches b ON b.id=i.batch_id LEFT JOIN suppliers s ON s.id=i.supplier_id LEFT JOIN carrier_accounts a ON a.id=i.carrier_account_id LEFT JOIN carrier_products p ON p.id=i.carrier_product_id LEFT JOIN carrier_product_tiers t ON t.id=i.carrier_product_tier_id WHERE i.id=:id AND c.deleted_at IS NULL",Map.of("id",id)));
+    return Api.ok(db.one("SELECT i.*,c.iccid,c.msisdn,c.imsi,c.open_date,c.carrier_card_status,c.carrier_package_code,c.carrier_package_name,c.carrier_expire_time,b.batch_no,b.service_cycle,b.open_card_date,b.test_enabled,b.test_days,b.test_traffic,b.card_price,b.total_card_price,s.name supplier_name,a.name carrier_account_name,p.name product_name,t.period_count tier_period_count,t.price tier_price," + InventoryLedger.DELIVERY_COLUMNS + " FROM sim_card_inventories i JOIN cards c ON c.id=i.card_id LEFT JOIN inventory_batches b ON b.id=i.batch_id LEFT JOIN suppliers s ON s.id=i.supplier_id LEFT JOIN carrier_accounts a ON a.id=i.carrier_account_id LEFT JOIN carrier_products p ON p.id=i.carrier_product_id LEFT JOIN carrier_product_tiers t ON t.id=i.carrier_product_tier_id" + InventoryLedger.DELIVERY_JOINS + " WHERE i.id=:id AND c.deleted_at IS NULL",Map.of("id",id)));
   }
 
   public Object batches(Actor actor, int page, int size, String keyword) { return batches(actor,page,size,keyword,null,null); }
@@ -180,12 +180,12 @@ public class Inbound {
     }
     if(status!=null && !status.isBlank()) { if(!Set.of("待处理","处理中","成功","失败").contains(status)) throw Api.bad("批次状态不正确"); from+=" AND b.status=:status"; args.put("status",status); }
     if(supplier!=null) { from+=" AND b.supplier_id=:supplier"; args.put("supplier",supplier); }
-    return db.paginate(from, "b.id,b.batch_no,s.name supplier_name,a.name carrier_account_name,p.name product_name,b.billing_mode,b.open_card_date,b.total_count,b.success_count,b.card_price,b.total_card_price,b.operator,b.status,b.created_at", "b.id DESC", args, page, size);
+    return db.paginate(from, "b.id,b.batch_no,s.name supplier_name,a.name carrier_account_name,p.name product_name,b.billing_mode,b.open_card_date,b.total_count,b.success_count,b.card_price,b.total_card_price,b.operator,b.status,b.created_at," + InventoryLedger.BATCH_COUNTS, "b.id DESC", args, page, size);
   }
 
   public Object batch(Actor actor,long id) {
     actor.require("sim-card-inventories","view");
-    return Api.ok(db.one("SELECT b.*,s.name supplier_name,a.name carrier_account_name,p.name product_name,t.period_count tier_period_count,t.price tier_price,(SELECT COUNT(*) FROM sim_card_inventories i WHERE i.batch_id=b.id) inventory_count FROM inventory_batches b LEFT JOIN suppliers s ON s.id=b.supplier_id LEFT JOIN carrier_accounts a ON a.id=b.carrier_account_id LEFT JOIN carrier_products p ON p.id=b.carrier_product_id LEFT JOIN carrier_product_tiers t ON t.id=b.carrier_product_tier_id WHERE b.id=:id",Map.of("id",id)));
+    return Api.ok(db.one("SELECT b.*,s.name supplier_name,a.name carrier_account_name,p.name product_name,t.period_count tier_period_count,t.price tier_price,(SELECT COUNT(*) FROM sim_card_inventories i WHERE i.batch_id=b.id) inventory_count," + InventoryLedger.BATCH_COUNTS + " FROM inventory_batches b LEFT JOIN suppliers s ON s.id=b.supplier_id LEFT JOIN carrier_accounts a ON a.id=b.carrier_account_id LEFT JOIN carrier_products p ON p.id=b.carrier_product_id LEFT JOIN carrier_product_tiers t ON t.id=b.carrier_product_tier_id WHERE b.id=:id",Map.of("id",id)));
   }
 
   @Transactional

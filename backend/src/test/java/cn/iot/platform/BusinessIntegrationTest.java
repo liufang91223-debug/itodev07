@@ -87,16 +87,31 @@ class BusinessIntegrationTest {
   void carrierLogsCommitIndependentlyOfBusinessRollback() {
     long account = pollingAccount("appid_password", 1);
     try {
-      new org.springframework.transaction.support.TransactionTemplate(transactions).execute(status -> {
-        carrierCallLogs.record(new cn.iot.platform.carrier.CarrierCallObserver.Call(account, "移动",
-            "cmcc.status", 1, "89860000000000000001", java.time.Instant.now(), 123,
-            cn.iot.platform.carrier.CarrierResponse.Error.NOT_OWNED, "12009", 0));
-        status.setRollbackOnly(); return null;
-      });
-      var log = db.one("SELECT * FROM api_call_logs WHERE carrier_account_id=:id", Map.of("id", account));
+      new org.springframework.transaction.support.TransactionTemplate(transactions)
+          .execute(
+              status -> {
+                carrierCallLogs.record(
+                    new cn.iot.platform.carrier.CarrierCallObserver.Call(
+                        account,
+                        "移动",
+                        "cmcc.status",
+                        1,
+                        "89860000000000000001",
+                        java.time.Instant.now(),
+                        123,
+                        cn.iot.platform.carrier.CarrierResponse.Error.NOT_OWNED,
+                        "12009",
+                        0));
+                status.setRollbackOnly();
+                return null;
+              });
+      var log =
+          db.one("SELECT * FROM api_call_logs WHERE carrier_account_id=:id", Map.of("id", account));
       assertThat(log).containsEntry("status", "失败").containsEntry("iccid", "89860000000000000001");
-      assertThat(log.get("event_content").toString()).contains("\"card_count\":1", "\"duration_ms\":123", "NOT_OWNED");
-      assertThat(log.get("actual_start_time")).isNotNull(); assertThat(log.get("actual_end_time")).isNotNull();
+      assertThat(log.get("event_content").toString())
+          .contains("\"card_count\":1", "\"duration_ms\":123", "NOT_OWNED");
+      assertThat(log.get("actual_start_time")).isNotNull();
+      assertThat(log.get("actual_end_time")).isNotNull();
     } finally {
       db.update("DELETE FROM api_call_logs WHERE carrier_account_id=:id", Map.of("id", account));
     }
@@ -108,10 +123,16 @@ class BusinessIntegrationTest {
     assertThat(get(null, path + "移动").getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
     var mobile = data(get(admin, path + "中国移动"));
     assertThat(mobile.get("implemented")).isEqualTo(true);
-    assertThat((Map<String, Boolean>) mobile.get("capabilities")).containsEntry("status", true).containsEntry("pcc", true).containsEntry("status_change", false);
+    assertThat((Map<String, Boolean>) mobile.get("capabilities"))
+        .containsEntry("status", true)
+        .containsEntry("pcc", true)
+        .containsEntry("status_change", false);
     var telecom = data(get(admin, path + "电信"));
     assertThat(telecom.get("implemented")).isEqualTo(true);
-    assertThat((Map<String, Boolean>) telecom.get("capabilities")).containsEntry("status", true).containsEntry("usage", true).containsEntry("pcc", false);
+    assertThat((Map<String, Boolean>) telecom.get("capabilities"))
+        .containsEntry("status", true)
+        .containsEntry("usage", true)
+        .containsEntry("pcc", false);
   }
 
   Map<String, Object> pollingRule(String key, String value, String unit, String time, int status) {
@@ -565,11 +586,17 @@ class BusinessIntegrationTest {
   }
 
   Map<String, Object> checkoutBody() {
-    return Map.of("idempotency_key", UUID.randomUUID().toString(), "delivery_method", "自提");
+    return Map.of(
+        "idempotency_key",
+        UUID.randomUUID().toString(),
+        "delivery_method",
+        "自提",
+        "payment_status",
+        "unpaid");
   }
 
   @Test
-  void purchaseCheckoutReservesExactlyOnceAndCancellationKeepsOtherReservations() throws Exception {
+  void purchaseCheckoutNeverReservesAndCancellationKeepsHistoricalFrozenFunds() throws Exception {
     var c = customer("5", "0");
     var other = customer("5", "0");
     long product = purchaseProduct(c, false, "0.09");
@@ -580,7 +607,7 @@ class BusinessIntegrationTest {
     long order = id(response);
     decimal(data(response), "total_amount", "0.60");
     decimal(wallet(c), "balance", "5");
-    decimal(wallet(c), "frozen_amount", "1.60");
+    decimal(wallet(c), "frozen_amount", "1");
     assertThat(count("SELECT COUNT(*) FROM shopping_cart_items WHERE agent_id=:id", c.id()))
         .isZero();
     var replay = post(c.token(), "/api/v1/client/orders/checkout", body);
@@ -596,7 +623,9 @@ class BusinessIntegrationTest {
                         "delivery_method",
                         "自提",
                         "remark",
-                        "changed"))
+                        "changed",
+                        "payment_status",
+                        "unpaid"))
                 .getStatusCode())
         .isEqualTo(HttpStatus.CONFLICT);
     assertThat(get(other.token(), "/api/v1/client/orders/" + order).getStatusCode())
@@ -628,7 +657,7 @@ class BusinessIntegrationTest {
             count(
                 "SELECT COUNT(*) FROM wallet_logs WHERE ref_id=:id AND log_type='order_unlock'",
                 order))
-        .isEqualTo(1);
+        .isZero();
     assertThat(
             db.one("SELECT status FROM purchase_orders WHERE id=:id", Map.of("id", order))
                 .get("status"))
@@ -636,16 +665,19 @@ class BusinessIntegrationTest {
   }
 
   @Test
-  void purchaseCheckoutRollsBackInsufficientFundsAndEnforcesMaterialPoolAndAddressScope() {
+  void purchaseCheckoutAllowsZeroFundsAndEnforcesMaterialPoolAndAddressScope() {
     var c = customer("0", "0");
     var other = customer("0", "0");
     long product = purchaseProduct(c, false, "2");
     long item = cart(c, product, 2, 1);
-    assertThat(post(c.token(), "/api/v1/client/orders/checkout", checkoutBody()).getStatusCode())
-        .isEqualTo(HttpStatus.CONFLICT);
-    assertThat(count("SELECT COUNT(*) FROM purchase_orders WHERE agent_id=:id", c.id())).isZero();
-    assertThat(count("SELECT COUNT(*) FROM shopping_cart_items WHERE agent_id=:id", c.id()))
+    var checkout = post(c.token(), "/api/v1/client/orders/checkout", checkoutBody());
+    assertThat(checkout.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+    assertThat(data(checkout).get("payment_status")).isEqualTo("unpaid");
+    assertThat(count("SELECT COUNT(*) FROM purchase_orders WHERE agent_id=:id", c.id()))
         .isEqualTo(1);
+    assertThat(count("SELECT COUNT(*) FROM shopping_cart_items WHERE agent_id=:id", c.id()))
+        .isZero();
+    cart(c, product, 2, 1);
     decimal(wallet(c), "frozen_amount", "0");
     assertThat(
             post(
@@ -691,14 +723,20 @@ class BusinessIntegrationTest {
                         "idempotency_key",
                         UUID.randomUUID().toString(),
                         "delivery_address_id",
-                        foreignAddress))
+                        foreignAddress,
+                        "payment_status",
+                        "unpaid"))
                 .getStatusCode())
         .isEqualTo(HttpStatus.NOT_FOUND);
     assertThat(
             post(
                     c.token(),
                     "/api/v1/client/orders/checkout",
-                    Map.of("idempotency_key", UUID.randomUUID().toString()))
+                    Map.of(
+                        "idempotency_key",
+                        UUID.randomUUID().toString(),
+                        "payment_status",
+                        "unpaid"))
                 .getStatusCode())
         .isEqualTo(HttpStatus.BAD_REQUEST);
     assertThat(
@@ -711,7 +749,7 @@ class BusinessIntegrationTest {
   }
 
   @Test
-  void concurrentCheckoutAndReturnUseOwnedReservationsAndReturnedCardsKeepCorrectMaterial()
+  void concurrentCheckoutAndReturnNeverTouchFundsAndReturnedCardsKeepCorrectMaterial()
       throws Exception {
     var c = customer("100", "0");
     long product = purchaseProduct(c, false, "1");
@@ -750,22 +788,16 @@ class BusinessIntegrationTest {
       assertThat(List.of(data(first).get("idempotent"), data(second).get("idempotent")))
           .containsExactlyInAnyOrder(true, false);
     }
-    decimal(wallet(c), "frozen_amount", "6.09");
+    decimal(wallet(c), "frozen_amount", "0");
     db.update("UPDATE wallets SET frozen_amount=1 WHERE agent_id=:id", Map.of("id", c.id()));
-    assertThat(
-            put(admin, "/api/v1/admin/orders/" + order + "/return", Map.of("reason", "修改卡品"))
-                .getStatusCode())
-        .isEqualTo(HttpStatus.CONFLICT);
-    assertThat(
-            db.one("SELECT status FROM purchase_orders WHERE id=:id", Map.of("id", order))
-                .get("status"))
-        .isEqualTo("待审核");
-    db.update("UPDATE wallets SET frozen_amount=9.09 WHERE agent_id=:id", Map.of("id", c.id()));
     var returned =
         put(admin, "/api/v1/admin/orders/" + order + "/return", Map.of("reason", "修改卡品"));
     assertThat(returned.getStatusCode()).isEqualTo(HttpStatus.OK);
-    decimal(data(returned), "released_amount", "6.09");
-    decimal(wallet(c), "frozen_amount", "3");
+    decimal(data(returned), "released_amount", "0");
+    decimal(wallet(c), "frozen_amount", "1");
+    var retry = put(admin, "/api/v1/admin/orders/" + order + "/return", Map.of("reason", "修改卡品"));
+    assertThat(retry.getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat(data(retry).get("idempotent")).isEqualTo(true);
     var back = post(c.token(), "/api/v1/client/orders/" + order + "/to-cart", Map.of());
     assertThat(back.getStatusCode()).isEqualTo(HttpStatus.OK);
     var cart =
@@ -1283,25 +1315,38 @@ class BusinessIntegrationTest {
     long bBill = bill(b, "202601", "postpaid", "10", "已出", "待支付", "0");
     assertThat(get(a.token(), "/api/v1/client/monthly-bills/" + bBill).getStatusCode())
         .isEqualTo(HttpStatus.NOT_FOUND);
-    var foreign = post(a.token(), "/api/v1/client/monthly-bills/" + bBill + "/pay", Map.of());
+    var foreign =
+        post(
+            a.token(),
+            "/api/v1/client/monthly-bills/" + bBill + "/pay",
+            Map.of("payment_status", "paid"));
     assertThat(foreign.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
   }
 
   @Test
-  void rechargeIsCreditedExactlyOnceUnderConcurrentApproval() throws Exception {
+  void rechargeApprovalRecordsPaymentWithoutCreditingWalletUnderConcurrency() throws Exception {
     var c = customer("10", "0");
     long order =
         id(
             post(
                 c.token(),
                 "/api/v1/client/recharge-orders",
-                Map.of("amount", "23.45", "amount_type", "bank_transfer")));
+                Map.of(
+                    "amount",
+                    "23.45",
+                    "amount_type",
+                    "bank_transfer",
+                    "payment_status",
+                    "unpaid")));
     try (var pool = Executors.newFixedThreadPool(2)) {
       var latch = new CountDownLatch(1);
       Callable<Integer> task =
           () -> {
             latch.await();
-            return put(admin, "/api/v1/admin/recharge-orders/" + order + "/approve", Map.of())
+            return put(
+                    admin,
+                    "/api/v1/admin/recharge-orders/" + order + "/approve",
+                    Map.of("payment_status", "paid"))
                 .getStatusCode()
                 .value();
           };
@@ -1309,34 +1354,37 @@ class BusinessIntegrationTest {
       var second = pool.submit(task);
       latch.countDown();
       assertThat(List.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS)))
-          .containsExactlyInAnyOrder(200, 409);
+          .containsExactlyInAnyOrder(200, 200);
     }
-    decimal(wallet(c), "balance", "33.45");
-    decimal(wallet(c), "total_recharged", "23.45");
+    decimal(wallet(c), "balance", "10");
+    decimal(wallet(c), "total_recharged", "0");
     assertThat(
             count(
                 "SELECT COUNT(*) FROM wallet_logs WHERE ref_id=:id AND log_type='recharge'", order))
-        .isEqualTo(1);
+        .isZero();
   }
 
   @Test
-  void frozenWalletApprovalRollsBackOrderAndLedger() {
+  void frozenWalletDoesNotBlockManualReceiptApproval() {
     var c = customer("10", "0");
     long order =
         id(
             post(
                 c.token(),
                 "/api/v1/client/recharge-orders",
-                Map.of("amount", "5", "amount_type", "wechat")));
+                Map.of("amount", "5", "amount_type", "wechat", "payment_status", "unpaid")));
     db.update("UPDATE wallets SET status=2 WHERE agent_id=:id", Map.of("id", c.id()));
     assertThat(
-            put(admin, "/api/v1/admin/recharge-orders/" + order + "/approve", Map.of())
+            put(
+                    admin,
+                    "/api/v1/admin/recharge-orders/" + order + "/approve",
+                    Map.of("payment_status", "paid"))
                 .getStatusCode())
-        .isEqualTo(HttpStatus.CONFLICT);
+        .isEqualTo(HttpStatus.OK);
     assertThat(
             db.one("SELECT status FROM recharge_orders WHERE id=:id", Map.of("id", order))
                 .get("status"))
-        .isEqualTo("pending");
+        .isEqualTo("approved");
     decimal(wallet(c), "balance", "10");
     assertThat(
             count(
@@ -1360,7 +1408,7 @@ class BusinessIntegrationTest {
             post(
                 c.token(),
                 "/api/v1/client/recharge-orders",
-                Map.of("amount", "5", "amount_type", "alipay")));
+                Map.of("amount", "5", "amount_type", "alipay", "payment_status", "unpaid")));
     assertThat(
             put(admin, "/api/v1/admin/recharge-orders/" + order + "/reject", Map.of("remark", " "))
                 .getStatusCode())
@@ -1373,48 +1421,115 @@ class BusinessIntegrationTest {
                 .getStatusCode())
         .isEqualTo(HttpStatus.OK);
     assertThat(
-            put(admin, "/api/v1/admin/recharge-orders/" + order + "/approve", Map.of())
+            put(
+                    admin,
+                    "/api/v1/admin/recharge-orders/" + order + "/approve",
+                    Map.of("payment_status", "paid"))
                 .getStatusCode())
         .isEqualTo(HttpStatus.CONFLICT);
     decimal(wallet(c), "balance", "0");
   }
 
   @Test
-  void paymentUsesBalanceThenCreditAndReleasesOnlyItsFrozenCardFee() {
+  void paymentDeclarationsRequireExplicitStateAndKeepTenantScopedHistory() {
+    var c = customer("0", "0");
+    var other = customer("0", "0");
+    for (Object invalid : List.of("", "pending", true, 1))
+      assertThat(
+              post(
+                      c.token(),
+                      "/api/v1/client/recharge-orders",
+                      Map.of("amount", "5", "amount_type", "wechat", "payment_status", invalid))
+                  .getStatusCode())
+          .isEqualTo(HttpStatus.BAD_REQUEST);
+    assertThat(
+            post(
+                    c.token(),
+                    "/api/v1/client/recharge-orders",
+                    Map.of("amount", "5", "amount_type", "wechat"))
+                .getStatusCode())
+        .isEqualTo(HttpStatus.BAD_REQUEST);
+    long recharge =
+        id(
+            post(
+                c.token(),
+                "/api/v1/client/recharge-orders",
+                Map.of("amount", "5", "amount_type", "wechat", "payment_status", "unpaid")));
+    String payment = "/api/v1/client/recharge-orders/" + recharge + "/payment";
+    String history = "/api/v1/client/recharge-orders/" + recharge + "/payment-history";
+    assertThat(
+            post(c.token(), payment, Map.of("payment_status", "paid", "payment_note", "凭证A123"))
+                .getStatusCode())
+        .isEqualTo(HttpStatus.OK);
+    assertThat(post(other.token(), payment, Map.of("payment_status", "unpaid")).getStatusCode())
+        .isEqualTo(HttpStatus.NOT_FOUND);
+    assertThat(get(other.token(), history).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+    var records = get(c.token(), history);
+    assertThat(records.getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat((List<?>) records.getBody().get("data")).hasSize(2);
+    var confirmed =
+        put(
+            admin,
+            "/api/v1/admin/recharge-orders/" + recharge + "/approve",
+            Map.of("payment_status", "unpaid"));
+    assertThat(confirmed.getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat(data(confirmed))
+        .containsEntry("status", "approved")
+        .containsEntry("payment_status", "unpaid");
+    decimal(wallet(c), "balance", "0");
+    decimal(wallet(c), "credit_used", "0");
+    decimal(wallet(c), "frozen_amount", "0");
+  }
+
+  @Test
+  void manualBillConfirmationAndCorrectionsNeverMoveHistoricalWalletFunds() {
     var c = customer("100", "100");
     db.update("UPDATE wallets SET frozen_amount=30 WHERE agent_id=:id", Map.of("id", c.id()));
     long bill = bill(c, "202602", "postpaid", "120", "已出", "待支付", "10");
-    assertThat(
-            post(c.token(), "/api/v1/client/monthly-bills/" + bill + "/pay", Map.of())
-                .getStatusCode())
-        .isEqualTo(HttpStatus.OK);
-    decimal(wallet(c), "balance", "20");
-    decimal(wallet(c), "credit_used", "40");
-    decimal(wallet(c), "frozen_amount", "20");
-    assertThat(
-            post(c.token(), "/api/v1/client/monthly-bills/" + bill + "/pay", Map.of())
-                .getStatusCode())
-        .isEqualTo(HttpStatus.CONFLICT);
+    for (String status : List.of("paid", "paid", "unpaid")) {
+      assertThat(
+              post(
+                      c.token(),
+                      "/api/v1/client/monthly-bills/" + bill + "/pay",
+                      Map.of("payment_status", status, "payment_note", "线下核对"))
+                  .getStatusCode())
+          .isEqualTo(HttpStatus.OK);
+      decimal(wallet(c), "balance", "100");
+      decimal(wallet(c), "credit_used", "0");
+      decimal(wallet(c), "frozen_amount", "30");
+    }
     assertThat(
             count(
                 "SELECT COUNT(*) FROM wallet_logs WHERE ref_id=:id AND log_type='bill_payment'",
                 bill))
-        .isEqualTo(1);
+        .isZero();
+    assertThat(
+            count(
+                "SELECT COUNT(*) FROM payment_confirmations WHERE target_type='monthly_bills' AND"
+                    + " target_id=:id",
+                bill))
+        .isEqualTo(3);
+    assertThat(
+            db.one(
+                "SELECT payment_status,pay_time FROM monthly_bills WHERE id=:id",
+                Map.of("id", bill)))
+        .containsEntry("payment_status", "待支付")
+        .containsEntry("pay_time", null);
   }
 
   @Test
-  void insufficientFundsAndUnissuedBillsLeaveNoPartialChanges() {
-    var c = customer("5", "0");
+  void zeroFundsAllowManualBillPaymentButUnissuedBillsStillRequireAmountVerification() {
+    var c = customer("0", "0");
     long bill = bill(c, "202603", "suspend_keep", "20", "欠费", "待支付", "0");
-    assertThat(
-            post(c.token(), "/api/v1/client/monthly-bills/" + bill + "/pay", Map.of())
-                .getStatusCode())
-        .isEqualTo(HttpStatus.CONFLICT);
-    decimal(wallet(c), "balance", "5");
-    assertThat(
-            db.one("SELECT payment_status FROM monthly_bills WHERE id=:id", Map.of("id", bill))
-                .get("payment_status"))
-        .isEqualTo("待支付");
+    for (String status : List.of("unpaid", "paid"))
+      assertThat(
+              post(
+                      c.token(),
+                      "/api/v1/client/monthly-bills/" + bill + "/pay",
+                      Map.of("payment_status", status))
+                  .getStatusCode())
+          .isEqualTo(HttpStatus.OK);
+    decimal(wallet(c), "balance", "0");
     assertThat(
             count(
                 "SELECT COUNT(*) FROM wallet_logs WHERE ref_id=:id AND log_type='bill_payment'",
@@ -1424,7 +1539,10 @@ class BusinessIntegrationTest {
         "UPDATE monthly_bills SET total_amount=1,bill_status='未出' WHERE id=:id",
         Map.of("id", bill));
     assertThat(
-            post(c.token(), "/api/v1/client/monthly-bills/" + bill + "/pay", Map.of())
+            post(
+                    c.token(),
+                    "/api/v1/client/monthly-bills/" + bill + "/pay",
+                    Map.of("payment_status", "paid"))
                 .getStatusCode())
         .isEqualTo(HttpStatus.CONFLICT);
   }
@@ -1850,9 +1968,12 @@ class BusinessIntegrationTest {
         grand = customer("0", "0", 3, child.id()),
         foreign = customer("0", "0");
     long card = transferableCard(root, "13800000001");
-    @SuppressWarnings("unchecked") var targetOptions=(List<Map<String,Object>>)data(get(root.token(), "/api/v1/client/card-transfers/form-options")).get("targets");
-    assertThat(targetOptions.stream().map(row -> ((Number)row.get("id")).longValue()).toList())
-        .containsExactlyInAnyOrder(child.id(),sibling.id());
+    @SuppressWarnings("unchecked")
+    var targetOptions =
+        (List<Map<String, Object>>)
+            data(get(root.token(), "/api/v1/client/card-transfers/form-options")).get("targets");
+    assertThat(targetOptions.stream().map(row -> ((Number) row.get("id")).longValue()).toList())
+        .containsExactlyInAnyOrder(child.id(), sibling.id());
     String iccid =
         db.one("SELECT iccid FROM cards WHERE id=:id", Map.of("id", card)).get("iccid").toString();
     var body = transferBody(card, "transfer", child.id(), false);
@@ -2061,36 +2182,58 @@ class BusinessIntegrationTest {
     assertThat(get(other.token(), "/api/v1/client/credit-records").getBody().get("total"))
         .isEqualTo(0);
     assertThat(
-            post(c.token(), "/api/v1/client/credit/repay", Map.of("amount", "40.01"))
+            post(
+                    c.token(),
+                    "/api/v1/client/credit/repay",
+                    Map.of(
+                        "amount",
+                        "40.01",
+                        "request_id",
+                        UUID.randomUUID().toString(),
+                        "payment_status",
+                        "unpaid"))
                 .getStatusCode())
-        .isEqualTo(HttpStatus.CONFLICT);
+        .isEqualTo(HttpStatus.OK);
     decimal(wallet(c), "balance", "100");
     decimal(wallet(c), "credit_used", "80");
-    var body = Map.of("amount", "23.45", "request_id", UUID.randomUUID().toString());
+    var body =
+        Map.of(
+            "amount",
+            "23.45",
+            "request_id",
+            UUID.randomUUID().toString(),
+            "payment_status",
+            "paid");
     var paid = post(c.token(), "/api/v1/client/credit/repay", body);
     assertThat(paid.getStatusCode()).isEqualTo(HttpStatus.OK);
     assertThat(data(paid).get("replayed")).isEqualTo(false);
-    decimal(wallet(c), "balance", "76.55");
+    decimal(wallet(c), "balance", "100");
     decimal(wallet(c), "credit_used", "56.55");
     decimal(wallet(c), "frozen_amount", "60");
     var replay = post(c.token(), "/api/v1/client/credit/repay", body);
     assertThat(replay.getStatusCode()).isEqualTo(HttpStatus.OK);
-    assertThat(data(replay).get("log_id")).isEqualTo(data(paid).get("log_id"));
+    assertThat(data(replay).get("id")).isEqualTo(data(paid).get("id"));
     assertThat(data(replay).get("replayed")).isEqualTo(true);
     assertThat(
             post(
                     c.token(),
                     "/api/v1/client/credit/repay",
-                    Map.of("amount", "10", "request_id", body.get("request_id")))
+                    Map.of(
+                        "amount",
+                        "10",
+                        "request_id",
+                        body.get("request_id"),
+                        "payment_status",
+                        "paid"))
                 .getStatusCode())
         .isEqualTo(HttpStatus.CONFLICT);
     var log =
         db.one(
             "SELECT * FROM wallet_logs WHERE wallet_id=:id AND log_type='credit_repay'",
             Map.of("id", wallet(c).get("id")));
-    decimal(log, "amount", "-23.45");
+    decimal(log, "amount", "0");
     decimal(log, "balance_before", "100");
-    decimal(log, "balance_after", "76.55");
+    decimal(log, "balance_after", "100");
     decimal(log, "credit_used_before", "80");
     decimal(log, "credit_used_after", "56.55");
     assertThat(get(c.token(), "/api/v1/client/credit-logs").getBody().get("total"))
@@ -2108,7 +2251,7 @@ class BusinessIntegrationTest {
   }
 
   @Test
-  void creditRepaymentRejectsInvalidAmountsAndFrozenWalletWithoutSideEffects() {
+  void creditRepaymentRejectsInvalidAmountsButFrozenWalletDoesNotBlockOfflinePayment() {
     var c = customer("50", "100");
     var initialLogs =
         count("SELECT COUNT(*) FROM wallet_logs WHERE wallet_id=:id", Values.id(wallet(c), "id"));
@@ -2136,19 +2279,38 @@ class BusinessIntegrationTest {
                 .getStatusCode())
         .isEqualTo(HttpStatus.BAD_REQUEST);
     assertThat(
-            post(c.token(), "/api/v1/client/credit/repay", Map.of("amount", "20.01"))
+            post(
+                    c.token(),
+                    "/api/v1/client/credit/repay",
+                    Map.of(
+                        "amount",
+                        "20.01",
+                        "request_id",
+                        UUID.randomUUID().toString(),
+                        "payment_status",
+                        "paid"))
                 .getStatusCode())
         .isEqualTo(HttpStatus.CONFLICT);
     db.update("UPDATE wallets SET status=2 WHERE agent_id=:id", Map.of("id", c.id()));
     assertThat(
-            post(c.token(), "/api/v1/client/credit/repay", Map.of("amount", "10")).getStatusCode())
-        .isEqualTo(HttpStatus.CONFLICT);
+            post(
+                    c.token(),
+                    "/api/v1/client/credit/repay",
+                    Map.of(
+                        "amount",
+                        "10",
+                        "request_id",
+                        UUID.randomUUID().toString(),
+                        "payment_status",
+                        "paid"))
+                .getStatusCode())
+        .isEqualTo(HttpStatus.OK);
     decimal(wallet(c), "balance", "50");
-    decimal(wallet(c), "credit_used", "20");
+    decimal(wallet(c), "credit_used", "10");
     assertThat(
             count(
                 "SELECT COUNT(*) FROM wallet_logs WHERE wallet_id=:id", Values.id(wallet(c), "id")))
-        .isEqualTo(initialLogs);
+        .isEqualTo(initialLogs + 1);
   }
 
   @Test
@@ -2156,7 +2318,9 @@ class BusinessIntegrationTest {
       throws Exception {
     var c = customer("50", "100");
     db.update("UPDATE wallets SET credit_used=40 WHERE agent_id=:id", Map.of("id", c.id()));
-    var body = Map.of("amount", "30", "request_id", UUID.randomUUID().toString());
+    var body =
+        Map.of(
+            "amount", "30", "request_id", UUID.randomUUID().toString(), "payment_status", "paid");
     try (var pool = Executors.newFixedThreadPool(2)) {
       var latch = new CountDownLatch(1);
       Callable<ResponseEntity<Map>> task =
@@ -2173,9 +2337,9 @@ class BusinessIntegrationTest {
       assertThat(second.getStatusCode()).isEqualTo(HttpStatus.OK);
       assertThat(List.of(data(first).get("replayed"), data(second).get("replayed")))
           .containsExactlyInAnyOrder(true, false);
-      assertThat(data(first).get("log_id")).isEqualTo(data(second).get("log_id"));
+      assertThat(data(first).get("id")).isEqualTo(data(second).get("id"));
     }
-    decimal(wallet(c), "balance", "20");
+    decimal(wallet(c), "balance", "50");
     decimal(wallet(c), "credit_used", "10");
     try (var pool = Executors.newFixedThreadPool(2)) {
       var latch = new CountDownLatch(1);
@@ -2185,7 +2349,13 @@ class BusinessIntegrationTest {
             return post(
                     c.token(),
                     "/api/v1/client/credit/repay",
-                    Map.of("amount", "7", "request_id", UUID.randomUUID().toString()))
+                    Map.of(
+                        "amount",
+                        "7",
+                        "request_id",
+                        UUID.randomUUID().toString(),
+                        "payment_status",
+                        "paid"))
                 .getStatusCode()
                 .value();
           };
@@ -2195,7 +2365,7 @@ class BusinessIntegrationTest {
       assertThat(List.of(a.get(20, TimeUnit.SECONDS), b.get(20, TimeUnit.SECONDS)))
           .containsExactlyInAnyOrder(200, 409);
     }
-    decimal(wallet(c), "balance", "13");
+    decimal(wallet(c), "balance", "50");
     decimal(wallet(c), "credit_used", "3");
     assertThat(
             count(
@@ -2232,6 +2402,14 @@ class BusinessIntegrationTest {
       db.update("DELETE FROM operator_configs WHERE id=:id", Map.of("id", operator));
     Collections.reverse(agents);
     for (long agent : agents) {
+      for (String table :
+          List.of("purchase_orders", "recharge_orders", "monthly_bills", "credit_repayments"))
+        db.update(
+            "DELETE h FROM payment_confirmations h JOIN "
+                + table
+                + " t ON t.id=h.target_id WHERE h.target_type=:type AND t.agent_id=:id",
+            Map.of("type", table, "id", agent));
+      db.update("DELETE FROM credit_repayments WHERE agent_id=:id", Map.of("id", agent));
       db.update(
           "DELETE i FROM order_items i JOIN purchase_orders o ON o.id=i.order_id WHERE"
               + " o.agent_id=:id",

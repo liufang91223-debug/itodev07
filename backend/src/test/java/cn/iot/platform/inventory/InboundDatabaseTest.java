@@ -89,12 +89,12 @@ class InboundDatabaseTest {
         assertNull(noCostBatch.get("card_price")); assertNull(noCostBatch.get("total_card_price"));
         long agent=db.insert("agents",Map.of("name",marker,"agent_level",1,"path","/"+marker));
         var orders=new AdminOrders(db,new Audit(db));
-        var order=data(orders.create(actor,Map.of("agent_id",agent,"delivery_method","自提","total_quantity",2,"total_amount","12.34")));
+        var order=data(orders.create(actor,Map.of("agent_id",agent,"delivery_method","自提","total_quantity",2,"total_amount","12.34","payment_status","unpaid")));
         var saved=db.one("SELECT * FROM purchase_orders WHERE id=:id",Map.of("id",order.get("id")));
         assertEquals("待审核",saved.get("status")); assertEquals(0,((BigDecimal)saved.get("reserved_amount")).signum());
         assertEquals(0L,((Number)saved.get("auto_deduct")).longValue());
         assertEquals(0L,db.count("SELECT COUNT(*) FROM wallets WHERE agent_id=:id",Map.of("id",agent)));
-        assertEquals(400,assertThrows(Api.Failure.class,()->orders.create(actor,Map.of("agent_id",agent,"delivery_method","自提","total_quantity",0,"total_amount","12.34"))).status);
+        assertEquals(400,assertThrows(Api.Failure.class,()->orders.create(actor,Map.of("agent_id",agent,"delivery_method","自提","total_quantity",0,"total_amount","12.34","payment_status","unpaid"))).status);
       } finally { connection.rollback(); }
     }
   }

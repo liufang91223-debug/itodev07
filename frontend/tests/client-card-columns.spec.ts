@@ -53,22 +53,30 @@ test("客户端卡号展示指定字段及客户套餐数据，保留零值、�
   const table = page.locator(".data-panel table");
   const headers = [
     "ICCID",
-    "手机号码",
+    "MSISDN",
     "IMSI",
     "运营商",
     "当前持有单位",
-    "运营商套餐",
-    "运营商流量池",
+    "客户套餐",
+    "客户流量池",
     "套餐流量",
     "加油包",
-    "开卡时间",
+    "客户开卡时间",
     "SIM卡状态",
     "联网状态",
     "激活时间",
+    "业务模式",
+    "套餐到期时间",
+    "剩余周期",
+    "客户已用数据",
+    "当月剩余流量",
+    "设备名称",
+    "备注",
   ];
-  await expect(table.locator("thead th")).toHaveText(headers);
+  await expect(table.locator("thead th")).toHaveText(["", ...headers, "操作"]);
   const rows = table.locator("tbody tr");
   await expect(rows.first().locator("td")).toHaveText([
+    "",
     card.iccid,
     card.msisdn,
     card.imsi,
@@ -82,10 +90,18 @@ test("客户端卡号展示指定字段及客户套餐数据，保留零值、�
     "在用",
     "停机",
     "2026-12-01 11:22:33",
+    "—",
+    "—",
+    "—",
+    "—",
+    "—",
+    "—",
+    "—",
+    "修改备注",
   ]);
-  await expect(rows.nth(1).locator("td").nth(7)).toHaveText("0.00 MB");
   await expect(rows.nth(1).locator("td").nth(8)).toHaveText("0.00 MB");
-  await expect(rows.nth(1).locator("td").nth(12)).toHaveText("—");
+  await expect(rows.nth(1).locator("td").nth(9)).toHaveText("0.00 MB");
+  await expect(rows.nth(1).locator("td").nth(13)).toHaveText("—");
   await expect(rows.first().locator(".status-badge")).toHaveText([
     "在用",
     "停机",

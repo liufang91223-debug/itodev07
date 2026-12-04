@@ -1,5 +1,6 @@
 package cn.iot.platform.orders;
 
+import cn.iot.platform.billing.PaymentConfirmation;
 import cn.iot.platform.common.*;
 import cn.iot.platform.identity.Actor;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -87,7 +88,6 @@ public class OrderFulfillment {
             "SELECT COUNT(*) FROM allocation_records WHERE order_id=:id",
             Map.of("id", order.get("id")))
         > 0) throw Api.conflict("订单已经交付过卡片，不能修改商品明细");
-    if (order.get("reserved_amount") == null) throw Api.conflict("历史订单锁定金额尚未核对，请先完成资金迁移对账");
   }
 
   private List<Map<String, Object>> items(long id) {
@@ -235,7 +235,7 @@ public class OrderFulfillment {
     if (lines.isEmpty()
         || total.compareTo(money(order, "total_amount")) != 0
         || quantity != n(order, "total_quantity"))
-      throw Api.conflict("订单总额或总张数与商品明细不一致，请先维护明细并核对资金");
+      throw Api.conflict("订单总额或总张数与商品明细不一致，请先维护明细并核对金额");
   }
 
   private void recalculate(Actor actor, Map<String, Object> order) {
@@ -250,9 +250,13 @@ public class OrderFulfillment {
     total = Values.money(total, "订单金额", true);
     if (quantity > 999999) throw Api.bad("每单采购卡数合计最多999999张");
     boolean confirmed = !"unconfirmed".equals(order.get("settlement_status"));
-    BigDecimal target = confirmed && !postpaid ? total : BigDecimal.ZERO;
-    adjustReservation(order, target, "商品明细调整");
-    String state = confirmed ? (postpaid ? "postpaid_pending" : "reserved") : "unconfirmed";
+    BigDecimal target = BigDecimal.ZERO;
+    String state = confirmed ? "manual" : "unconfirmed";
+    if (money(order, "total_amount").compareTo(total) != 0
+        && "paid".equals(order.get("payment_status"))) {
+      new PaymentConfirmation("unpaid", "订单金额变更，原付款确认已保留在历史记录，请重新核对实付金额")
+          .order(db, audit, actor, order);
+    }
     var args = new HashMap<String, Object>();
     args.put("id", order.get("id"));
     args.put("amount", total);
@@ -266,80 +270,30 @@ public class OrderFulfillment {
         args);
   }
 
-  private void log(
-      Map<String, Object> wallet,
-      BigDecimal amount,
-      BigDecimal after,
-      String type,
-      long order,
-      String remark) {
-    var entry = new HashMap<String, Object>();
-    entry.put("wallet_id", wallet.get("id"));
-    entry.put("amount", amount);
-    entry.put("balance_before", money(wallet, "balance"));
-    entry.put("balance_after", after);
-    entry.put("log_type", type);
-    entry.put("ref_id", order);
-    entry.put("remark", remark);
-    entry.put("credit_used_before", money(wallet, "credit_used"));
-    entry.put(
-        "credit_used_after",
-        money(wallet, "credit_used")
-            .add(
-                "order_deduct".equals(type)
-                    ? amount.negate().subtract(money(wallet, "balance").subtract(after))
-                    : BigDecimal.ZERO));
-    db.insert("wallet_logs", entry);
-  }
-
-  private void adjustReservation(Map<String, Object> order, BigDecimal target, String reason) {
-    BigDecimal old = money(order, "reserved_amount"), delta = target.subtract(old);
-    if (delta.signum() == 0) return;
-    var wallet =
-        db.one(
-            "SELECT * FROM wallets WHERE agent_id=:agent FOR UPDATE",
-            Map.of("agent", order.get("agent_id")));
-    if (money(wallet, "frozen_amount").compareTo(old) < 0) throw Api.conflict("订单冻结金额与钱包不符，请先对账");
-    if (delta.signum() > 0 && (n(wallet, "status") != 1 || available(wallet).compareTo(delta) < 0))
-      throw Api.conflict("钱包冻结或可用余额不足，无法锁定订单金额");
-    db.update(
-        "UPDATE wallets SET frozen_amount=frozen_amount+:delta,updated_at=NOW(6) WHERE id=:id",
-        Map.of("delta", delta, "id", wallet.get("id")));
-    log(
-        wallet,
-        delta.abs(),
-        money(wallet, "balance"),
-        delta.signum() > 0 ? "order_lock" : "order_unlock",
-        n(order, "id"),
-        reason + "：" + order.get("order_no"));
-  }
-
-  private BigDecimal available(Map<String, Object> wallet) {
-    return money(wallet, "balance")
-        .add(money(wallet, "credit_limit"))
-        .subtract(money(wallet, "credit_used"))
-        .subtract(money(wallet, "frozen_amount"));
-  }
-
   @Transactional
-  public Object confirmFunds(Actor actor, long id) {
+  public Object confirmFunds(Actor actor, long id, Map<String, Object> body) {
     var order = lock(actor, id);
     editable(order);
+    Values.only(body, Set.of("payment_status", "payment_note"));
+    var payment = PaymentConfirmation.parse(body);
     var lines = items(id);
     if (lines.isEmpty()) throw Api.bad("请先添加商品明细");
     verifyTotals(order, lines);
-    if (!"unconfirmed".equals(order.get("settlement_status")))
-      return Api.ok(Map.of("idempotent", true));
-    boolean postpaid = postpaid(lines);
-    BigDecimal target = postpaid ? BigDecimal.ZERO : money(order, "total_amount");
-    adjustReservation(order, target, "订单确认结算");
     db.update(
         "UPDATE purchase_orders SET"
-            + " reserved_amount=:amount,settlement_status=:state,version=version+1,updated_at=NOW(6)"
+            + " reserved_amount=0,settlement_status='manual',auto_deduct=0,version=version+1,updated_at=NOW(6)"
             + " WHERE id=:id",
-        Map.of("id", id, "amount", target, "state", postpaid ? "postpaid_pending" : "reserved"));
-    audit.record(actor, "order_confirm_funds", "purchase_orders", id);
-    return Api.ok(Map.of("reserved_amount", target, "idempotent", false));
+        Map.of("id", id));
+    order.put("settlement_status", "manual");
+    payment.order(db, audit, actor, order);
+    audit.record(actor, "order_confirm_manual", "purchase_orders", id);
+    return Api.ok(Map.of("reserved_amount", BigDecimal.ZERO, "payment_status", payment.status()));
+  }
+
+  // Internal callers explicitly choose the deferred-payment workflow.
+  @Transactional
+  public Object confirmFunds(Actor actor, long id) {
+    return confirmFunds(actor, id, Map.of("payment_status", "unpaid"));
   }
 
   @Transactional
@@ -503,8 +457,7 @@ public class OrderFulfillment {
     var order = lock(actor, id);
     open(order);
     if (approve && "unconfirmed".equals(order.get("settlement_status")))
-      throw Api.conflict("请先确认订单结算并锁定资金");
-    if (order.get("reserved_amount") == null) throw Api.conflict("历史订单资金尚未核对");
+      throw Api.conflict("请先核对订单金额并确认支付状态（未支付也可继续）");
     var groups = groups(order);
     var group = group(groups, project);
     var sub = sub(group, number);
@@ -806,9 +759,9 @@ public class OrderFulfillment {
       return Api.ok(result);
     }
     open(order);
-    if (!Set.of("reserved", "postpaid_pending")
+    if (!Set.of("manual", "reserved", "postpaid_pending")
         .contains(Objects.toString(order.get("settlement_status"), "")))
-      throw Api.conflict("订单尚未确认结算，不能交付");
+      throw Api.conflict("请先核对订单金额及支付状态，未支付也可交付");
     verifyTotals(order, items(id));
     var groups = groups(order);
     if (groups.stream()
@@ -1064,88 +1017,30 @@ public class OrderFulfillment {
 
   private void settle(Map<String, Object> order, List<Map<String, Object>> lines) {
     long id = n(order, "id");
-    if (lines.isEmpty() || order.get("reserved_amount") == null)
-      throw Api.conflict("订单明细或锁定资金尚未核对");
-    boolean postpaid = postpaid(lines);
-    var wallet =
-        db.one(
-            "SELECT * FROM wallets WHERE agent_id=:agent FOR UPDATE",
-            Map.of("agent", order.get("agent_id")));
-    if (n(wallet, "status") != 1) throw Api.conflict("客户钱包已冻结，交付已回滚");
-    BigDecimal total = money(order, "total_amount"),
-        reserved = money(order, "reserved_amount"),
-        balance = money(wallet, "balance");
-    if (postpaid) {
-      BigDecimal cardFee =
-          lines.stream().map(l -> money(l, "card_fee")).reduce(BigDecimal.ZERO, BigDecimal::add);
-      if (reserved.signum() != 0
-          || n(order, "card_fee_deducted") != 0
-          || order.get("card_fee_bill_id") != null) throw Api.conflict("历史后付费卡板费用需先对账");
-      if (available(wallet).compareTo(cardFee) < 0) throw Api.conflict("可用余额不足，无法冻结后付费卡板费，交付已回滚");
-      db.update(
-          "UPDATE wallets SET frozen_amount=frozen_amount+:fee,updated_at=NOW(6) WHERE id=:id",
-          Map.of("fee", cardFee, "id", wallet.get("id")));
-      if (cardFee.signum() > 0)
-        log(wallet, cardFee, balance, "order_freeze", id, "后付费订单卡板费冻结：" + order.get("order_no"));
-      db.update(
-          "UPDATE purchase_orders SET"
-              + " settlement_status='postpaid_pending',postpaid_card_reserved=:fee,settled_at=NOW(6)"
-              + " WHERE id=:id",
-          Map.of("fee", cardFee, "id", id));
-    } else {
-      if (reserved.compareTo(total) != 0 || money(wallet, "frozen_amount").compareTo(reserved) < 0)
-        throw Api.conflict("本订单冻结金额不足或不一致，交付已回滚，请先对账");
-      if (available(wallet).add(reserved).compareTo(total) < 0)
-        throw Api.conflict("钱包可用资金不足，交付已回滚");
-      BigDecimal
-          cash =
-              balance
-                  .subtract(money(wallet, "frozen_amount").subtract(reserved))
-                  .max(BigDecimal.ZERO)
-                  .min(total),
-          credit = total.subtract(cash),
-          after = balance.subtract(cash);
-      if (money(wallet, "credit_used").add(credit).compareTo(money(wallet, "credit_limit")) > 0)
-        throw Api.conflict("信用额度不足，交付已回滚");
-      db.update(
-          "UPDATE wallets SET"
-              + " balance=balance-:cash,credit_used=credit_used+:credit,frozen_amount=frozen_amount-:reserved,updated_at=NOW(6)"
-              + " WHERE id=:id",
-          Map.of("cash", cash, "credit", credit, "reserved", reserved, "id", wallet.get("id")));
-      log(
-          wallet,
-          total.negate(),
-          after,
-          "order_deduct",
-          id,
-          "订单交付结算：" + order.get("order_no") + "；余额扣款" + cash + "，信用使用" + credit);
-      db.update(
-          "UPDATE purchase_orders SET"
-              + " reserved_amount=0,settlement_status='settled',settled_amount=:amount,settled_at=NOW(6)"
-              + " WHERE id=:id",
-          Map.of("amount", total, "id", id));
-      // A paid bill is a receipt of this settlement, never a second payment request.
-      db.insert(
-          "monthly_bills",
-          Map.of(
-              "agent_id",
-              order.get("agent_id"),
-              "bill_month",
-              LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMM")),
-              "bill_type",
-              "prepaid",
-              "purchase_order_id",
-              id,
-              "bill_status",
-              "已出",
-              "payment_status",
-              "已支付",
-              "purchase_amount",
-              total,
-              "total_amount",
-              total,
-              "pay_time",
-              System.currentTimeMillis() / 1000));
+    boolean paid = "paid".equals(order.get("payment_status"));
+    BigDecimal total = money(order, "total_amount");
+    db.update(
+        "UPDATE purchase_orders SET"
+            + " reserved_amount=0,postpaid_card_reserved=0,settlement_status='manual',auto_deduct=0"
+            + " WHERE id=:id",
+        Map.of("id", id));
+    if (!postpaid(lines)) {
+      // A receipt follows the order's declaration; unpaid delivery must never fabricate payment.
+      var receipt = new HashMap<String, Object>();
+      receipt.put("agent_id", order.get("agent_id"));
+      receipt.put("bill_month", LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMM")));
+      receipt.put("bill_type", "prepaid");
+      receipt.put("purchase_order_id", id);
+      receipt.put("bill_status", "已出");
+      receipt.put("payment_status", paid ? "已支付" : "待支付");
+      receipt.put("auto_deduct", 0);
+      receipt.put("purchase_amount", total);
+      receipt.put("total_amount", total);
+      receipt.put("payment_note", order.get("payment_note"));
+      receipt.put("payment_confirmed_by", order.get("payment_confirmed_by"));
+      receipt.put("payment_confirmed_at", order.get("payment_confirmed_at"));
+      receipt.put("pay_time", paid ? System.currentTimeMillis() / 1000 : null);
+      db.insert("monthly_bills", receipt);
     }
   }
 

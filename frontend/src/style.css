@@ -765,6 +765,223 @@ small {
   opacity: 0.55;
   pointer-events: none;
 }
+.list-table {
+  --list-selection-width: 48px;
+  --list-key-width: 220px;
+  width: 100%;
+  max-width: 100%;
+  max-height: 65vh;
+  min-width: 0;
+  overflow: auto;
+  position: relative;
+  isolation: isolate;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #c7d5e5 #f5f8fc;
+}
+.list-table:focus-visible {
+  outline: 2px solid #1677ff;
+  outline-offset: -2px;
+}
+.list-table > table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.list-table > table > :is(thead, tbody) > tr > :is(th, td) {
+  padding: 14px 16px;
+  min-width: 130px;
+  max-width: 300px;
+  height: auto;
+  white-space: nowrap;
+  border-right: 1px solid #edf0f4;
+  border-bottom: 1px solid #edf0f4;
+  vertical-align: middle;
+}
+.list-table > table > thead > tr > th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #f8fafc;
+  color: #000;
+}
+.list-table > table > tbody > tr {
+  --list-row-bg: #fff;
+}
+.list-table > table > tbody > tr:nth-child(even) {
+  --list-row-bg: #fbfcff;
+}
+.list-table > table > tbody > tr:hover {
+  --list-row-bg: #f0f7ff;
+}
+.list-table > table > tbody > tr > td {
+  background: var(--list-row-bg);
+  height: 66px;
+}
+/* Selection columns keep a fixed size so the adjacent key never slides beneath them. */
+.list-table:has(
+    > table > thead > tr > th:first-child input[type="checkbox"],
+    > table > thead > tr > th.list-selection-heading:first-child
+  )
+  > table
+  > :is(thead, tbody)
+  > tr
+  > :first-child:not([colspan]) {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  width: var(--list-selection-width);
+  min-width: var(--list-selection-width);
+  max-width: var(--list-selection-width);
+  font-size: 12px;
+  padding: 12px;
+}
+.list-table input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 0;
+}
+.list-table:not(
+    :has(
+      > table > thead > tr > th:first-child input[type="checkbox"],
+      > table > thead > tr > th.list-selection-heading:first-child
+    )
+  )
+  > table
+  > :is(thead, tbody)
+  > tr
+  > :first-child:not([colspan]),
+.list-table:has(
+    > table > thead > tr > th:first-child input[type="checkbox"],
+    > table > thead > tr > th.list-selection-heading:first-child
+  )
+  > table
+  > :is(thead, tbody)
+  > tr
+  > :nth-child(2):not([colspan]) {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  width: var(--list-key-width);
+  min-width: var(--list-key-width);
+  max-width: var(--list-key-width);
+  border-right-color: #dfe5ef;
+  box-shadow: 4px 0 6px #172b4d08;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.list-table:has(
+    > table > thead > tr > th:first-child input[type="checkbox"],
+    > table > thead > tr > th.list-selection-heading:first-child
+  )
+  > table
+  > :is(thead, tbody)
+  > tr
+  > :nth-child(2):not([colspan]) {
+  left: var(--list-selection-width);
+}
+.list-table > table > tbody > tr > td .cell-text {
+  max-width: 268px;
+}
+.list-table:not(
+    :has(
+      > table > thead > tr > th:first-child input[type="checkbox"],
+      > table > thead > tr > th.list-selection-heading:first-child
+    )
+  )
+  > table
+  > thead
+  > tr
+  > th:first-child,
+.list-table:has(
+    > table > thead > tr > th:first-child input[type="checkbox"],
+    > table > thead > tr > th.list-selection-heading:first-child
+  )
+  > table
+  > thead
+  > tr
+  > th:nth-child(2) {
+  z-index: 5;
+  background: #e8f4ff;
+}
+.list-table:has(
+    > table > thead > tr > th:first-child input[type="checkbox"],
+    > table > thead > tr > th.list-selection-heading:first-child
+  )
+  > table
+  > thead
+  > tr
+  > th:first-child {
+  z-index: 6;
+}
+/* Only a trailing action heading pins the last column; history fields named 操作 stay data. */
+.list-table:has(> table > thead > tr > th.table-actions-heading:last-child)
+  > table
+  > :is(thead, tbody)
+  > tr
+  > :last-child:not([colspan]) {
+  position: sticky;
+  right: 0;
+  z-index: 4;
+  min-width: 150px;
+  max-width: 288px;
+  border-left: 1px solid #dfe5ef;
+  box-shadow: -4px 0 6px #172b4d08;
+}
+.list-table:has(> table > thead > tr > th.table-actions-heading:last-child)
+  > table
+  > thead
+  > tr
+  > th:last-child {
+  z-index: 7;
+}
+.list-table .table-actions .row-actions {
+  max-width: 256px;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 600px) {
+  .list-table {
+    --list-selection-width: 40px;
+    --list-key-width: 140px;
+  }
+  .list-table > table > :is(thead, tbody) > tr > :is(th, td) {
+    padding: 12px;
+  }
+  .list-table:has(
+      > table > thead > tr > th:first-child input[type="checkbox"],
+      > table > thead > tr > th.list-selection-heading:first-child
+    )
+    > table
+    > :is(thead, tbody)
+    > tr
+    > :first-child:not([colspan]) {
+    padding: 8px;
+  }
+  .list-table:has(> table > thead > tr > th.table-actions-heading:last-child)
+    > table
+    > :is(thead, tbody)
+    > tr
+    > :last-child:not([colspan]) {
+    width: 112px;
+    min-width: 112px;
+    max-width: 112px;
+    padding: 10px 8px;
+  }
+  .list-table .table-actions .row-actions {
+    width: 94px;
+    max-width: 94px;
+    gap: 6px;
+  }
+  .list-table .table-actions :is(.button, .text-button, .icon-button) {
+    max-width: 94px;
+    padding: 4px 8px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
 table {
   width: 100%;
   border-collapse: collapse;
@@ -1050,9 +1267,9 @@ td.table-actions {
   border: 1px solid #9ed3c9;
   border-radius: 7px;
   background: #edf8f5;
-  color: #08695e;
+  color: #000;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 400;
   line-height: 20px;
   white-space: nowrap;
   box-shadow: 0 1px 2px #183e3510;
@@ -1064,7 +1281,7 @@ td.table-actions {
 .table-actions :is(.text-button, .button, .icon-button):hover:not(:disabled) {
   background: #d8f0e9;
   border-color: #479d8d;
-  color: #064d45;
+  color: #000;
   box-shadow: 0 2px 4px #183e3518;
 }
 .table-actions :is(.text-button, .button).primary {
@@ -1080,13 +1297,13 @@ td.table-actions {
 .table-actions :is(.danger-text, .danger, .contact-remove) {
   background: #fff0f1;
   border-color: #e8b6bd;
-  color: #a52e40 !important;
+  color: #000 !important;
 }
 .table-actions
   :is(.danger-text, .danger, .contact-remove):hover:not(:disabled) {
   background: #fce0e4;
   border-color: #ca6678;
-  color: #852237 !important;
+  color: #000 !important;
 }
 .table-actions :is(.text-button, .button, .icon-button):disabled {
   opacity: 1;
@@ -1200,6 +1417,59 @@ td.table-actions {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 0 22px;
+}
+.list-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px 16px;
+  min-width: 0;
+  padding: 16px;
+}
+.list-filters > :is(.field, label) {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 200px;
+  width: 200px;
+  min-width: 0;
+  margin: 0;
+  gap: 7px;
+}
+.list-filters > .filter-select {
+  flex-basis: 160px;
+  width: 160px;
+}
+.list-filters > .filter-date {
+  flex-basis: 170px;
+  width: 170px;
+}
+.list-filters :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.list-filters > .heading-actions {
+  flex: 0 0 auto;
+  align-self: end;
+}
+.filter-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 16px 16px 0;
+}
+@media (max-width: 600px) {
+  .list-filters > :is(.field, label) {
+    flex: 1 1 calc(50% - 8px);
+    width: calc(50% - 8px);
+    max-width: calc(50% - 8px);
+  }
+  .list-filters > .filter-text {
+    flex-basis: 100%;
+    width: 100%;
+    max-width: 100%;
+  }
 }
 .account-switch-panel {
   display: flex;

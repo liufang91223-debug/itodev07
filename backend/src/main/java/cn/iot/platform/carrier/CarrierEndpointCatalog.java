@@ -50,6 +50,7 @@ public final class CarrierEndpointCatalog {
           if (code.equals("CQ008")) params.addAll(Set.of("msisdn","imsi"));
           if (code.equals("CQ012")) params.addAll(Set.of("custNbr","startQueryId","pageSize","simStatus","msisdn","imsi"));
           if (code.equals("CQ013")) params.clear();
+          if (code.equals("UQ003")) { params.clear(); params.add("groupId"); }
           if (code.equals("CQ004")) { params.clear(); params.addAll(Set.of("groupId","pageSize","startQueryId")); }
         }
         String method=carrier.equals("电信") && Set.of("CQ019","LC004","LC008","UQ017","UQ016","UQ018","CM029").contains(row.get("code"))?"POST":"GET";

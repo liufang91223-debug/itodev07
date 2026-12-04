@@ -19,8 +19,8 @@ public class AdministrationController {
       @PathVariable String resource,
       @RequestParam(defaultValue = "1") int page,
       @RequestParam(defaultValue = "20") int size,
-      @RequestParam(required = false) String keyword) {
-    return service.list(Actor.current(), resource.equals("roles"), page, size, keyword);
+      @RequestParam(required = false) String keyword, @RequestParam Map<String,String> filters) {
+    return service.list(Actor.current(), resource.equals("roles"), page, size, keyword, filters);
   }
 
   @GetMapping("/{resource:roles|admin-users}/{id}")

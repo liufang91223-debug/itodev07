@@ -99,6 +99,16 @@ public class IdentityService {
     return hash == null ? null : version == 0 ? hash : hash + ":session:" + version;
   }
 
+  @Transactional
+  public Map<String,Object> loginAsClient(Actor actor,long id) {
+    actor.require("agents","view");actor.require("agents","edit");
+    var row=db.one("SELECT id,login_password,login_session_version FROM agents WHERE id=:id AND deleted_at IS NULL AND status=1 AND account_enabled=1 FOR SHARE",Map.of("id",id));
+    String hash=(String)row.get("login_password");
+    if(hash==null||hash.isBlank())throw Api.conflict("该客户尚未设置登录密码");
+    audit.record(actor,"login_as_client","agents",id);
+    return Map.of("token",tokens.issue(id,"client",clientCredential(hash,row)));
+  }
+
   public void checkRate(String type, String account, String ip) {
     try {
       String key =

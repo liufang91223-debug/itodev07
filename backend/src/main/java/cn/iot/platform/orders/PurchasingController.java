@@ -91,6 +91,24 @@ public class PurchasingController {
     return Api.ok(service.detail(Actor.current(), id));
   }
 
+  @PostMapping({
+    "/api/v1/admin/orders/{id:[0-9]+}/payment",
+    "/api/v1/admin/purchase-orders/{id:[0-9]+}/payment",
+    "/api/v1/client/orders/{id:[0-9]+}/payment"
+  })
+  Object payment(@PathVariable long id, @RequestBody Map<String, Object> body) {
+    return Api.ok(service.confirmPayment(Actor.current(), id, body));
+  }
+
+  @GetMapping({
+    "/api/v1/admin/orders/{id:[0-9]+}/payment-history",
+    "/api/v1/admin/purchase-orders/{id:[0-9]+}/payment-history",
+    "/api/v1/client/orders/{id:[0-9]+}/payment-history"
+  })
+  Object paymentHistory(@PathVariable long id) {
+    return Api.ok(service.paymentHistory(Actor.current(), id));
+  }
+
   @PutMapping("/api/v1/client/orders/{id:[0-9]+}")
   Object cancel(@PathVariable long id, @RequestBody Map<String, Object> body) {
     Values.only(body, Set.of("status"));

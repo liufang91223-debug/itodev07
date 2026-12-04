@@ -19,8 +19,8 @@ public class FinanceController {
       @RequestParam(defaultValue = "1") int page,
       @RequestParam(defaultValue = "20") int size,
       @RequestParam(required = false) String status,
-      @RequestParam(required = false) String trade_no) {
-    return service.recharges(Actor.current(), page, size, status, trade_no);
+      @RequestParam(required = false) String trade_no, @RequestParam Map<String,String> filters) {
+    return service.recharges(Actor.current(), page, size, status, trade_no, filters);
   }
 
   @GetMapping("/api/v1/client/wallet")
@@ -50,15 +50,33 @@ public class FinanceController {
     return Api.ok(service.repayCredit(Actor.current(), body));
   }
 
+  @PostMapping("/api/v1/client/credit/repay/{id}/payment")
+  Object confirmRepayment(@PathVariable long id, @RequestBody Map<String, Object> body) {
+    return Api.ok(service.confirmRepayment(Actor.current(), id, body));
+  }
+
   @PostMapping("/api/v1/client/recharge-orders")
   @ResponseStatus(HttpStatus.CREATED)
   Object submit(@RequestBody Map<String, Object> body) {
     return Api.ok(service.submit(Actor.current(), body));
   }
 
+  @GetMapping({
+    "/api/v1/admin/{resource:recharge-orders|monthly-bills}/{id}/payment-history",
+    "/api/v1/client/{resource:recharge-orders|monthly-bills}/{id}/payment-history"
+  })
+  Object paymentHistory(@PathVariable String resource, @PathVariable long id) {
+    return Api.ok(service.paymentHistory(Actor.current(), resource, id));
+  }
+
+  @PostMapping("/api/v1/client/recharge-orders/{id}/payment")
+  Object confirmRecharge(@PathVariable long id, @RequestBody Map<String, Object> body) {
+    return Api.ok(service.confirmRecharge(Actor.current(), id, body));
+  }
+
   @PutMapping("/api/v1/admin/recharge-orders/{id}/approve")
-  Object approve(@PathVariable long id) {
-    return Api.ok(service.approve(Actor.current(), id));
+  Object approve(@PathVariable long id, @RequestBody Map<String, Object> body) {
+    return Api.ok(service.approve(Actor.current(), id, body));
   }
 
   @PutMapping("/api/v1/admin/recharge-orders/{id}/reject")
@@ -68,8 +86,8 @@ public class FinanceController {
     return Api.ok(Map.of("id", id, "status", "rejected"));
   }
 
-  @PostMapping("/api/v1/client/monthly-bills/{id}/pay")
-  Object pay(@PathVariable long id) {
-    return Api.ok(service.payBill(Actor.current(), id));
+  @PostMapping({"/api/v1/client/monthly-bills/{id}/pay", "/api/v1/admin/monthly-bills/{id}/pay"})
+  Object pay(@PathVariable long id, @RequestBody Map<String, Object> body) {
+    return Api.ok(service.payBill(Actor.current(), id, body));
   }
 }

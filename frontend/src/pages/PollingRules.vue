@@ -51,6 +51,8 @@ const groups = computed(() => [
   },
 ]);
 function timeHint(rule: Rule) {
+  if (rule.rule_key === "carrier_pool_sync")
+    return "每小时的分钟，00至59，如 05";
   return rule.unit === "月"
     ? "日-HH:mm，如 3-00:05"
     : rule.unit === "周"
@@ -243,7 +245,7 @@ onMounted(async () => {
       暂无运营商账户。接入运营商账户后，即可按账户配置轮询规则。
     </div>
     <template v-if="loaded">
-      <div v-if="schedules.length" class="panel table-scroll">
+      <div v-if="schedules.length" class="panel list-table table-scroll">
         <table>
           <thead>
             <tr>
@@ -344,7 +346,10 @@ onMounted(async () => {
                 </select></label
               >
               <label
-                v-if="['天', '月', '周'].includes(rule.unit)"
+                v-if="
+                  rule.rule_key === 'carrier_pool_sync' ||
+                  ['天', '月', '周'].includes(rule.unit)
+                "
                 class="field polling-time"
                 >开始时间<input
                   v-model="rule.start_time"

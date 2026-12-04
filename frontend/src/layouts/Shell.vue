@@ -11,7 +11,7 @@ import {
   ChevronDown,
   ArrowUpRight,
 } from "lucide-vue-next";
-import { resources } from "../resources";
+import { resources, resourceFor } from "../resources";
 import BrandLogo from "../components/BrandLogo.vue";
 import { useSession } from "../stores/session";
 const session = useSession(),
@@ -31,7 +31,10 @@ const groups = computed(() => {
       !session.can(key)
     )
       continue;
-    (result[item.group] ||= []).push({ key, item });
+    (result[item.group] ||= []).push({
+      key,
+      item: resourceFor(key, session.actor),
+    });
   }
   return result;
 });
@@ -50,7 +53,7 @@ function toggleGroup(group: string) {
 }
 const title = computed(() =>
   route.params.resource
-    ? resources[String(route.params.resource)]?.title
+    ? resourceFor(String(route.params.resource), session.actor)?.title
     : route.path.endsWith("settings")
       ? "账户设置"
       : "工作台",

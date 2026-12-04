@@ -14,7 +14,7 @@ import static org.mockito.Mockito.*;
 class CarrierProtocolsTest {
   static final String ICCID="89860000000000000001";
   @Test void catalogRequiresActualBatchParametersEnforcesPerAuthLimitsAndKeepsWritesDisabled(){
-    assertEquals(62,CarrierEndpointCatalog.all("移动").size()+CarrierEndpointCatalog.all("电信").size());
+    assertEquals(63,CarrierEndpointCatalog.all("移动").size()+CarrierEndpointCatalog.all("电信").size());
     var spec=CarrierEndpointCatalog.require("cmcc.CMIOT_API25U03");
     var numbers=Collections.nCopies(21,ICCID);
     assertThrows(Api.Failure.class,()->CarrierEndpointCatalog.validate(spec,Map.of("iccids",numbers,"queryDate","202611"),"ak_sk"));
@@ -54,6 +54,11 @@ class CarrierProtocolsTest {
       var response=client.raw(new CmccClient.Account(1,"ak_sk","","","key","test-secret",0,1),CarrierEndpointCatalog.require("ct.LC008"),Map.of("msisdnList",List.of("1440000000000")),CarrierContracts.Context.manual());
       assertEquals("[\"1440000000000\"]",seen.get());assertEquals(CarrierResponse.Error.RATE_LIMITED,response.error());assertFalse(response.message().contains("private"));
     }finally{server.stop(0);}
+  }
+  @Test void ctCommandsSignPostBodyAndAcceptEmptySuccessfulAcknowledgement()throws Exception{
+    var seen=new ArrayList<String>();var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+    server.createContext("/",exchange->{String body=new String(exchange.getRequestBody().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);seen.add(exchange.getRequestMethod()+" "+body);assertEquals(CtAuthStrategy.signature("",body,"secret",exchange.getRequestHeaders().getFirst("Timestamp")),exchange.getRequestHeaders().getFirst("Sign"));byte[] result="{\"code\":\"0\"}".getBytes();exchange.sendResponseHeaders(200,result.length);exchange.getResponseBody().write(result);exchange.close();});server.start();
+    try{var ct=new CtClient(new ObjectMapper(),mock(JdbcCarrierCallLogs.class),"http://127.0.0.1:"+server.getAddress().getPort());var a=new CmccClient.Account(1,"ak_sk","","","key","secret",0,1);assertEquals(CarrierResponse.Error.NONE,ct.command(a,"network_stop",ICCID,"42").error());assertTrue(seen.getFirst().startsWith("POST "));assertTrue(seen.getFirst().contains("DEL"));assertThrows(Api.Failure.class,()->ct.command(a,"network_resume",ICCID,""));}finally{server.stop(0);}
   }
   @Test void legacyUnitsIdentityAndStatusAreNotGuessed(){
     assertEquals(new BigDecimal("1.50"),CarrierReadings.parse("XUNZHONG","usage",Map.of("used",1536),ICCID).get("flow_used"));

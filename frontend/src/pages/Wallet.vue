@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PaymentConfirmation from "../components/PaymentConfirmation.vue";
 import StatusBadge from "../components/StatusBadge.vue";
 import { computed, onMounted, ref } from "vue";
 import {
@@ -25,7 +26,15 @@ const editing = ref(false),
 const allowed = computed(
   () => session.actor === "client" && session.can("wallets"),
 );
-type PendingRepayment = { amount: string; request_id: string };
+type PendingRepayment = {
+  amount: string;
+  request_id: string;
+  payment_status: string;
+  payment_note: string;
+};
+const paymentStatus = ref("");
+const paymentNote = ref("");
+const repaymentId = ref<number | null>(null);
 const pendingKey = `iot_repayment_${session.user?.id}`;
 const pending = ref<PendingRepayment | null>(null);
 try {
@@ -33,6 +42,7 @@ try {
   if (
     saved &&
     typeof saved.amount === "string" &&
+    ["paid", "unpaid"].includes(saved.payment_status) &&
     typeof saved.request_id === "string" &&
     /^[a-zA-Z0-9_-]{16,64}$/.test(saved.request_id)
   )
@@ -56,8 +66,12 @@ async function load() {
     busy.value = false;
   }
 }
-function openRepayment() {
-  amount.value = pending.value?.amount || "";
+function openRepayment(row?: Row) {
+  repaymentId.value = row?.id || null;
+  paymentStatus.value =
+    row?.payment_status || pending.value?.payment_status || "";
+  paymentNote.value = row?.payment_note || pending.value?.payment_note || "";
+  amount.value = row ? String(row.amount) : pending.value?.amount || "";
   formError.value = "";
   editing.value = true;
 }
@@ -70,26 +84,45 @@ async function repay() {
     formError.value = "请输入大于0、最多两位小数的还款金额";
     return;
   }
-  if (!pending.value) {
+  if (!pending.value && !repaymentId.value) {
     const requestId = Array.from(
       crypto.getRandomValues(new Uint8Array(24)),
       (n) => n.toString(16).padStart(2, "0"),
     ).join("");
-    pending.value = { amount: amount.value, request_id: requestId };
+    pending.value = {
+      amount: amount.value,
+      request_id: requestId,
+      payment_status: paymentStatus.value,
+      payment_note: paymentNote.value,
+    };
     sessionStorage.setItem(pendingKey, JSON.stringify(pending.value));
   }
   saving.value = true;
   formError.value = "";
   try {
-    const result = await request("/credit/repay", {
-      method: "POST",
-      body: JSON.stringify(pending.value),
-    });
+    const result = await request(
+      repaymentId.value
+        ? `/credit/repay/${repaymentId.value}/payment`
+        : "/credit/repay",
+      {
+        method: "POST",
+        body: JSON.stringify(
+          repaymentId.value
+            ? {
+                payment_status: paymentStatus.value,
+                payment_note: paymentNote.value || null,
+              }
+            : pending.value,
+        ),
+      },
+    );
     clearPending();
     editing.value = false;
     notice.value = result.data.replayed
-      ? "已确认该笔还款成功，未重复扣款。"
-      : `已成功还款 ¥${money(amount.value)}，可在信用流水中查看。`;
+      ? "已核对原还款记录，未重复登记。"
+      : result.data.payment_status === "paid"
+        ? `已登记线下还款 ¥${money(amount.value)}，钱包余额未扣款。`
+        : "已登记未支付还款，可在付款后补录确认。";
     await load();
   } catch (e) {
     if (e instanceof ApiError && e.status >= 400 && e.status < 500)
@@ -109,7 +142,9 @@ onMounted(load);
       <div>
         <span class="eyebrow">MY WALLET</span>
         <h1>账户钱包<span class="heading-dot">.</span></h1>
-        <p>查看可用资金与信用使用情况，让资金安排更从容。</p>
+        <p>
+          历史钱包及授信记录仅供核对。订单支持先办理后付款，不受余额和额度限制。
+        </p>
       </div>
       <button
         v-if="allowed"
@@ -166,7 +201,7 @@ onMounted(load);
             <header class="panel-heading">
               <div>
                 <h2><CreditCard :size="20" />信用额度</h2>
-                <p>从可用余额还款，恢复已使用的信用额度。</p>
+                <p>核对历史信用欠款，人工登记线下还款。</p>
               </div>
             </header>
             <dl class="wallet-credit-values">
@@ -188,19 +223,15 @@ onMounted(load);
             <button
               class="button primary"
               :disabled="
-                saving ||
-                (!pending &&
-                  (Number(wallet.status) !== 1 ||
-                    Number(wallet.credit_used) <= 0 ||
-                    Number(wallet.available_balance) <= 0))
+                saving || (!pending && Number(wallet.credit_used) <= 0)
               "
-              @click="openRepayment"
+              @click="openRepayment()"
             >
               {{ pending ? "核对上次还款" : "归还信用额度"
               }}<ArrowUpRight :size="16" />
             </button>
             <p class="wallet-note">
-              <ShieldCheck :size="16" />冻结资金保留给已有业务，不能用于还款。
+              <ShieldCheck :size="16" />历史信用还款采用人工确认，不从钱包扣款。
             </p>
           </section>
           <section class="panel wallet-shortcuts">
@@ -212,7 +243,8 @@ onMounted(load);
             </header>
             <RouterLink to="/client/recharge-orders"
               ><span
-                ><b>充值申请</b><small>提交充值凭证，查看审批进度</small></span
+                ><b>付款登记</b
+                ><small>确认付款情况，支持预付及后付</small></span
               ><ArrowUpRight :size="18" /></RouterLink
             ><RouterLink to="/client/credit-logs"
               ><span
@@ -230,6 +262,43 @@ onMounted(load);
           </section>
         </div>
       </template>
+      <section v-if="wallet?.repayments?.length" class="panel">
+        <h2>线下还款登记</h2>
+        <div class="list-table table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>金额</th>
+                <th>支付状态</th>
+                <th>支付备注</th>
+                <th class="table-actions-heading">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in wallet.repayments" :key="row.id">
+                <td>¥{{ money(row.amount) }}</td>
+                <td>
+                  <StatusBadge
+                    :value="row.payment_status"
+                    :label="row.payment_status === 'paid' ? '已支付' : '未支付'"
+                  />
+                </td>
+                <td>{{ row.payment_note || "—" }}</td>
+                <td>
+                  <button
+                    v-if="row.payment_status !== 'paid'"
+                    class="text-button"
+                    :disabled="saving || !!pending"
+                    @click="openRepayment(row)"
+                  >
+                    确认支付
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
       <Modal
         :open="editing"
         title="归还信用额度"
@@ -238,10 +307,10 @@ onMounted(load);
       >
         <form @submit.prevent="repay">
           <p class="wallet-repay-hint">
-            本次将从可用余额中扣款，并等额减少已用信用额度。
+            登记历史信用的线下还款。未支付可先保存，已支付时减少历史欠款，不扣钱包余额。
           </p>
           <div v-if="pending" class="alert" role="status">
-            上次请求尚未确认。请重试以核对原请求，不会重复扣款。
+            上次请求尚未确认。请重试以核对原请求，不会重复登记。
           </div>
           <div class="wallet-repay-summary">
             <span
@@ -257,9 +326,15 @@ onMounted(load);
               maxlength="13"
               inputmode="decimal"
               required
-              :disabled="saving || !!pending"
+              :disabled="saving || !!pending || !!repaymentId"
               placeholder="请输入本次还款金额"
           /></label>
+          <PaymentConfirmation
+            v-model:status="paymentStatus"
+            v-model:note="paymentNote"
+            :amount="amount"
+            :disabled="saving || !!pending"
+          />
           <div v-if="formError" class="alert error" role="alert">
             {{ formError }}
           </div>
@@ -272,7 +347,7 @@ onMounted(load);
             >
               取消</button
             ><button class="button primary" :disabled="saving">
-              {{ saving ? "正在还款…" : "确认还款" }}
+              {{ saving ? "正在登记…" : "确认登记" }}
             </button>
           </div>
         </form>

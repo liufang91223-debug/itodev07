@@ -2,10 +2,13 @@ package cn.iot.platform.carrier;
 
 import cn.iot.platform.common.*;
 import cn.iot.platform.identity.Actor;
+import java.math.*;
+import java.time.*;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import org.springframework.stereotype.Service;
 
-/** Read-only migration of the legacy admin pools list, detail and member-card queries. */
+/** Carrier pools, supplier readings, local membership and editable accounting settings. */
 @Service
 public class CarrierTrafficPools {
   private static final String MODULE = "carrier-traffic-pools";
@@ -13,7 +16,8 @@ public class CarrierTrafficPools {
   private static final String COLUMNS =
       "p.id,p.supplier_id,s.name supplier_name,p.carrier_account_id,a.name carrier_account_name,"
           + "p.name,p.pool_code,p.capacity,p.oversell_ratio_book,p.oversell_ratio_pool,p.status,"
-          + "p.monthly_limit,p.billing_mode,p.billing_rule,p.created_at,p.updated_at";
+          + "p.monthly_limit,p.billing_mode,p.billing_rule,p.created_at,p.updated_at,"
+          + "p.remote_remaining_mb,p.remote_monthly_usage_mb,p.remote_tariff_name,p.remote_protocol,p.remote_sync_state,p.remote_sync_error,p.remote_attempted_at,p.tariff_name,p.remote_usage_mb,p.remote_card_count,p.remote_pool_type,p.remote_unlimited,p.remote_external_category,p.remote_synced_at";
   private static final String FROM =
       "FROM carrier_traffic_pools p LEFT JOIN suppliers s ON s.id=p.supplier_id "
           + "LEFT JOIN carrier_accounts a ON a.id=p.carrier_account_id WHERE 1=1";
@@ -59,13 +63,23 @@ public class CarrierTrafficPools {
   public Map<String, Object> options(Actor actor) {
     actor.require(MODULE, "view");
     // Only names and identifiers; pool viewers need no supplier/account management permission.
-    return Api.ok(Map.of(
-        "suppliers", db.rows("SELECT id,name FROM suppliers ORDER BY name,id", Map.of()),
-        "accounts", db.rows("SELECT id,name,supplier_id FROM carrier_accounts ORDER BY name,id", Map.of())));
+    return Api.ok(
+        Map.of(
+            "suppliers", db.rows("SELECT id,name FROM suppliers ORDER BY name,id", Map.of()),
+            "accounts",
+                db.rows(
+                    "SELECT id,name,supplier_id FROM carrier_accounts ORDER BY name,id",
+                    Map.of())));
   }
 
   public Map<String, Object> list(
-      Actor actor, int page, int size, String keyword, String status, Long supplierId, Long accountId) {
+      Actor actor,
+      int page,
+      int size,
+      String keyword,
+      String status,
+      Long supplierId,
+      Long accountId) {
     actor.require(MODULE, "view");
     var q = query(keyword, status, supplierId, accountId);
     var result = db.paginate(q.from(), COLUMNS, "p.id DESC", q.args(), page, size);
@@ -79,21 +93,119 @@ public class CarrierTrafficPools {
     if (rows.isEmpty()) return rows;
     var ids = rows.stream().map(r -> ((Number) r.get("id")).longValue()).toList();
     var usage = new HashMap<Long, Map<String, Object>>();
-    for (var row : db.rows(
-        "SELECT pool_id,COUNT(*) card_count,COALESCE(SUM(flow_used),0) operator_usage,"
-            + "COALESCE(SUM(COALESCE(customer_flow_used,flow_used,0)),0) customer_usage "
-            + "FROM cards WHERE pool_id IN (:ids) AND deleted_at IS NULL GROUP BY pool_id",
-        Map.of("ids", ids)))
-      usage.put(((Number) row.get("pool_id")).longValue(), row);
+    var month = LocalDate.now(CmccClient.ZONE);
+    for (var row :
+        db.rows(
+            "SELECT pool_id,COUNT(*) card_count,COALESCE(SUM(flow_used),0) operator_usage,"
+                + "COALESCE(SUM(COALESCE(customer_flow_used,flow_used,0)),0) customer_usage "
+                + "FROM cards WHERE pool_id IN (:ids) AND deleted_at IS NULL GROUP BY pool_id",
+            Map.of("ids", ids))) usage.put(((Number) row.get("pool_id")).longValue(), row);
+    var monthly = new HashMap<Long, Map<String, Object>>();
+    for (var row :
+        db.rows(
+            "SELECT c.pool_id,COUNT(*) monthly_record_count,SUM(u.flow_used_mb) monthly_usage FROM"
+                + " cards c JOIN card_monthly_usage u ON u.iccid=c.iccid AND u.usage_month=:month"
+                + " WHERE c.pool_id IN (:ids) AND c.deleted_at IS NULL GROUP BY c.pool_id",
+            Map.of("ids", ids, "month", month.format(DateTimeFormatter.ofPattern("yyyyMM")))))
+      monthly.put(((Number) row.get("pool_id")).longValue(), row);
+    var tariffs = new HashMap<Long, List<String>>();
+    for (var row :
+        db.rows(
+            "SELECT DISTINCT traffic_pool_id,name FROM carrier_products WHERE traffic_pool_id IN"
+                + " (:ids) ORDER BY name",
+            Map.of("ids", ids)))
+      tariffs
+          .computeIfAbsent(
+              ((Number) row.get("traffic_pool_id")).longValue(), k -> new ArrayList<>())
+          .add(row.get("name").toString());
     var result = new ArrayList<Map<String, Object>>();
     for (var row : rows) {
       var item = new LinkedHashMap<>(row);
       var metrics = usage.getOrDefault(((Number) row.get("id")).longValue(), Map.of());
       for (String field : List.of("card_count", "operator_usage", "customer_usage"))
         item.put(field, metrics.getOrDefault(field, 0));
+      var monthMetrics = monthly.getOrDefault(((Number) row.get("id")).longValue(), Map.of());
+      boolean direct = Set.of("CMCC","CMTE").contains(Objects.toString(row.get("remote_protocol"),""));
+      item.put("monthly_usage", direct ? row.get("remote_monthly_usage_mb") : monthMetrics.get("monthly_usage"));
+      item.put("monthly_usage_source", direct ? "carrier" : "local");
+      item.put("monthly_record_count", monthMetrics.getOrDefault("monthly_record_count", 0));
+      item.put("usage_month", month.format(DateTimeFormatter.ofPattern("yyyy-MM")));
+      String manualTariff = Objects.toString(row.get("tariff_name"), "").trim();
+      item.put(
+          "tariff_display",
+          manualTariff.isEmpty()
+              ? !Objects.toString(row.get("remote_tariff_name"), "").isBlank() ? row.get("remote_tariff_name") : String.join(
+                  " / ", tariffs.getOrDefault(((Number) row.get("id")).longValue(), List.of()))
+              : manualTariff);
+      item.put(
+          "member_count",
+          row.get("remote_card_count") != null
+              ? row.get("remote_card_count")
+              : item.get("card_count"));
+      item.put("member_count_source", row.get("remote_card_count") != null ? "carrier" : "local");
+      item.put(
+          "month_progress",
+          BigDecimal.valueOf(month.getDayOfMonth())
+              .multiply(BigDecimal.valueOf(100))
+              .divide(BigDecimal.valueOf(month.lengthOfMonth()), 1, RoundingMode.HALF_UP));
+      item.put("remaining_mb", row.get("remote_remaining_mb"));
+      item.put("usage_rate", null);
+      if (row.get("remote_usage_mb") != null
+          && !Objects.toString(row.get("remote_unlimited"), "0").equals("1")) {
+        var capacity = new BigDecimal(Objects.toString(row.get("capacity"), "0"));
+        var used = new BigDecimal(row.get("remote_usage_mb").toString());
+        if (capacity.signum() > 0) {
+          if(!direct && row.get("remote_remaining_mb")==null)item.put("remaining_mb", capacity.subtract(used).max(BigDecimal.ZERO));
+          item.put(
+              "usage_rate",
+              used.multiply(BigDecimal.valueOf(100)).divide(capacity, 2, RoundingMode.HALF_UP));
+        }
+      }
       result.add(item);
     }
     return result;
+  }
+
+  public Map<String, Object> update(Actor actor, long id, Map<String, Object> body) {
+    actor.require(MODULE, "view");
+    actor.require(MODULE, "edit");
+    Values.only(
+        body,
+        Set.of("capacity", "tariff_name", "oversell_ratio_book", "oversell_ratio_pool", "status"));
+    if (body.isEmpty()) throw Api.bad("请填写需要修改的内容");
+    var data = new LinkedHashMap<String, Object>();
+    for (String field : List.of("capacity", "oversell_ratio_book", "oversell_ratio_pool")) {
+      if (!body.containsKey(field)) continue;
+      try {
+        var value =
+            new BigDecimal(Objects.toString(body.get(field), ""))
+                .setScale(2, RoundingMode.UNNECESSARY);
+        var max = new BigDecimal(field.equals("capacity") ? "9999999999.99" : "999.99");
+        if (value.signum() < 0
+            || (!field.equals("capacity") && value.signum() == 0)
+            || value.compareTo(max) > 0) throw Api.bad("容量或超卖比例超出范围");
+        data.put(field, value);
+      } catch (NumberFormatException | ArithmeticException e) {
+        throw Api.bad("容量和超卖比例须为最多两位小数的有效数值");
+      }
+    }
+    if (body.containsKey("tariff_name"))
+      data.put("tariff_name", Values.text(body, "tariff_name", 200, false));
+    if (body.containsKey("status")) {
+      var status = Values.text(body, "status", 10, true);
+      if (!STATUSES.contains(status)) throw Api.bad("流量池状态不正确");
+      data.put("status", status);
+    }
+    db.one("SELECT id FROM carrier_traffic_pools WHERE id=:id", Map.of("id", id));
+    var sets = new ArrayList<String>();
+    data.keySet().forEach(k -> sets.add(k + "=:" + k));
+    data.put("id", id);
+    db.update(
+        "UPDATE carrier_traffic_pools SET "
+            + String.join(",", sets)
+            + ",updated_at=NOW(6) WHERE id=:id",
+        data);
+    return detail(actor, id);
   }
 
   public Map<String, Object> detail(Actor actor, long id) {
@@ -113,10 +225,14 @@ public class CarrierTrafficPools {
       from += " AND (c.iccid LIKE :keyword OR c.msisdn LIKE :keyword)";
       args.put("keyword", "%" + term + "%");
     }
-    return db.paginate(from,
-        "c.id,c.iccid,c.msisdn,c.status,c.carrier_card_status,c.flow_total,c.flow_used,"
-            + "COALESCE(c.customer_flow_used,c.flow_used,0) customer_flow_used,c.activate_time,c.updated_at",
-        "c.id DESC", args, page, size);
+    return db.paginate(
+        from,
+        "c.id,c.iccid,c.msisdn,c.status,c.carrier_card_status,c.flow_total,c.flow_used,COALESCE(c.customer_flow_used,c.flow_used,0)"
+            + " customer_flow_used,c.activate_time,c.updated_at",
+        "c.id DESC",
+        args,
+        page,
+        size);
   }
 
   public List<Map<String, Object>> export(
@@ -126,6 +242,7 @@ public class CarrierTrafficPools {
     var q = query(keyword, status, supplierId, accountId);
     if (db.count("SELECT COUNT(*) " + q.from(), q.args()) > 100000)
       throw Api.bad("单次最多导出10万条，请缩小筛选范围");
-    return withUsage(db.rows("SELECT " + COLUMNS + " " + q.from() + " ORDER BY p.id DESC", q.args()));
+    return withUsage(
+        db.rows("SELECT " + COLUMNS + " " + q.from() + " ORDER BY p.id DESC", q.args()));
   }
 }

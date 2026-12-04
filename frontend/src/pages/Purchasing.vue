@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PaymentConfirmation from "../components/PaymentConfirmation.vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import {
@@ -60,6 +61,7 @@ try {
     /^[a-zA-Z0-9_-]{16,64}$/.test(stored.idempotency_key) &&
     ["自提", "商家邮寄"].includes(stored.delivery_method) &&
     [0, 1].includes(stored.auto_deduct) &&
+    ["paid", "unpaid"].includes(stored.payment_status) &&
     (stored.remark === null || typeof stored.remark === "string") &&
     (stored.delivery_address_id === null ||
       Number.isSafeInteger(stored.delivery_address_id))
@@ -72,7 +74,9 @@ const checkoutOpen = ref(false),
   checkout = ref<Row>({
     delivery_method: "商家邮寄",
     delivery_address_id: null,
-    auto_deduct: 1,
+    auto_deduct: 0,
+    payment_status: "",
+    payment_note: "",
     remark: "",
   });
 
@@ -218,7 +222,9 @@ function openCheckout() {
           addresses.value.find((a) => a.is_default)?.id ||
           addresses.value[0]?.id ||
           null,
-        auto_deduct: 1,
+        auto_deduct: 0,
+        payment_status: "",
+        payment_note: "",
         remark: "",
       };
   checkoutOpen.value = true;
@@ -424,7 +430,7 @@ onMounted(load);
       </div>
       <template v-else
         ><section class="panel data-panel">
-          <div class="table-wrap">
+          <div class="list-table table-wrap">
             <table>
               <thead>
                 <tr>
@@ -485,7 +491,7 @@ onMounted(load);
           <div v-if="quoteError" class="alert error" role="alert">
             {{ quoteError }}
           </div>
-          <div v-if="quote" class="table-wrap">
+          <div v-if="quote" class="list-table table-wrap">
             <table>
               <thead>
                 <tr>
@@ -520,11 +526,7 @@ onMounted(load);
             </button>
           </div>
           <p v-if="quote">
-            {{
-              quote.postpaid
-                ? "后付费订单在此阶段不冻结套餐资金，后续按账单支付。"
-                : "预付费订单提交后会冻结相应可用资金，撤回时解冻本订单资金。"
-            }}
+            支付状态由人工确认，未支付也可下单及交付。订单不冻结金额，付款后可补录确认。
           </p>
         </section>
         <div v-else class="alert">
@@ -760,15 +762,6 @@ onMounted(load);
               >先添加收货地址</RouterLink
             ></label
           ><label class="field"
-            ><span>自动扣款</span
-            ><select
-              v-model="checkout.auto_deduct"
-              :disabled="saving || !!pending"
-            >
-              <option :value="1">允许订单后续按规则自动扣款</option>
-              <option :value="0">关闭</option>
-            </select></label
-          ><label class="field"
             ><span>订单备注</span
             ><textarea
               v-model="checkout.remark"
@@ -778,6 +771,12 @@ onMounted(load);
             />
           </label>
         </div>
+        <PaymentConfirmation
+          v-model:status="checkout.payment_status"
+          v-model:note="checkout.payment_note"
+          :amount="quote?.total_amount"
+          :disabled="saving || !!pending"
+        />
         <div v-if="formError" class="alert error" role="alert">
           {{ formError }}
         </div>

@@ -40,10 +40,18 @@ export interface Field {
 export interface Column {
   key: string;
   label: string;
-  format?: "money" | "date" | "status" | "progress" | "months" | "traffic";
+  format?:
+    | "money"
+    | "date"
+    | "status"
+    | "progress"
+    | "months"
+    | "traffic"
+    | "boolean";
 }
 export interface Resource {
   title: string;
+  clientTitle?: string;
   subtitle: string;
   group: string;
   icon: any;
@@ -81,6 +89,8 @@ export const resources: Record<string, Resource> = {
       col("service_cycle_type", "服务周期类型"),
       col("service_cycle_value", "服务周期数量"),
       col("status", "状态"),
+      col("card_count", "关联卡数(不含销卡)"),
+      col("created_at", "创建时间", "date"),
     ],
     fields: [
       { key: "name", label: "套餐名称", required: true, max: 200 },
@@ -178,7 +188,7 @@ export const resources: Record<string, Resource> = {
   },
   "card-transfers": {
     title: "卡号划拨",
-    subtitle: "逐级划拨、回退或转划拨，财务归属保持不变。",
+    subtitle: "查看平台订单交付及客户逐级划拨、回退、转划拨记录。",
     group: "业务管理",
     icon: Layers3,
     client: true,
@@ -189,8 +199,15 @@ export const resources: Record<string, Resource> = {
       col("transfer_type_display", "操作类型"),
       col("from_agent_name", "原持有单位"),
       col("to_agent_name", "目标单位"),
-      col("operator_name", "操作单位"),
+      col("operator_name", "操作人"),
+      col("order_no", "关联订单"),
+      col("inbound_batch_no", "入库批次"),
+      col("delivery_method", "交付方式"),
+      col("express_company", "快递公司"),
+      col("tracking_no", "快递单号"),
       col("created_at", "操作时间", "date"),
+      col("deep_confirm", "次次级确认", "boolean"),
+      col("remark", "备注"),
     ],
     fields: [
       {
@@ -240,6 +257,7 @@ export const resources: Record<string, Resource> = {
       col("card_count", "卡片数量"),
       col("status", "状态", "status"),
       col("created_at", "开户时间", "date"),
+      col("remark", "备注"),
     ],
     fields: [
       { key: "name", label: "单位名称", required: true, max: 64 },
@@ -276,16 +294,31 @@ export const resources: Record<string, Resource> = {
     group: "业务管理",
     icon: UsersRound,
     columns: [
+      col("id", "客户ID"),
       col("name", "客户名称"),
+      col("phone", "手机号"),
+      col("agent_level", "级别"),
+      col("parent_name", "上级代理"),
+      col("status", "状态", "status"),
+      col("city", "城市"),
       col("login_account", "登录账号"),
       col("account_enabled", "账号开关"),
       col("contact_person", "联系人"),
-      col("phone", "手机号码"),
+      col("email", "邮箱"),
+      col("sales_person", "销售"),
       col("manager_name", "客户经理"),
-      col("agent_level", "客户层级"),
-      col("card_count", "卡片数量"),
-      col("balance", "钱包余额", "money"),
-      col("status", "状态", "status"),
+      col("signing_entity", "签约主体"),
+      col("finance_id", "财务ID"),
+      col("service_hotline", "服务热线"),
+      col("credit_limit", "信用额度", "money"),
+      col("balance", "余额", "money"),
+      col("vpdn_group_count", "VPDN分组"),
+      col("postpaid_permission", "后付", "boolean"),
+      col("enterprise_count", "企客数"),
+      col("overage_exempt", "超套不断网", "boolean"),
+      col("card_count", "卡号数"),
+      col("remark", "备注"),
+      col("created_at", "创建时间", "date"),
     ],
     fields: [
       { key: "name", label: "客户名称", required: true, max: 64 },
@@ -329,7 +362,7 @@ export const resources: Record<string, Resource> = {
         createOnly: true,
         hint: "选择对应层级的有效上级客户。",
       },
-      { key: "credit_limit", label: "信用额度（元）", type: "money" },
+
       {
         key: "status",
         label: "账号状态",
@@ -352,18 +385,25 @@ export const resources: Record<string, Resource> = {
     search: "输入至少6位卡号前缀",
     clientColumns: [
       col("iccid", "ICCID"),
-      col("msisdn", "手机号码"),
+      col("msisdn", "MSISDN"),
       col("imsi", "IMSI"),
       col("carrier", "运营商"),
       col("current_holder_name", "当前持有单位"),
-      col("customer_package_name", "运营商套餐"),
-      col("customer_pool_name", "运营商流量池"),
+      col("customer_package_name", "客户套餐"),
+      col("customer_pool_name", "客户流量池"),
       col("customer_package_capacity", "套餐流量", "traffic"),
       col("current_topup", "加油包", "traffic"),
-      col("customer_open_card_date", "开卡时间", "date"),
+      col("customer_open_card_date", "客户开卡时间", "date"),
       col("status", "SIM卡状态", "status"),
       col("online_status", "联网状态", "status"),
       col("activation_time", "激活时间", "date"),
+      col("user_business_type", "业务模式"),
+      col("expire_time", "套餐到期时间", "date"),
+      col("remaining_cycles", "剩余周期"),
+      col("customer_used_mb", "客户已用数据", "traffic"),
+      col("cycle_remaining", "当月剩余流量", "traffic"),
+      col("device_name", "设备名称"),
+      col("remarks", "备注"),
     ],
     columns: [
       col("iccid", "ICCID"),
@@ -416,14 +456,24 @@ export const resources: Record<string, Resource> = {
     icon: Package,
     export: true,
     columns: [
-      col("id", "套餐编号"),
-      col("name", "套餐名称"),
-      col("carrier_type", "运营商"),
-      col("package_capacity", "套餐容量"),
-      col("capacity_unit", "单位"),
-      col("service_cycle", "服务周期（月）"),
+      col("id", "通用套餐ID"),
+      col("name", "通用套餐名称"),
+      col("carrier_type", "运营商种类"),
+      col("traffic_property", "流量属性"),
+      col("user_business_type", "用户业务模式"),
+      col("additional_function", "附加功能"),
       col("billing_mode", "计费模式"),
-      col("status", "状态", "status"),
+      col("billing_rule", "计费规则"),
+      col("is_allow_retail", "是否零售", "boolean"),
+      col("service_cycle", "套餐周期"),
+      col("package_capacity", "套餐容量"),
+      col("capacity_unit", "容量单位"),
+      col("is_has_voice_function", "语音", "boolean"),
+      col("standard_price", "标准价(元)", "money"),
+      col("floor_price", "底价(元)", "money"),
+      col("status", "套餐有效性", "status"),
+      col("customer_count", "关联客户数"),
+      col("card_count", "关联卡数"),
     ],
     fields: [
       { key: "name", label: "套餐名称", required: true, max: 100 },
@@ -558,15 +608,36 @@ export const resources: Record<string, Resource> = {
     icon: Package,
     columns: [
       col("agent_name", "客户名称"),
-      col("agent_id", "客户编号"),
+      col("agent_id", "客户ID"),
+      col("id", "套餐编号"),
       col("product_name", "套餐名称"),
-      col("base_product_id", "套餐编号"),
+      col("base_product_name", "通用套餐名称"),
+      col("carrier_type", "运营商种类"),
+      col("traffic_property", "流量属性"),
+      col("user_business_type", "用户业务模式"),
+      col("additional_function", "附加功能"),
       col("billing_mode", "计费模式"),
-      col("price", "关联价格", "money"),
-      col("status", "状态", "status"),
-      col("created_at", "创建时间", "date"),
+      col("billing_rule", "计费规则"),
+      col("service_cycle", "套餐周期", "months"),
+      col("package_capacity", "套餐容量"),
+      col("capacity_unit", "容量单位"),
+      col("is_has_voice_function", "语音", "boolean"),
+      col("price", "套餐价格", "money"),
+      col("retail_price", "零售价格", "money"),
+      col("standard_price", "标准价", "money"),
+      col("floor_price", "底价", "money"),
+      col("is_allow_retail", "是否零售", "boolean"),
+      col("status", "套餐有效性", "status"),
+      col("card_count", "关联卡数"),
+      col("imported_at", "导入时间", "date"),
     ],
     fields: [
+      {
+        key: "retail_price",
+        label: "零售价格",
+        type: "money",
+        hint: "客户套餐的独立零售报价；留空表示尚未设置。",
+      },
       {
         key: "agent_id",
         label: "客户",
@@ -612,9 +683,16 @@ export const resources: Record<string, Resource> = {
     columns: [
       col("order_no", "订单编号"),
       col("agent_id", "客户编号"),
-      col("total_quantity", "采购数量"),
-      col("total_amount", "订单金额", "money"),
+      col("agent_name", "客户名称"),
+      col("sales_person_name", "责任销售"),
       col("status", "订单状态", "status"),
+      col("total_amount", "订单金额", "money"),
+      col("total_quantity", "采购数量"),
+      col("payment_status", "支付状态", "status"),
+      col("delivery_method", "配送方式"),
+      col("express_company", "快递公司"),
+      col("tracking_no", "快递单号"),
+      col("project_no", "项目编号"),
       col("created_at", "创建时间", "date"),
     ],
     fields: [
@@ -671,7 +749,8 @@ export const resources: Record<string, Resource> = {
   },
   wallets: {
     title: "钱包管理",
-    subtitle: "查看客户余额、冻结资金与信用额度。",
+    subtitle:
+      "历史钱包及授信记录。订单采用人工确认支付，不再受余额和额度限制。",
     group: "财务中心",
     icon: Wallet,
     client: true,
@@ -687,16 +766,21 @@ export const resources: Record<string, Resource> = {
     ],
   },
   "recharge-orders": {
-    title: "充值申请",
-    subtitle: "资金往来有记录，充值审批更清晰。",
+    title: "收款登记",
+    clientTitle: "付款登记",
+    subtitle: "登记实际付款或约定后付，不增加可消费余额，不影响订单流转。",
     group: "财务中心",
     icon: ArrowDownLeft,
     client: true,
     columns: [
       col("trade_no", "交易流水号"),
       col("agent_name", "客户名称"),
-      col("amount_type", "充值方式"),
-      col("amount", "充值金额", "money"),
+      col("amount_type", "付款方式"),
+      col("amount", "登记金额", "money"),
+      col("payment_status", "支付状态", "status"),
+      col("payment_note", "支付备注"),
+      col("payment_confirmed_by", "确认人"),
+      col("payment_confirmed_at", "确认时间", "date"),
       col("status", "审批状态", "status"),
       col("remark", "审批备注"),
       col("created_at", "申请时间", "date"),
@@ -711,12 +795,21 @@ export const resources: Record<string, Resource> = {
     export: true,
     columns: [
       col("id", "账单编号"),
-      col("bill_month", "账单月份"),
-      col("agent_id", "客户编号"),
       col("bill_type", "账单类型"),
-      col("total_amount", "账单金额", "money"),
+      col("agent_name", "客户名称"),
+      col("agent_id", "客户编号"),
+      col("bill_month", "账单月份"),
       col("bill_status", "出账状态", "status"),
       col("payment_status", "支付状态", "status"),
+      col("postpaid_package_fee", "套餐费", "money"),
+      col("postpaid_function_fee", "功能费", "money"),
+      col("postpaid_excess_fee", "超额费", "money"),
+      col("postpaid_suspend_fee", "停机保号费", "money"),
+      col("postpaid_card_fee", "卡费", "money"),
+      col("purchase_amount", "采购金额", "money"),
+      col("renewal_amount", "续费金额", "money"),
+      col("total_amount", "结算金额", "money"),
+      col("overdue_months", "欠费月数"),
       col("created_at", "创建时间", "date"),
     ],
   },
@@ -781,12 +874,18 @@ export const resources: Record<string, Resource> = {
     columns: [
       col("id", "任务编号"),
       col("task_type", "任务类型"),
+      col("source", "记录来源"),
+      col("account_name", "运营商账户"),
+      col("duration_ms", "耗时(ms)"),
       col("status", "任务状态", "status"),
       col("progress", "进度", "progress"),
       col("total", "总数"),
       col("completed_count", "已完成"),
       col("fail_count", "失败"),
       col("result_message", "处理结果"),
+      col("started_at", "开始时间", "date"),
+      col("finished_at", "完成时间", "date"),
+      col("created_at", "创建时间", "date"),
     ],
   },
   announcements: {
@@ -801,8 +900,23 @@ export const resources: Record<string, Resource> = {
       col("status", "发布状态", "status"),
       col("published_at", "发布时间", "date"),
       col("updated_at", "更新时间", "date"),
+      col("type", "类型"),
+      col("priority", "优先级"),
+      col("created_at", "创建时间", "date"),
     ],
     fields: [
+      { key: "type", label: "公告类型", max: 30, required: true },
+      {
+        key: "priority",
+        label: "优先级",
+        type: "select",
+        options: [
+          ["普通", "普通"],
+          ["重要", "重要"],
+          ["紧急", "紧急"],
+        ],
+        required: true,
+      },
       { key: "title", label: "公告标题", required: true, max: 200 },
       {
         key: "status",
@@ -836,6 +950,7 @@ export const resources: Record<string, Resource> = {
       col("contact_person", "联系人"),
       col("contact_phone", "联系电话"),
       col("status", "状态", "status"),
+      col("created_at", "创建时间", "date"),
     ],
     fields: [
       { key: "name", label: "供应商名称", required: true, max: 200 },
@@ -876,6 +991,8 @@ export const resources: Record<string, Resource> = {
       col("supplier_ref", "供应商数量"),
       col("carrier_account_ref", "运营商账户数"),
       col("status", "状态", "status"),
+      col("customer_ref", "关联客户数"),
+      col("created_at", "创建时间", "date"),
     ],
     fields: [
       { key: "name", label: "主体名称", required: true, max: 200 },
@@ -919,19 +1036,22 @@ export const resources: Record<string, Resource> = {
     icon: Layers3,
     export: true,
     columns: [
-      col("name", "流量池名称"),
-      col("pool_code", "流量池编号"),
       col("supplier_name", "供应商"),
       col("carrier_account_name", "运营商账户"),
-      col("capacity", "容量(MB)"),
+      col("name", "流量池名称"),
+      col("pool_code", "流量池编号"),
+      col("capacity", "套餐容量"),
+      col("remote_usage_mb", "运营商已用"),
+      col("remaining_mb", "运营商剩余"),
+      col("usage_rate", "使用率"),
+      col("month_progress", "当月进度"),
+      col("member_count", "成员卡数"),
+      col("tariff_display", "资费名称"),
+      col("monthly_usage", "本月累计用量"),
       col("oversell_ratio_book", "账面超卖比例"),
       col("oversell_ratio_pool", "入池超卖比例"),
       col("status", "状态"),
-      col("billing_mode", "计费模式"),
-      col("monthly_limit", "本月限额"),
-      col("card_count", "池内卡数"),
-      col("operator_usage", "运营商已用(MB)"),
-      col("customer_usage", "客户已用(MB)"),
+      col("remote_synced_at", "最近同步时间", "date"),
     ],
   },
   "card-types": {
@@ -959,8 +1079,11 @@ export const resources: Record<string, Resource> = {
       col("payee", "收款人"),
       col("bank_type", "银行"),
       col("bank_account", "收款账号"),
+      col("department", "部门"),
+      col("created_at", "创建时间", "date"),
     ],
     fields: [
+      { key: "department", label: "部门", max: 100 },
       { key: "name", label: "姓名", required: true, max: 100 },
       {
         key: "status",
@@ -987,6 +1110,7 @@ export const resources: Record<string, Resource> = {
     icon: ShieldCheck,
     superOnly: true,
     columns: [
+      col("user_count", "用户数"),
       col("name", "角色名称"),
       col("description", "角色说明"),
       col("status", "状态", "status"),
@@ -1020,6 +1144,7 @@ export const resources: Record<string, Resource> = {
     icon: UserCog,
     superOnly: true,
     columns: [
+      col("email", "邮箱"),
       col("login_account", "登录账号"),
       col("name", "姓名"),
       col("role_name", "角色"),
@@ -1058,13 +1183,18 @@ export const resources: Record<string, Resource> = {
     icon: FileClock,
     superOnly: true,
     columns: [
-      col("id", "记录编号"),
-      col("actor_type", "操作身份"),
-      col("actor_id", "操作人编号"),
-      col("action", "操作"),
-      col("target_type", "业务对象"),
-      col("target_id", "对象编号"),
       col("created_at", "操作时间", "date"),
+      col("actor_name", "操作人"),
+      col("role_name", "角色"),
+      col("target_type", "功能模块"),
+      col("action", "动作"),
+      col("target_id", "业务对象"),
+      col("success", "成功（1）/失败（0）"),
+      col("result_summary", "结果摘要"),
+      col("duration_ms", "耗时(ms)"),
+      col("source", "记录来源"),
+      col("status_code", "HTTP状态"),
+      col("request_id", "请求编号"),
     ],
   },
 };
@@ -1074,6 +1204,9 @@ function NetworkIcon() {
 export const labels: Record<string, string> = {
   inventory: "库存",
   pending: "待处理",
+  paid: "已支付",
+  unpaid: "未支付",
+  manual: "人工确认",
   active: "在用",
   paused: "停机",
   expired: "已过期",
@@ -1112,3 +1245,10 @@ export const labels: Record<string, string> = {
   toggle_status: "切换状态",
   delete_subtree: "删除客户及下级",
 };
+
+export function resourceFor(key: string, actor: string): Resource {
+  const resource = resources[key]!;
+  return actor === "client" && resource?.clientTitle
+    ? { ...resource, title: resource.clientTitle }
+    : resource;
+}

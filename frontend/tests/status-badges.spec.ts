@@ -35,7 +35,25 @@ async function mockApi(page: Page, area: "admin" | "client") {
         user: { role_code: "SUPER_ADMIN", agent_level: 1, name: "测试用户" },
         permissions: {},
       };
-    else if (path === "/cards") items = cards;
+    else if (path === "/cards/column-meta")
+      data = [
+        {
+          key: "iccid",
+          title: "ICCID",
+          group: "g1",
+          type: "text",
+          source: "cards.iccid",
+        },
+        {
+          key: "g3_status",
+          title: "客户SIM卡状态",
+          group: "g3",
+          type: "text",
+          source: "cards.status",
+        },
+      ];
+    else if (path === "/cards")
+      items = cards.map((c) => ({ ...c, g3_status: c.status }));
     else if (path === "/business-persons")
       items = [
         { id: 1, name: "商务甲", status: 1 },
@@ -90,12 +108,20 @@ for (const area of ["admin", "client"] as const) {
   }) => {
     await mockApi(page, area);
     await page.goto(`/${area}/cards`);
-    const table = page.locator(".data-panel table");
+    const table = page.locator(
+      area === "admin" ? ".card-table table" : ".data-panel table",
+    );
+    await expect(
+      table.getByRole("columnheader", {
+        name: area === "client" ? "SIM卡状态" : "客户SIM卡状态",
+        exact: true,
+      }),
+    ).toBeVisible();
     const statusIndex = (
       await table.locator("thead th").allTextContents()
     ).findIndex(
       (label) =>
-        label.trim() === (area === "client" ? "SIM卡状态" : "卡片状态"),
+        label.trim() === (area === "client" ? "SIM卡状态" : "客户SIM卡状态"),
     );
     const tags = table.locator(
       `tbody tr td:nth-child(${statusIndex + 1}) .status-badge`,
@@ -123,14 +149,12 @@ for (const area of ["admin", "client"] as const) {
       .click();
     const dialog = page.getByRole("dialog");
     await expect(
-      dialog
-        .locator(".detail-grid > div")
-        .filter({
-          has: page.locator("dt", {
-            hasText: area === "client" ? "SIM卡状态" : "卡片状态",
-          }),
-        })
-        .locator(".status-badge"),
+      area === "admin"
+        ? dialog.locator('dt:has-text("客户SIM卡状态") + dd .status-badge')
+        : dialog
+            .locator(".detail-grid > div")
+            .filter({ has: page.locator("dt", { hasText: "SIM卡状态" }) })
+            .locator(".status-badge"),
     ).toHaveText("在用");
     await dialog.getByRole("button", { name: "关闭弹窗" }).click();
     await page.screenshot({

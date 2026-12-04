@@ -15,7 +15,7 @@ public record CarrierResponse(String status, String message, Object result, Erro
     Object result = raw.get(ak ? "data" : "result");
     if (ak && result instanceof Map<?, ?>) result = List.of(result);
     Error error = classify(code, path);
-    if (error == Error.NONE && result == null && !path.equals("/query/changeable-sim-date"))
+    if (error == Error.NONE && result == null && !Set.of("/query/changeable-sim-date","/manage/sim-communication-service","/change/sim-status").contains(path))
       error = Error.INVALID_RESPONSE;
     return new CarrierResponse(safeCode(code), error == Error.NONE ? "success" : error.name(),
         result == null ? List.of() : result, error);

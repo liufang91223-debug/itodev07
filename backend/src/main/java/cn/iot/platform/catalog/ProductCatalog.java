@@ -98,6 +98,11 @@ public class ProductCatalog {
 
   public Map<String, Object> listAgents(
       Actor actor, int page, int size, Long agent, String keyword) {
+    return listAgents(actor, page, size, agent, keyword, Map.of());
+  }
+
+  public Map<String, Object> listAgents(
+      Actor actor, int page, int size, Long agent, String keyword, Map<String, String> filters) {
     actor.require("agent-products", "view");
     String from =
         "FROM agent_products r JOIN agents a ON a.id=r.agent_id AND a.deleted_at IS NULL JOIN"
@@ -112,10 +117,24 @@ public class ProductCatalog {
       from += " AND CONCAT_WS(' ',a.name,b.name) LIKE :q";
       args.put("q", "%" + keyword.trim() + "%");
     }
+    var f = new ListFilters(filters, args);
+    f.equal("status", "r.status")
+        .equal("base_product_id", "r.base_product_id")
+        .like("agent_name", "a.name");
+    for (String field :
+        List.of(
+            "carrier_type",
+            "traffic_property",
+            "user_business_type",
+            "billing_mode",
+            "billing_rule",
+            "is_allow_retail")) f.equal(field, "b." + field);
     return db.paginate(
-        from,
-        "r.id,r.agent_id,a.name agent_name,r.base_product_id,b.name"
-            + " product_name,b.billing_mode,r.price,r.standard_price,r.floor_price,r.status,r.imported_at,r.created_at,r.updated_at",
+        from + f,
+        "r.id,r.agent_id,a.name agent_name,r.base_product_id,b.name product_name,b.name"
+            + " base_product_name,b.carrier_type,b.traffic_property,b.user_business_type,b.additional_function,b.billing_mode,b.billing_rule,b.service_cycle,b.package_capacity,b.capacity_unit,b.is_has_voice_function,b.is_allow_retail,r.price,r.standard_price,r.floor_price,r.retail_price,r.status,r.imported_at,r.created_at,r.updated_at,(SELECT"
+            + " COUNT(*) FROM cards c WHERE c.deleted_at IS NULL AND c.agent_id=r.agent_id AND"
+            + " c.base_product_id=r.base_product_id) card_count",
         "r.id DESC",
         args,
         page,
@@ -179,7 +198,8 @@ public class ProductCatalog {
             "SELECT id,name FROM agents WHERE status=1 AND deleted_at IS NULL ORDER BY name,id",
             Map.of()),
         "base_products",
-        db.rows("SELECT id,name,carrier_type,status FROM base_products ORDER BY name,id", Map.of()));
+        db.rows(
+            "SELECT id,name,carrier_type,status FROM base_products ORDER BY name,id", Map.of()));
   }
 
   private Map<String, Object> baseFields(Map<String, Object> body, Map<String, Object> previous) {
@@ -256,6 +276,7 @@ public class ProductCatalog {
                 "price",
                 "standard_price",
                 "floor_price",
+                "retail_price",
                 "status")
             : MAIN);
     if (agent && body.containsKey("tiers")) throw Api.bad("客户套餐不支持直接设置基础梯阶");
@@ -291,7 +312,7 @@ public class ProductCatalog {
         values.put("base_product_id", product);
         values.put("imported_at", LocalDateTime.now());
       }
-      for (String field : List.of("price", "standard_price", "floor_price"))
+      for (String field : List.of("price", "standard_price", "floor_price", "retail_price"))
         if (body.containsKey(field))
           values.put(field, body.get(field) == null ? null : price(body.get(field), field));
       if (body.containsKey("status"))
@@ -530,10 +551,32 @@ public class ProductCatalog {
               "SELECT COUNT(*) FROM agent_products WHERE agent_id=:agent AND base_product_id=:bp",
               Map.of("agent", agent, "bp", bp))
           > 0) skipped.add(bp);
-      else
-        added.add(
+      else {
+        long id =
             Values.id(
-                save(actor, true, null, Map.of("agent_id", agent, "base_product_id", bp)), "id"));
+                save(actor, true, null, Map.of("agent_id", agent, "base_product_id", bp)), "id");
+        var copies =
+            Map.of(
+                "favorable_prices", "cycles,distributor_price,floor_price,effective_at",
+                "excess_pricings",
+                    "excess_rate_quantity,excess_rate_unit,excess_distributor_price,excess_floor_price",
+                "function_fees", "function_cycle,function_distributor_price,function_floor_price",
+                "card_prices",
+                    "card_type_id,card_type_name,is_enabled,distributor_price,floor_price");
+        for (var copy : copies.entrySet())
+          db.update(
+              "INSERT INTO agent_product_"
+                  + copy.getKey()
+                  + " (agent_product_id,"
+                  + copy.getValue()
+                  + ") SELECT :id,"
+                  + copy.getValue()
+                  + " FROM base_product_"
+                  + copy.getKey()
+                  + " WHERE base_product_id=:bp",
+              Map.of("id", id, "bp", bp));
+        added.add(id);
+      }
     }
     return Map.of("added", added, "skipped", skipped);
   }

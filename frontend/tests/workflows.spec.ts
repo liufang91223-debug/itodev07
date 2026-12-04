@@ -49,7 +49,7 @@ async function managerId(request: any, headers: Record<string, string>) {
   );
   return (await response.json()).data.managers[0].id;
 }
-test("客户开户、充值申请、审批入账及权限配置在真实接口上完成", async ({
+test("客户开户、收款登记、人工确认及权限配置在真实接口上完成", async ({
   page,
   browser,
   request,
@@ -131,19 +131,23 @@ test("客户开户、充值申请、审批入账及权限配置在真实接口�
     if (r.status() >= 500) errors.push(`${r.status()} ${r.url()}`);
   });
   await login(client, "client", clientAccount, clientPassword);
-  await openMenu(client, "财务中心", "充值申请");
-  await client.getByRole("button", { name: "申请充值", exact: true }).click();
+  await openMenu(client, "财务中心", "付款登记");
+  await client.getByRole("button", { name: "登记付款", exact: true }).click();
   const cd = client.getByRole("dialog");
-  await cd.getByLabel("充值金额（元）").fill("123.45");
+  await cd.getByLabel("登记金额（元）").fill("123.45");
+  await cd.getByLabel("是否已支付 *", { exact: true }).selectOption("unpaid");
   await cd.getByRole("button", { name: "确认保存" }).click();
   await expect(cd).not.toBeVisible();
   await expect(client.locator(".data-panel tbody tr").first()).toContainText(
     "123.45",
   );
-  await openMenu(page, "财务中心", "充值申请");
+  await openMenu(page, "财务中心", "收款登记");
   const recharge = page.locator("tbody tr").filter({ hasText: marker });
-  await recharge.getByRole("button", { name: "通过", exact: true }).click();
+  await recharge
+    .getByRole("button", { name: "审核并确认支付", exact: true })
+    .click();
   await expect(dialog).toContainText("123.45");
+  await dialog.getByLabel("是否已支付 *", { exact: true }).selectOption("paid");
   await dialog.getByRole("button", { name: "确认", exact: true }).click();
   await expect(dialog).not.toBeVisible();
   await expect(recharge).toContainText("已通过");
@@ -154,9 +158,9 @@ test("客户开户、充值申请、审批入账及权限配置在真实接口�
     headers: { Authorization: `Bearer ${token}` },
   });
   expect(wallet.status()).toBe(200);
-  expect(Number((await wallet.json()).data.balance)).toBe(123.45);
+  expect(Number((await wallet.json()).data.balance)).toBe(0);
   await openMenu(client, "财务中心", "钱包管理");
-  await expect(client.getByTestId("wallet-balance")).toHaveText("¥123.45");
+  await expect(client.getByTestId("wallet-balance")).toHaveText("¥0.00");
   await expect(
     client.getByRole("button", { name: "归还信用额度" }),
   ).toBeDisabled();
@@ -172,9 +176,8 @@ test("客户开户、充值申请、审批入账及权限配置在真实接口�
     await expect(client.getByText("正在读取数据…")).toHaveCount(0);
   }
   await openMenu(client, "财务中心", "资金流水");
-  await expect(client.locator(".data-panel tbody tr").first()).toContainText(
-    "123.45",
-  );
+  await expect(client.getByText("暂时没有记录", { exact: true })).toBeVisible();
+  await expect(client.locator(".data-panel tbody tr")).toHaveCount(0);
   await client.reload();
   await expect(
     client.getByRole("heading", { name: "资金流水.", exact: true }),
@@ -216,7 +219,7 @@ test("客户开户、充值申请、审批入账及权限配置在真实接口�
   await login(child, "client", childAccount, clientPassword);
   await expect(
     child.getByRole("link", {
-      name: "充值申请",
+      name: "付款登记",
       exact: true,
       includeHidden: true,
     }),
@@ -328,11 +331,11 @@ test("信用还款页面在丢失响应后刷新重试，复用原请求编号�
       json: {
         code: 0,
         data: {
-          balance: processed ? "76.55" : "100",
+          balance: "100",
           credit_limit: "100",
           credit_used: processed ? "0" : "23.45",
           frozen_amount: "60",
-          available_balance: processed ? "16.55" : "40",
+          available_balance: "40",
           available_credit: processed ? "100" : "76.55",
           total_recharged: "100",
           status: 1,
@@ -350,8 +353,8 @@ test("信用还款页面在丢失响应后刷新重试，复用原请求编号�
         json: {
           code: 0,
           data: {
-            log_id: 123,
-            balance: "76.55",
+            id: 123,
+            balance: "100",
             credit_used: "0",
             credit_limit: "100",
             replayed: true,
@@ -365,7 +368,10 @@ test("信用还款页面在丢失响应后刷新重试，复用原请求编号�
     await page.getByRole("button", { name: "归还信用额度" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("还款金额（元）").fill("23.45");
-    await dialog.getByRole("button", { name: "确认还款" }).click();
+    await dialog
+      .getByLabel("是否已支付 *", { exact: true })
+      .selectOption("paid");
+    await dialog.getByRole("button", { name: "确认登记" }).click();
     await expect(dialog.getByRole("alert")).toContainText("网络连接中断");
     expect(attempts).toHaveLength(1);
     expect(
@@ -389,11 +395,11 @@ test("信用还款页面在丢失响应后刷新重试，复用原请求编号�
     await page.getByRole("button", { name: "核对上次还款" }).click();
     await expect(dialog.getByLabel("还款金额（元）")).toHaveValue("23.45");
     await expect(dialog.getByLabel("还款金额（元）")).toBeDisabled();
-    await dialog.getByRole("button", { name: "确认还款" }).click();
+    await dialog.getByRole("button", { name: "确认登记" }).click();
     await expect(dialog).not.toBeVisible();
     expect(attempts).toHaveLength(2);
     expect(attempts[1]).toEqual(attempts[0]);
-    await expect(page.getByRole("status")).toContainText("未重复扣款");
+    await expect(page.getByRole("status")).toContainText("未重复登记");
     await expect(
       page.getByRole("button", { name: "归还信用额度" }),
     ).toBeDisabled();
@@ -421,7 +427,7 @@ test("信用还款页面在丢失响应后刷新重试，复用原请求编号�
   }
 });
 
-test("套餐配置、采购和退回重购使用真实接口，丢失下单响应不会重复冻结", async ({
+test("套餐配置、未支付采购、补录付款和退回重购使用真实接口，重试不会重复下单", async ({
   page,
   browser,
   request,
@@ -606,6 +612,7 @@ test("套餐配置、采购和退回重购使用真实接口，丢失下单响�
       } else await route.fulfill({ response });
     });
     await client.getByRole("button", { name: "确认采购", exact: true }).click();
+    await cd.getByLabel("是否已支付 *", { exact: true }).selectOption("unpaid");
     await cd.getByRole("button", { name: "提交订单", exact: true }).click();
     await expect(cd.getByRole("alert")).toContainText("下单响应丢失");
     await cd.getByRole("button", { name: "稍后处理" }).click();
@@ -632,7 +639,32 @@ test("套餐配置、采购和退回重购使用真实接口，丢失下单响�
     const wallet = await request.get(`${api}/api/v1/client/wallet`, {
       headers: clientHeaders,
     });
-    expect(Number((await wallet.json()).data.frozen_amount)).toBe(7.3);
+    expect(Number((await wallet.json()).data.frozen_amount)).toBe(0);
+    await client.goto("/client/orders");
+    const paymentRow = client
+      .locator("tbody tr")
+      .filter({ hasText: order.order_no });
+    await expect(paymentRow).toContainText("未支付");
+    await paymentRow
+      .getByRole("button", { name: "确认支付", exact: true })
+      .click();
+    await cd.getByLabel("是否已支付 *", { exact: true }).selectOption("paid");
+    await cd.getByLabel("支付备注", { exact: true }).fill("线下转账补录验收");
+    await client.setViewportSize({ width: 390, height: 844 });
+    await expect(cd).toBeVisible();
+    expect(
+      await client.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    await client.screenshot({
+      path: "test-artifacts/manual-payment-mobile.png",
+      fullPage: true,
+    });
+    await client.setViewportSize({ width: 1440, height: 1000 });
+    await cd.getByRole("button", { name: "确认", exact: true }).click();
+    await expect(cd).not.toBeVisible();
+    await expect(paymentRow).toContainText("已支付");
     await page.goto("/admin/orders");
     await page.getByLabel("搜索关键词").fill(order.order_no);
     await page.getByRole("button", { name: "查询", exact: true }).click();
@@ -670,6 +702,7 @@ test("套餐配置、采购和退回重购使用真实接口，丢失下单响�
     await client.setViewportSize({ width: 1440, height: 1000 });
     await client.getByRole("button", { name: "确认采购", exact: true }).click();
     await cd.getByLabel("配送方式").selectOption("自提");
+    await cd.getByLabel("是否已支付 *", { exact: true }).selectOption("unpaid");
     await cd.getByRole("button", { name: "提交订单", exact: true }).click();
     await expect(cd).not.toBeVisible();
     await client.goto("/client/orders");

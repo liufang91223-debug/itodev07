@@ -1,3 +1,6 @@
+import TaskRecords from "./pages/TaskRecords.vue";
+import AdminLists from "./pages/AdminLists.vue";
+import MonthlyBills from "./pages/MonthlyBills.vue";
 import { createRouter, createWebHistory } from "vue-router";
 import { useSession } from "./stores/session";
 import Shell from "./layouts/Shell.vue";
@@ -14,6 +17,7 @@ import CarrierProducts from "./pages/CarrierProducts.vue";
 import CarrierTrafficPools from "./pages/CarrierTrafficPools.vue";
 import Inventory from "./pages/Inventory.vue";
 import Orders from "./pages/Orders.vue";
+import Cards from "./pages/Cards.vue";
 import { resources } from "./resources";
 export const router = createRouter({
   history: createWebHistory(),
@@ -49,6 +53,18 @@ export const router = createRouter({
         {
           path: ":resource(api-call-rules)",
           component: PollingRules,
+          beforeEnter: (to) => (to.params.area === "admin" ? true : "/client"),
+        },
+        { path: ":resource(cards)", component: Cards },
+        {
+          path: ":resource(async-tasks)",
+          component: TaskRecords,
+          beforeEnter: (to) => (to.params.area === "admin" ? true : "/client"),
+        },
+        { path: ":resource(monthly-bills)", component: MonthlyBills },
+        {
+          path: ":resource(agents|suppliers|agent-products|admin-users)",
+          component: AdminLists,
           beforeEnter: (to) => (to.params.area === "admin" ? true : "/client"),
         },
         { path: ":resource(orders)", component: Orders },

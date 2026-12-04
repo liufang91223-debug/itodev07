@@ -76,6 +76,15 @@ class CmccClientTest {
     String base = "http://127.0.0.1:" + server.getAddress().getPort();
     client = new CmccClient(json, store, base + "/v5/ec", base, clock, logged::add);
   }
+  @Test void dedicatedCommandsUseLegacyOperationsAndNeverRetryWrites() {
+    stored("ready");responder=c->Map.of("status","0");
+    assertTrue(client.command(app,"network_stop",iccid,"cmiot","").error()==CarrierResponse.Error.NONE);
+    var stopped=calls.getLast();assertEquals("1",stopped.query.get("businessType"));assertEquals("01",stopped.query.get("functionType"));
+    client.command(app,"network_resume",iccid,"cmiot","");assertEquals("0",calls.getLast().query.get("businessType"));
+    client.command(app,"activate",iccid,"","待激活");assertEquals("6",calls.getLast().query.get("operType"));
+    int before=calls.size();responder=c->Map.of("status","12021");client.command(app,"suspend",iccid,"","");assertEquals(before+1,calls.size());
+    assertThrows(Api.Failure.class,()->client.command(app,"activate",iccid,"","已激活"));
+  }
   @Test void logsEveryAuthAndRetryAttemptWithoutCredentialsAndMarksInvalidPayloadFailed() {
     observe(); stored("old-secret-token");
     responder = c -> c.path.endsWith("get/token") ? token("new-secret-token", 3500)

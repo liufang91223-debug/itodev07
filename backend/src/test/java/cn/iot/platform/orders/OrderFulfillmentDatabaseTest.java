@@ -53,6 +53,7 @@ class OrderFulfillmentDatabaseTest {
   long agent, supplier, account, carrierProduct, product, agentProduct, operator;
   String marker;
   List<Long> orderIds = new ArrayList<>(),
+      batchIds = new ArrayList<>(),
       inventoryIds = new ArrayList<>(),
       cardIds = new ArrayList<>();
 
@@ -152,6 +153,8 @@ class OrderFulfillmentDatabaseTest {
                         qty,
                         "total_amount",
                         "1.00",
+                        "payment_status",
+                        "unpaid",
                         "delivery_method",
                         "自提"))),
             "id");
@@ -254,6 +257,13 @@ class OrderFulfillmentDatabaseTest {
   void cleanup() {
     for (long id : orderIds) {
       db.update(
+          "DELETE FROM payment_confirmations WHERE target_type='purchase_orders' AND target_id=:id",
+          Map.of("id", id));
+      db.update(
+          "DELETE h FROM payment_confirmations h JOIN monthly_bills b ON b.id=h.target_id WHERE"
+              + " h.target_type='monthly_bills' AND b.purchase_order_id=:id",
+          Map.of("id", id));
+      db.update(
           "DELETE d FROM allocation_details d JOIN allocation_records r ON r.id=d.allocation_id"
               + " WHERE r.order_id=:id",
           Map.of("id", id));
@@ -268,6 +278,8 @@ class OrderFulfillmentDatabaseTest {
     db.update("DELETE FROM agent_sim_cards WHERE agent_id=:id", Map.of("id", agent));
     for (long id : inventoryIds)
       db.update("DELETE FROM sim_card_inventories WHERE id=:id", Map.of("id", id));
+    for (long id : batchIds)
+      db.update("DELETE FROM inventory_batches WHERE id=:id", Map.of("id", id));
     for (long id : cardIds) db.update("DELETE FROM cards WHERE id=:id", Map.of("id", id));
     db.update("DELETE FROM agent_traffic_pools WHERE agent_id=:id", Map.of("id", agent));
     db.update(
@@ -297,12 +309,12 @@ class OrderFulfillmentDatabaseTest {
         assertThrows(Api.Failure.class, () -> service.approve(admin, id, "x", "x", config(), true))
             .status);
     approve(id);
-    amount(wallet(), "frozen_amount", "24");
+    amount(wallet(), "frozen_amount", "0");
     var request = delivery(List.of(a), UUID.randomUUID().toString());
     var first = ship(id, 1, request);
     assertEquals("处理中", first.get("status"));
     amount(wallet(), "balance", "1000");
-    amount(wallet(), "frozen_amount", "24");
+    amount(wallet(), "frozen_amount", "0");
     assertEquals(true, ship(id, 1, request).get("idempotent"));
     var mismatch = delivery(List.of(b), request.get("idempotency_key").toString());
     assertEquals(409, assertThrows(Api.Failure.class, () -> ship(id, 1, mismatch)).status);
@@ -332,10 +344,11 @@ class OrderFulfillmentDatabaseTest {
     assertTrue(data(service.options(admin, id)).containsKey("pools"));
     var result = ship(id, 2, delivery(List.of(b), UUID.randomUUID().toString()));
     assertEquals("已完成", result.get("status"));
-    amount(wallet(), "balance", "976");
+    amount(wallet(), "balance", "1000");
     amount(wallet(), "frozen_amount", "0");
-    amount(saved(id), "settled_amount", "24");
-    assertEquals("settled", saved(id).get("settlement_status"));
+    amount(saved(id), "settled_amount", "0");
+    assertEquals("unpaid", saved(id).get("payment_status"));
+    assertEquals("manual", saved(id).get("settlement_status"));
     assertEquals(
         2L,
         db.count("SELECT COUNT(*) FROM agent_sim_cards WHERE agent_id=:id", Map.of("id", agent)));
@@ -345,7 +358,7 @@ class OrderFulfillmentDatabaseTest {
             "SELECT COUNT(*) FROM cards WHERE agent_id=:id AND current_holder_agent_id=:id",
             Map.of("id", agent)));
     assertEquals(
-        1L,
+        0L,
         db.count(
             "SELECT COUNT(*) FROM wallet_logs WHERE ref_id=:id AND log_type='order_deduct'",
             Map.of("id", id)));
@@ -353,7 +366,7 @@ class OrderFulfillmentDatabaseTest {
         1L,
         db.count(
             "SELECT COUNT(*) FROM monthly_bills WHERE purchase_order_id=:id AND"
-                + " payment_status='已支付'",
+                + " payment_status='待支付'",
             Map.of("id", id)));
     assertEquals(true, ship(id, 1, request).get("idempotent"));
     var client = new Actor(agent, "client", "", "", "", Map.of());
@@ -381,9 +394,11 @@ class OrderFulfillmentDatabaseTest {
         Map.of("id", agent));
     long item =
         Values.id(db.one("SELECT id FROM order_items WHERE order_id=:id", Map.of("id", id)), "id");
+    purchasing.confirmPayment(admin, id, Map.of("payment_status", "paid"));
     service.saveItem(admin, id, item, line(3));
-    amount(wallet(), "frozen_amount", "136");
-    amount(saved(id), "reserved_amount", "36");
+    assertEquals("unpaid", saved(id).get("payment_status"));
+    amount(wallet(), "frozen_amount", "100");
+    amount(saved(id), "reserved_amount", "0");
     assertNull(saved(id).get("projects"));
     service.deleteItem(admin, id, item);
     amount(wallet(), "frozen_amount", "100");
@@ -412,26 +427,33 @@ class OrderFulfillmentDatabaseTest {
   }
 
   @Test
-  void finalBatchFinancialFailureRollsBackAllCardWritesAndCanBeRetried() {
+  void zeroBalanceCreditAndFrozenWalletNeverBlockUnpaidDeliveryOrLaterPayment() {
     long id = order(2), a = stock(), b = stock();
+    db.update(
+        "UPDATE wallets SET balance=0,credit_limit=0,status=2 WHERE agent_id=:id",
+        Map.of("id", agent));
     approve(id);
-    ship(id, 1, delivery(List.of(a), UUID.randomUUID().toString()));
-    db.update("UPDATE wallets SET frozen_amount=0 WHERE agent_id=:id", Map.of("id", agent));
+    var first = delivery(List.of(a), UUID.randomUUID().toString());
+    ship(id, 1, first);
     var last = delivery(List.of(b), UUID.randomUUID().toString());
-    assertEquals(409, assertThrows(Api.Failure.class, () -> ship(id, 2, last)).status);
-    assertEquals(
-        "在库",
-        db.one("SELECT status FROM sim_card_inventories WHERE id=:id", Map.of("id", b))
-            .get("status"));
-    assertEquals(
-        1L,
-        db.count("SELECT COUNT(*) FROM allocation_records WHERE order_id=:id", Map.of("id", id)));
-    assertEquals(
-        1L,
-        db.count("SELECT COUNT(*) FROM agent_sim_cards WHERE agent_id=:id", Map.of("id", agent)));
-    db.update("UPDATE wallets SET frozen_amount=24 WHERE agent_id=:id", Map.of("id", agent));
     assertEquals("已完成", ship(id, 2, last).get("status"));
-    amount(wallet(), "balance", "976");
+    assertEquals(true, ship(id, 2, last).get("idempotent"));
+    assertEquals("unpaid", saved(id).get("payment_status"));
+    var client = new Actor(agent, "client", "client", "客户", "", Map.of());
+    purchasing.confirmPayment(
+        client, id, Map.of("payment_status", "paid", "payment_note", "银行转账到账"));
+    assertEquals("paid", saved(id).get("payment_status"));
+    amount(saved(id), "settled_amount", "24");
+    assertEquals(
+        "已支付",
+        db.one(
+                "SELECT payment_status FROM monthly_bills WHERE purchase_order_id=:id",
+                Map.of("id", id))
+            .get("payment_status"));
+    amount(wallet(), "balance", "0");
+    amount(wallet(), "credit_used", "0");
+    amount(wallet(), "frozen_amount", "0");
+    assertEquals(3, ((List<?>) purchasing.paymentHistory(client, id)).size());
   }
 
   @Test
@@ -460,8 +482,8 @@ class OrderFulfillmentDatabaseTest {
       for (var future : futures) if (future.get(15, TimeUnit.SECONDS)) success++;
       assertEquals(1, success);
     }
-    amount(wallet(), "balance", "988");
-    amount(wallet(), "frozen_amount", "12");
+    amount(wallet(), "balance", "1000");
+    amount(wallet(), "frozen_amount", "0");
     assertEquals(
         1L,
         db.count("SELECT COUNT(*) FROM agent_sim_cards WHERE agent_id=:id", Map.of("id", agent)));
@@ -534,7 +556,7 @@ class OrderFulfillmentDatabaseTest {
   }
 
   @Test
-  void postpaidDeliveryFreezesCardFeeWithoutDeductingPackageFunds() {
+  void postpaidDeliveryDoesNotFreezeCardFeesOrDeductPackageFunds() {
     db.update(
         "UPDATE base_products SET billing_mode='after_pay' WHERE id=:id", Map.of("id", product));
     db.update(
@@ -545,9 +567,9 @@ class OrderFulfillmentDatabaseTest {
     amount(saved(id), "total_amount", "4");
     ship(id, 1, delivery(List.of(a, b), UUID.randomUUID().toString()));
     amount(wallet(), "balance", "1000");
-    amount(wallet(), "frozen_amount", "4");
-    amount(saved(id), "postpaid_card_reserved", "4");
-    assertEquals("postpaid_pending", saved(id).get("settlement_status"));
+    amount(wallet(), "frozen_amount", "0");
+    amount(saved(id), "postpaid_card_reserved", "0");
+    assertEquals("manual", saved(id).get("settlement_status"));
     assertEquals(
         0L,
         db.count(
@@ -556,32 +578,70 @@ class OrderFulfillmentDatabaseTest {
   }
 
   @Test
-  void settlementUsesCreditWithoutSpendingOtherOrdersFrozenCash() {
+  void manualPaidConfirmationDoesNotSpendOtherFrozenCashOrCredit() {
     long id = order(2), a = stock(), b = stock();
     db.update(
         "UPDATE wallets SET balance=15,frozen_amount=10 WHERE agent_id=:id", Map.of("id", agent));
     approve(id);
+    purchasing.confirmPayment(admin, id, Map.of("payment_status", "paid", "payment_note", "预付款"));
     ship(id, 1, delivery(List.of(a, b), UUID.randomUUID().toString()));
-    amount(wallet(), "balance", "10");
-    amount(wallet(), "credit_used", "19");
+    amount(wallet(), "balance", "15");
+    amount(wallet(), "credit_used", "0");
     amount(wallet(), "frozen_amount", "10");
-    var log =
+    assertEquals("paid", saved(id).get("payment_status"));
+    assertEquals(
+        "已支付",
         db.one(
-            "SELECT * FROM wallet_logs WHERE ref_id=:id AND log_type='order_deduct'",
-            Map.of("id", id));
-    amount(log, "credit_used_before", "0");
-    amount(log, "credit_used_after", "19");
+                "SELECT payment_status FROM monthly_bills WHERE purchase_order_id=:id",
+                Map.of("id", id))
+            .get("payment_status"));
+    assertEquals(
+        0L,
+        db.count(
+            "SELECT COUNT(*) FROM wallet_logs WHERE ref_id=:id AND log_type='order_deduct'",
+            Map.of("id", id)));
   }
 
   @Test
   void controllerRoutesEnforcePermissionsAndDeliverThroughRealTransactions() throws Exception {
     long id = order(1), card = stock();
+    var batchData =
+        new HashMap<String, Object>(
+            Map.of(
+                "batch_no",
+                marker,
+                "supplier_id",
+                supplier,
+                "carrier_account_id",
+                account,
+                "carrier_product_id",
+                carrierProduct,
+                "billing_mode",
+                "预付",
+                "service_cycle",
+                "1自然月",
+                "open_card_date",
+                "2026-12-01",
+                "total_count",
+                1,
+                "success_count",
+                1));
+    long batch = db.insert("inventory_batches", batchData);
+    batchIds.add(batch);
+    db.update(
+        "UPDATE sim_card_inventories SET batch_id=:batch WHERE id=:id",
+        Map.of("batch", batch, "id", card));
     var auth = authentication(new UsernamePasswordAuthenticationToken(admin, null, List.of()));
     String base = "/api/v1/admin/orders/" + id;
     mvc.perform(get(base + "/fulfillment-options").with(auth))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.products[0].id").value(agentProduct));
-    mvc.perform(post(base + "/confirm-funds").with(auth)).andExpect(status().isOk());
+    mvc.perform(
+            post(base + "/confirm-funds")
+                .with(auth)
+                .contentType("application/json")
+                .content("{\"payment_status\":\"unpaid\"}"))
+        .andExpect(status().isOk());
     mvc.perform(post(base + "/init-project").with(auth)).andExpect(status().isOk());
     String sub = base + "/projects/PROJ-" + id + "-001/sub/PROJ-" + id + "-001-1";
     mvc.perform(
@@ -593,17 +653,78 @@ class OrderFulfillmentDatabaseTest {
     mvc.perform(get(sub + "/stock").with(auth))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.total").value(1));
+    String deliveryKey = UUID.randomUUID().toString();
     mvc.perform(
             post(sub + "/allocate")
                 .with(auth)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(
-                    json.writeValueAsBytes(delivery(List.of(card), UUID.randomUUID().toString()))))
+                .content(json.writeValueAsBytes(delivery(List.of(card), deliveryKey))))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.status").value("已完成"));
     mvc.perform(get(base + "/deliveries").with(auth))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data[0].success_count").value(1));
+    // Retrying a delivery must not create another stock movement or history entry.
+    mvc.perform(
+            post(sub + "/allocate")
+                .with(auth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsBytes(delivery(List.of(card), deliveryKey))))
+        .andExpect(status().isOk());
+    String inventory = "/api/v1/admin/sim-card-inventories";
+    mvc.perform(get(inventory).param("batch_id", String.valueOf(batch)).with(auth))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.total").value(0));
+    String orderNo = saved(id).get("order_no").toString();
+    mvc.perform(
+            get(inventory)
+                .param("batch_id", String.valueOf(batch))
+                .param("scope", "history")
+                .with(auth))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.total").value(1))
+        .andExpect(jsonPath("$.items[0].status").value("已分配"))
+        .andExpect(jsonPath("$.items[0].order_no").value(orderNo))
+        .andExpect(jsonPath("$.items[0].customer_name").value(marker))
+        .andExpect(jsonPath("$.items[0].delivery_method").value("自提"));
+    mvc.perform(get(inventory).param("scope", "invalid").with(auth))
+        .andExpect(status().isBadRequest());
+    mvc.perform(get("/api/v1/admin/inventory-batches/" + batch).with(auth))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.in_stock_count").value(0))
+        .andExpect(jsonPath("$.data.outbound_count").value(1))
+        .andExpect(jsonPath("$.data.inventory_count").value(1));
+    mvc.perform(get(inventory + "/" + card).with(auth))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.order_no").value(orderNo));
+    mvc.perform(
+            get("/api/v1/admin/card-transfers")
+                .param("keyword", orderNo)
+                .param("transfer_type", "delivery")
+                .with(auth))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.total").value(1))
+        .andExpect(jsonPath("$.items[0].transfer_type_display").value("订单交付"))
+        .andExpect(jsonPath("$.items[0].inbound_batch_no").value(marker))
+        .andExpect(jsonPath("$.items[0].to_agent_id").value(agent));
+    var client = new Actor(agent, "client", "client", "客户", "", Map.of());
+    var clientAuth =
+        authentication(new UsernamePasswordAuthenticationToken(client, null, List.of()));
+    mvc.perform(get("/api/v1/client/card-transfers").param("keyword", orderNo).with(clientAuth))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.total").value(1));
+    var foreign = new Actor(agent + 1000000000, "client", "foreign", "其他客户", "", Map.of());
+    var foreignAuth =
+        authentication(new UsernamePasswordAuthenticationToken(foreign, null, List.of()));
+    mvc.perform(get("/api/v1/client/card-transfers").param("keyword", orderNo).with(foreignAuth))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.total").value(0));
+    mvc.perform(
+            post("/api/v1/client/card-transfers")
+                .with(clientAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"transfer_type\":\"delivery\",\"iccids\":[\"89860000000000000001\"]}"))
+        .andExpect(status().isBadRequest());
     mvc.perform(post(base + "/confirm-funds")).andExpect(status().isUnauthorized());
   }
 
@@ -771,50 +892,48 @@ class OrderFulfillmentDatabaseTest {
   }
 
   @Test
-  void monthlyPaymentReleasesOnlyLinkedPostpaidOrderFees() {
+  void monthlyPaymentDoesNotReleaseUnrelatedHistoricalLocks() {
+    long id = order(1);
+    approve(id);
     db.update(
-        "UPDATE base_products SET billing_mode='after_pay' WHERE id=:id", Map.of("id", product));
-    db.update(
-        "UPDATE carrier_products SET billing_mode='后付' WHERE id=:id", Map.of("id", carrierProduct));
-    long first = order(1), second = order(1);
-    approve(first);
-    approve(second);
-    ship(first, 1, delivery(List.of(stock()), UUID.randomUUID().toString()));
-    ship(second, 1, delivery(List.of(stock()), UUID.randomUUID().toString()));
+        "UPDATE wallets SET balance=0,credit_limit=0,frozen_amount=100,status=2 WHERE agent_id=:id",
+        Map.of("id", agent));
     long bill =
         db.insert(
             "monthly_bills",
             Map.of(
                 "agent_id",
                 agent,
-                "purchase_order_id",
-                first,
                 "bill_month",
                 "202601",
                 "bill_type",
                 "postpaid",
                 "bill_status",
-                "已出",
+                "欠费",
                 "payment_status",
                 "待支付",
                 "total_amount",
-                2,
+                20,
                 "postpaid_card_fee",
                 2));
-    var client = new Actor(agent, "client", "", "", "", Map.of());
-    assertEquals(409, assertThrows(Api.Failure.class, () -> finance.payBill(client, bill)).status);
-    amount(wallet(), "frozen_amount", "4");
-    db.update(
-        "UPDATE purchase_orders SET card_fee_bill_id=:bill WHERE id=:id",
-        Map.of("bill", bill, "id", first));
-    finance.payBill(client, bill);
-    amount(wallet(), "frozen_amount", "2");
-    amount(wallet(), "balance", "998");
-    amount(saved(first), "postpaid_card_reserved", "0");
-    amount(saved(first), "settled_amount", "2");
-    assertEquals("postpaid_card_settled", saved(first).get("settlement_status"));
-    amount(saved(second), "postpaid_card_reserved", "2");
-    assertEquals(0L, ((Number) saved(second).get("card_fee_deducted")).longValue());
+    try {
+      var client = new Actor(agent, "client", "", "客户", "", Map.of());
+      finance.payBill(client, bill, Map.of("payment_status", "unpaid", "payment_note", "约定月末付款"));
+      assertEquals(
+          "待支付",
+          db.one("SELECT payment_status FROM monthly_bills WHERE id=:id", Map.of("id", bill))
+              .get("payment_status"));
+      finance.payBill(client, bill, Map.of("payment_status", "paid", "payment_note", "已转账"));
+      assertEquals(
+          "已支付",
+          db.one("SELECT payment_status FROM monthly_bills WHERE id=:id", Map.of("id", bill))
+              .get("payment_status"));
+      amount(wallet(), "balance", "0");
+      amount(wallet(), "credit_used", "0");
+      amount(wallet(), "frozen_amount", "100");
+    } finally {
+      db.update("DELETE FROM monthly_bills WHERE id=:id", Map.of("id", bill));
+    }
   }
 
   org.springframework.mock.web.MockMultipartFile excel(String... values) throws Exception {
@@ -891,14 +1010,14 @@ class OrderFulfillmentDatabaseTest {
     assertEquals(
         409, assertThrows(Api.Failure.class, () -> importShip(id, 1, excel(iccid(a)), key)).status);
     amount(wallet(), "balance", "1000");
-    amount(wallet(), "frozen_amount", "24");
+    amount(wallet(), "frozen_amount", "0");
     assertEquals("处理中", saved(id).get("status"));
     long d = stock();
     var last = importShip(id, 2, excel(iccid(a), iccid(d)), UUID.randomUUID().toString());
     assertEquals(1, last.get("success"));
     assertEquals(1, ((Map<?, ?>) last.get("import")).get("failed_count"));
     assertEquals("已完成", saved(id).get("status"));
-    amount(wallet(), "balance", "976");
+    amount(wallet(), "balance", "1000");
     amount(wallet(), "frozen_amount", "0");
     assertEquals(
         2L,
@@ -906,25 +1025,23 @@ class OrderFulfillmentDatabaseTest {
   }
 
   @Test
-  void excelImportRollsBackOwnershipOnFundsFailureAndRetriesSafely() throws Exception {
+  void excelImportAllowsUnpaidZeroBalanceAndRetriesWithoutDuplicateCards() throws Exception {
     long id = order(1), a = stock();
+    db.update(
+        "UPDATE wallets SET balance=0,credit_limit=0,status=2 WHERE agent_id=:id",
+        Map.of("id", agent));
     approve(id);
     var file = excel(iccid(a));
     String key = UUID.randomUUID().toString();
-    db.update("UPDATE wallets SET frozen_amount=0 WHERE agent_id=:id", Map.of("id", agent));
-    assertEquals(409, assertThrows(Api.Failure.class, () -> importShip(id, 1, file, key)).status);
-    assertEquals(
-        0L,
-        db.count("SELECT COUNT(*) FROM allocation_records WHERE order_id=:id", Map.of("id", id)));
-    assertEquals(
-        0L,
-        db.count("SELECT COUNT(*) FROM agent_sim_cards WHERE agent_id=:id", Map.of("id", agent)));
-    assertEquals(
-        "在库",
-        db.one("SELECT status FROM sim_card_inventories WHERE id=:id", Map.of("id", a))
-            .get("status"));
-    db.update("UPDATE wallets SET frozen_amount=12 WHERE agent_id=:id", Map.of("id", agent));
     assertEquals(1, importShip(id, 1, file, key).get("success"));
+    assertEquals(true, importShip(id, 1, file, key).get("idempotent"));
+    assertEquals(
+        1L,
+        db.count("SELECT COUNT(*) FROM allocation_records WHERE order_id=:id", Map.of("id", id)));
+    amount(wallet(), "balance", "0");
+    amount(wallet(), "credit_used", "0");
+    amount(wallet(), "frozen_amount", "0");
+    assertEquals("unpaid", saved(id).get("payment_status"));
   }
 
   @Test
@@ -1003,7 +1120,7 @@ class OrderFulfillmentDatabaseTest {
         0L,
         db.count("SELECT COUNT(*) FROM allocation_records WHERE order_id=:id", Map.of("id", id)));
     amount(wallet(), "balance", "1000");
-    amount(wallet(), "frozen_amount", "12");
+    amount(wallet(), "frozen_amount", "0");
   }
 
   @Test
@@ -1041,8 +1158,8 @@ class OrderFulfillmentDatabaseTest {
               Map.of("ids", List.of(first, second))));
       var failed = ((Number) r1.get("success")).intValue() == 0 ? r1 : r2;
       assertEquals(1, ((Map<?, ?>) failed.get("import")).get("failed_count"));
-      amount(wallet(), "frozen_amount", "12");
-      amount(wallet(), "balance", "988");
+      amount(wallet(), "frozen_amount", "0");
+      amount(wallet(), "balance", "1000");
     }
   }
 }

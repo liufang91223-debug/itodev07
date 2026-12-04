@@ -150,7 +150,7 @@ public class ClientPortal {
             "order",
             "订单通知",
             "recharge",
-            "充值通知",
+            "付款通知",
             "expire",
             "到期提醒",
             "card_status",

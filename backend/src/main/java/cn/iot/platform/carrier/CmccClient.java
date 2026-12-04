@@ -41,7 +41,7 @@ public class CmccClient extends BaseCarrierClient {
       new CarrierContracts.Endpoint("cmcc.basic", "/query/sim-basic-info", 1, 1));
   private static final List<CarrierContracts.Endpoint> ENDPOINTS = java.util.stream.Stream.concat(
       LEGACY_ENDPOINTS.stream(), CarrierEndpointCatalog.all("移动").stream()
-      .filter(CarrierEndpointCatalog.Spec::readOnly).map(CarrierEndpointCatalog.Spec::endpoint))
+      .map(CarrierEndpointCatalog.Spec::endpoint))
       .collect(java.util.stream.Collectors.toMap(CarrierContracts.Endpoint::path, e->e, (a,b)->a, LinkedHashMap::new)).values().stream().toList();
   public CarrierResponse raw(Account a, CarrierEndpointCatalog.Spec spec, Map<String,Object> input, CarrierContracts.Context context) {
     var validated=CarrierEndpointCatalog.validate(spec,input,a.method());
@@ -56,6 +56,21 @@ public class CmccClient extends BaseCarrierClient {
     if(response.error()==CarrierResponse.Error.NONE && response.result() instanceof Map<?,?> m && m.containsKey("result"))
       return new CarrierResponse(response.status(),response.message(),m.get("result"),response.error());
     return response;
+  }
+  // Dedicated command path; raw query/debug validation remains strictly read-only.
+  CarrierResponse command(Account a,String action,String iccid,String apn,String carrierStatus) {
+    if(!iccid.matches("[0-9]{18,22}"))throw Api.bad("ICCID格式错误");
+    String path;var params=new LinkedHashMap<String,String>();params.put("iccid",iccid);
+    if(action.startsWith("network_")){
+      if(apn==null||apn.isBlank())throw Api.bad("网络操作需要明确APN名称");
+      path="/manage/sim-communication-service";params.put("functionType","01");params.put("businessType",action.equals("network_stop")?"1":"0");params.put("apn",apn);
+    }else{
+      path="/change/sim-status";
+      String op=switch(action){case "suspend"->"0";case "resume"->"1";case "activate"->switch(Objects.toString(carrierStatus,"")){case "可测试"->"2";case "库存"->"5";case "待激活"->"6";default->throw Api.bad("运营商状态须为可测试、库存或待激活才能激活");};default->throw Api.bad("该运营商不支持此操作");};params.put("operType",op);
+    }
+    auth(a).ensure(a,CarrierContracts.Context.manual());
+    // Never automatically repeat a write after a transport failure or auth rejection.
+    return request(a,path,params,true,new String[1],CarrierContracts.Context.manual(),0,data->Map.of());
   }
   private final ObjectMapper json;
   private final HttpClient http;
@@ -80,7 +95,7 @@ public class CmccClient extends BaseCarrierClient {
     this.akAuth = new CmccAkAuth(json, aiot.replaceAll("/+$", ""), clock);
   }
   @Override public String carrierType() { return "移动"; }
-  @Override public List<CarrierContracts.Endpoint> endpoints() { return ENDPOINTS; }
+  @Override public List<CarrierContracts.Endpoint> endpoints() { return ENDPOINTS.stream().filter(e -> e.path().equals("/get/token") || e.path().startsWith("/query/")).toList(); }
   @Override public Map<String, Boolean> capabilities() {
     return Map.ofEntries(Map.entry("status", true), Map.entry("usage", true),
         Map.entry("identity", true), Map.entry("basic", true), Map.entry("batch_identity", true),

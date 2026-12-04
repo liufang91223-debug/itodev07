@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PaymentConfirmation from "./PaymentConfirmation.vue";
 import { computed, onMounted, ref } from "vue";
 import { request, download, money, date, type Row } from "../api/http";
 import { useSession } from "../stores/session";
@@ -26,6 +27,8 @@ const panel = ref<
   | "delete"
   | null
 >(null);
+const paymentStatus = ref("");
+const paymentNote = ref("");
 const form = ref<Row>({}),
   itemId = ref<number | null>(null),
   batchId = ref<number | null>(null);
@@ -48,7 +51,8 @@ const cards = ref<Row[]>([]),
   cardsPage = ref(1),
   cardsTotal = ref(0);
 const settlementNames: Record<string, string> = {
-  unconfirmed: "待确认结算",
+  unconfirmed: "待确认金额及支付状态",
+  manual: "人工确认，不占用金额",
   reserved: "订单金额已锁定",
   settled: "已结算",
   postpaid_pending: "后付费待出账",
@@ -474,7 +478,7 @@ const title = computed(
       ship: "库存选卡与分批交付",
       logistics: "维护物流",
       cards: "本批交付卡片",
-      funds: "确认订单结算",
+      funds: "确认金额及支付状态",
       delete: "删除商品明细",
     })[panel.value || "item"],
 );
@@ -501,7 +505,7 @@ onMounted(load);
       <div class="order-summary">
         <span>订单状态 <StatusBadge :value="order.status" /></span>
         <span
-          >资金状态
+          >金额核对
           <StatusBadge
             :value="order.settlement_status"
             :label="
@@ -518,17 +522,18 @@ onMounted(load);
           {{ Math.max(0, Number(order.total_quantity) - delivered) }} 张</span
         >
         <span
-          >本单锁定 ¥{{ money(order.reserved_amount) }} · 已结算 ¥{{
-            money(order.settled_amount)
-          }}</span
-        >
-        <span v-if="Number(order.postpaid_card_reserved)"
-          >后付费卡板费冻结 ¥{{ money(order.postpaid_card_reserved) }}</span
+          >支付状态
+          <StatusBadge
+            :value="order.payment_status"
+            :label="order.payment_status === 'paid' ? '已支付' : '未支付'"
+        /></span>
+        <span v-if="order.payment_note"
+          >支付备注：{{ order.payment_note }}</span
         >
       </div>
       <p class="field-help">
-        流程：维护商品 → 确认结算 → 生成项目并审批 →
-        选卡分批交付。预付费整单交付完成后扣款；后付费完成后冻结卡板费，等待出账。
+        流程：维护商品 → 确认金额及支付状态 → 生成项目并审批 →
+        选卡分批交付。未支付也可办理，交付不扣余额、不占用授信、不冻结卡板费，后续可补录付款。
       </p>
       <div class="order-section-title">
         <h3>商品明细</h3>
@@ -548,16 +553,20 @@ onMounted(load);
             "
             class="button"
             :disabled="busy"
-            @click="panel = 'funds'"
+            @click="
+              paymentStatus = order.payment_status || 'unpaid';
+              paymentNote = order.payment_note || '';
+              panel = 'funds';
+            "
           >
-            确认结算
+            确认金额及支付状态
           </button>
         </div>
       </div>
       <p v-if="!order.items?.length" class="field-help">
         暂无商品明细，请从该客户已维护的套餐中添加。保存明细后自动重算订单张数和金额。
       </p>
-      <div v-else class="table-wrap">
+      <div v-else class="list-table table-wrap">
         <table>
           <thead>
             <tr>
@@ -608,7 +617,7 @@ onMounted(load);
         </table>
       </div>
       <p v-if="editable && groups.length" class="field-help">
-        修改明细会重算本单锁定资金，并清除项目审批，需要重新生成项目及审批。
+        修改明细会重算订单金额并清除项目审批；金额变更后需要重新确认实付情况。
       </p>
       <div class="order-section-title">
         <h3>订单项目</h3>
@@ -699,7 +708,7 @@ onMounted(load);
         {{ order.tracking_no }}。每批物流单独维护，支持不同批次分开发货。
       </p>
       <p v-if="!batches.length" class="field-help">尚未交付库存卡。</p>
-      <div v-else class="table-wrap">
+      <div v-else class="list-table table-wrap">
         <table>
           <thead>
             <tr>
@@ -1091,7 +1100,7 @@ onMounted(load);
         v-if="order?.settlement_status === 'unconfirmed'"
         class="form-error span-2"
       >
-        请先确认订单结算。
+        请先核对订单金额并确认支付状态，未支付也可继续。
       </p>
     </form>
     <template v-else-if="panel === 'ship' || panel === 'logistics'">
@@ -1150,11 +1159,11 @@ onMounted(load);
               匹配库存 {{ stockTotal }} 张，已选
               {{ selected.length }} 张（跨页保留）。
             </p>
-            <div class="table-wrap">
+            <div class="list-table table-wrap">
               <table>
                 <thead>
                   <tr>
-                    <th>选择</th>
+                    <th class="list-selection-heading">选择</th>
                     <th>ICCID</th>
                     <th>手机号</th>
                     <th>IMSI</th>
@@ -1345,7 +1354,7 @@ onMounted(load);
     </template>
     <template v-else-if="panel === 'cards'"
       ><p>共 {{ cardsTotal }} 张</p>
-      <div class="table-wrap">
+      <div class="list-table table-wrap">
         <table>
           <thead>
             <tr>
@@ -1387,29 +1396,35 @@ onMounted(load);
         </button>
       </div></template
     >
-    <template v-else-if="panel === 'funds'"
-      ><p>
-        订单金额 ¥{{
-          money(order?.total_amount)
-        }}。确认后，预付费会锁定本订单金额，全部交付后扣款；后付费会在全部交付后冻结卡板费，等待出账。
-      </p>
-      <p class="field-help">
-        后续修改商品会重新计算锁定金额并清除审批。确认不会立刻发货。
-      </p>
+    <template v-else-if="panel === 'funds'">
+      <PaymentConfirmation
+        v-model:status="paymentStatus"
+        v-model:note="paymentNote"
+        :amount="order?.total_amount"
+        :disabled="busy"
+      />
       <footer class="form-actions">
         <button class="button" :disabled="busy" @click="panel = null">
-          取消</button
-        ><button
-          class="button primary"
-          :disabled="busy"
-          @click="mutate(`${base}/confirm-funds`)"
-        >
-          确认结算并锁定资金
+          取消
         </button>
-      </footer></template
-    >
+        <button
+          class="button primary"
+          :disabled="busy || !paymentStatus"
+          @click="
+            mutate(`${base}/confirm-funds`, 'POST', {
+              payment_status: paymentStatus,
+              payment_note: paymentNote || null,
+            })
+          "
+        >
+          确认并继续
+        </button>
+      </footer>
+    </template>
     <template v-else-if="panel === 'delete'"
-      ><p>删除这条商品明细后会重算订单金额与锁定资金，并清除项目审批。</p>
+      ><p>
+        删除这条商品明细后会重算订单金额，并清除项目审批。金额变更后需要重新核对付款情况。
+      </p>
       <footer class="form-actions">
         <button class="button" :disabled="busy" @click="panel = null">
           取消</button

@@ -33,7 +33,7 @@ function downloadErrors(file: Row) {
       共 {{ report.total }} 行，通过 {{ report.matched_count }} 行，失败
       {{ report.failed_count }} 行。
     </p>
-    <div v-if="report.errors?.length" class="table-wrap">
+    <div v-if="report.errors?.length" class="list-table table-wrap">
       <table>
         <thead>
           <tr>
@@ -56,7 +56,7 @@ function downloadErrors(file: Row) {
     </p>
     <details v-if="report.matched?.length">
       <summary>查看通过的卡号（最多展示20行）</summary>
-      <div class="table-wrap">
+      <div class="list-table table-wrap">
         <table>
           <thead>
             <tr>

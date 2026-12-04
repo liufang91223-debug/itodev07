@@ -21,6 +21,11 @@ public class Administration {
   }
 
   public Map<String, Object> list(Actor actor, boolean roles, int page, int size, String keyword) {
+    return list(actor, roles, page, size, keyword, Map.of());
+  }
+
+  public Map<String, Object> list(
+      Actor actor, boolean roles, int page, int size, String keyword, Map<String, String> filters) {
     actor.requireSuper();
     var args = new HashMap<String, Object>();
     String from =
@@ -31,10 +36,13 @@ public class Administration {
       from += roles ? " AND r.name LIKE :q" : " AND (a.login_account LIKE :q OR a.name LIKE :q)";
       args.put("q", "%" + keyword + "%");
     }
+    var f = new ListFilters(filters, args).equal("status", roles ? "r.status" : "a.status");
+    if (!roles) f.equal("role_id", "a.role_id").like("role_name", "r.name");
     return db.paginate(
-        from,
+        from + f,
         roles
-            ? "r.id,r.name,r.code,r.description,r.status,r.created_at,r.updated_at"
+            ? "r.id,r.name,r.code,r.description,r.status,r.created_at,r.updated_at,(SELECT COUNT(*)"
+                  + " FROM admin_users u WHERE u.role_id=r.id) user_count"
             : "a.id,a.login_account,a.name,a.phone,a.email,a.role_id,r.name role_name,r.code"
                 + " role_code,a.status,a.login_count,a.last_login_time,a.created_at,a.updated_at",
         roles ? "r.id" : "a.id DESC",

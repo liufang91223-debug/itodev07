@@ -16,6 +16,7 @@ const route = useRoute(),
 const visible = computed(
   () => session.actor === "admin" && session.can("sim-card-inventories"),
 );
+const history = computed(() => route.query.scope === "history");
 const canCreate = computed(
   () => visible.value && session.can("sim-card-inventories", "create"),
 );
@@ -108,6 +109,15 @@ async function openStockDetail(row: Row) {
 }
 const detailFields: [string, string][] = [
   ["batch_no", "入库批次"],
+  ["status", "库存状态"],
+  ["inbound_time", "入库时间"],
+  ["outbound_batch_no", "出库批次"],
+  ["order_no", "关联订单"],
+  ["customer_name", "收货客户"],
+  ["outbound_time", "出库时间"],
+  ["delivery_method", "交付方式"],
+  ["express_company", "快递公司"],
+  ["tracking_no", "快递单号"],
   ["iccid", "ICCID"],
   ["msisdn", "手机号码（MSISDN）"],
   ["imsi", "IMSI"],
@@ -349,7 +359,7 @@ function showBatch(row: Row) {
   batchDetailId.value = null;
   void router.push({
     path: "/admin/sim-card-inventories",
-    query: { batch_id: row.id },
+    query: { batch_id: row.id, batch_no: row.batch_no, scope: "history" },
   });
 }
 const selected = ref<Row | null>(null),
@@ -418,29 +428,54 @@ async function runQuery(sync: boolean) {
         入库后可勾选卡片，点击“手动获取供应商信息”查询账户支持的资料、状态、流量和套餐等信息，并选择写入本地。接口未提供的字段保留本地维护值；刷新列表只读取本地记录。
       </p>
       <div class="row-actions">
+        <RouterLink
+          class="button"
+          :class="{ primary: !history }"
+          :to="{
+            path: '/admin/sim-card-inventories',
+            query: { ...route.query, scope: 'stock' },
+          }"
+          >当前库存</RouterLink
+        >
+        <RouterLink
+          class="button"
+          :class="{ primary: history }"
+          :to="{
+            path: '/admin/sim-card-inventories',
+            query: { ...route.query, scope: 'history' },
+          }"
+          >收发历史</RouterLink
+        >
         <button class="button" @click="showBatches">查看入库批次</button>
         <RouterLink
           v-if="route.query.batch_id"
           class="button"
-          to="/admin/sim-card-inventories"
+          :to="{
+            path: '/admin/sim-card-inventories',
+            query: { scope: history ? 'history' : 'stock' },
+          }"
           >清除批次筛选</RouterLink
         >
-        <span v-if="route.query.batch_id"
-          >当前批次编号：{{ route.query.batch_id }}</span
-        >
       </div>
+      <p class="muted">
+        {{
+          history
+            ? "收发历史保留全部入库记录及后续交付信息；已出库卡片不计入当前库存。"
+            : "当前库存仅展示尚未交付、仍由平台持有的卡片。已交付卡请到收发历史或卡号划拨查询。"
+        }}
+      </p>
       <div v-if="error" class="alert error" role="alert">{{ error }}</div>
       <div v-if="notice" class="alert" role="status">{{ notice }}</div>
     </div>
     <DataPage
-      :key="`${version}-${route.query.batch_id || ''}`"
+      :key="`${version}-${route.query.batch_id || ''}-${history}`"
       :external-editor="canCreate"
       external-create-only
-      :selectable="canQuery ? canSelectCard : undefined"
+      :selectable="canQuery && !history ? canSelectCard : undefined"
       @create="openInbound"
     >
       <template
-        v-if="canQuery"
+        v-if="canQuery && !history"
         #table-actions="{ selected: cards, busy: loading, refresh }"
       >
         <div class="form-actions manual-actions">
@@ -466,7 +501,7 @@ async function runQuery(sync: boolean) {
           入库详情
         </button>
         <button
-          v-if="canSelectCard(row)"
+          v-if="!history && canSelectCard(row)"
           class="text-button"
           @click="openQuery(row)"
         >
@@ -819,7 +854,11 @@ async function runQuery(sync: boolean) {
       <div v-if="stockDetail" class="form-grid stock-detail">
         <div v-for="[key, label] in detailFields" :key="key" class="field">
           <span>{{ label }}</span
-          ><strong>{{ stockDetail[key] ?? "—" }}</strong>
+          ><strong>{{
+            ["inbound_time", "outbound_time"].includes(key)
+              ? date(stockDetail[key])
+              : (stockDetail[key] ?? "—")
+          }}</strong>
         </div>
         <div class="field">
           <span>超套停</span
@@ -838,7 +877,7 @@ async function runQuery(sync: boolean) {
       @close="batchesOpen = false"
     >
       <form
-        class="row-actions"
+        class="list-filters"
         @submit.prevent="
           batchesPage = 1;
           loadBatches();
@@ -863,14 +902,16 @@ async function runQuery(sync: boolean) {
         }}<button class="text-button" @click="loadBatches">重试</button>
       </div>
       <p v-if="batchesBusy">正在读取批次…</p>
-      <div v-else class="table-wrap">
+      <div v-else class="list-table table-wrap">
         <table>
           <thead>
             <tr>
               <th>批次号</th>
               <th>供应商 / 账户</th>
               <th>运营商套餐</th>
-              <th>成功数量</th>
+              <th>入库成功数量</th>
+              <th>当前在库</th>
+              <th>累计出库</th>
               <th>卡板总金额</th>
               <th>入库人 / 时间</th>
               <th>状态</th>
@@ -887,6 +928,8 @@ async function runQuery(sync: boolean) {
               <td>{{ b.supplier_name }} / {{ b.carrier_account_name }}</td>
               <td>{{ b.product_name }}</td>
               <td>{{ b.success_count }}</td>
+              <td>{{ b.in_stock_count }}</td>
+              <td>{{ b.outbound_count }}</td>
               <td>¥{{ money(b.total_card_price) }}</td>
               <td>{{ b.operator }} / {{ date(b.created_at) }}</td>
               <td><StatusBadge :value="b.status" /></td>
@@ -902,7 +945,7 @@ async function runQuery(sync: boolean) {
               </td>
             </tr>
             <tr v-if="!batches.length">
-              <td colspan="8">暂无入库批次</td>
+              <td colspan="10">暂无入库批次</td>
             </tr>
           </tbody>
         </table>

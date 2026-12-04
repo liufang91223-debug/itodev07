@@ -275,7 +275,7 @@ function switchTab(value: string) {
       </button>
     </div>
     <p v-if="loading" role="status">正在加载…</p>
-    <div v-if="tab !== 'cards'" class="table-scroll">
+    <div v-if="tab !== 'cards'" class="list-table table-scroll">
       <table v-if="tab === 'products'">
         <thead>
           <tr>
@@ -399,11 +399,11 @@ function switchTab(value: string) {
         >搜索通用套餐<input v-model="importKeyword" maxlength="200" /></label
       ><button class="button" :disabled="loading || busy">查询</button>
     </form>
-    <div class="table-scroll">
+    <div class="list-table table-scroll">
       <table>
         <thead>
           <tr>
-            <th>选择</th>
+            <th class="list-selection-heading">选择</th>
             <th>套餐名称</th>
             <th>共享属性</th>
             <th>计费模式</th>
@@ -420,10 +420,14 @@ function switchTab(value: string) {
                   :value="Number(p.id)"
                   :disabled="!!Number(p.already_bound) || busy || loading"
                   :aria-label="`选择 ${p.name}`"
-                />{{ Number(p.already_bound) ? "已绑定" : "" }}</label
+              /></label>
+            </td>
+            <td>
+              {{ p.name
+              }}<span v-if="Number(p.already_bound)" class="cell-sub"
+                >已绑定</span
               >
             </td>
-            <td>{{ p.name }}</td>
             <td>{{ p.share_type }}</td>
             <td>{{ p.billing_mode }}</td>
             <td>{{ p.capacity }}</td>

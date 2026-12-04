@@ -50,6 +50,11 @@ public class FinanceService {
             .add(amount(result, "credit_limit"))
             .subtract(amount(result, "credit_used"))
             .subtract(amount(result, "frozen_amount")));
+    result.put(
+        "repayments",
+        db.rows(
+            "SELECT * FROM credit_repayments WHERE agent_id=:agent ORDER BY id DESC LIMIT 100",
+            Map.of("agent", actor.id())));
     return result;
   }
 
@@ -94,77 +99,108 @@ public class FinanceService {
   @Transactional
   public Map<String, Object> repayCredit(Actor actor, Map<String, Object> body) {
     policy.requireFinance(actor);
-    Values.only(body, Set.of("amount", "request_id"));
+    Values.only(body, Set.of("amount", "request_id", "payment_status", "payment_note"));
     var value = Values.money(body.get("amount"), "amount", false);
-    var requestKey = Values.text(body, "request_id", 64, false);
-    if (requestKey != null && !requestKey.matches("[a-zA-Z0-9_-]{16,64}"))
-      throw Api.bad("请求编号应为16至64位字母、数字、下划线或短横线");
+    var payment = PaymentConfirmation.parse(body);
+    var requestKey = Values.text(body, "request_id", 64, true);
+    if (!requestKey.matches("[a-zA-Z0-9_-]{16,64}")) throw Api.bad("请求编号应为16至64位字母、数字、下划线或短横线");
+    db.one("SELECT id FROM agents WHERE id=:id FOR UPDATE", Map.of("id", actor.id()));
+    var existing =
+        db.rows(
+            "SELECT * FROM credit_repayments WHERE agent_id=:agent AND request_key=:key FOR UPDATE",
+            Map.of("agent", actor.id(), "key", requestKey));
+    if (!existing.isEmpty()) {
+      var row = new HashMap<>(existing.getFirst());
+      if (amount(row, "amount").compareTo(value) != 0
+          || !payment.status().equals(row.get("request_status"))
+          || !Objects.equals(payment.note(), row.get("request_note")))
+        throw Api.conflict("请求编号已用于另一笔还款，请重新确认");
+      row.put("replayed", true);
+      return row;
+    }
+    // Keep retries of a previously completed legacy debit from creating a second repayment.
+    if (db.count(
+            "SELECT COUNT(*) FROM wallet_logs l JOIN wallets w ON w.id=l.wallet_id WHERE"
+                + " w.agent_id=:agent AND l.request_key=:key",
+            Map.of("agent", actor.id(), "key", requestKey))
+        > 0) throw Api.conflict("该请求已在历史还款中处理，请刷新记录");
     var wallet =
         db.one(
             "SELECT * FROM wallets WHERE agent_id=:agent FOR UPDATE", Map.of("agent", actor.id()));
-    if (requestKey != null) {
-      var existing =
-          db.rows(
-              "SELECT id,amount,balance_after,credit_used_after FROM wallet_logs WHERE"
-                  + " wallet_id=:wallet AND request_key=:key",
-              Map.of("wallet", wallet.get("id"), "key", requestKey));
-      if (!existing.isEmpty()) {
-        var log = existing.getFirst();
-        if (amount(log, "amount").negate().compareTo(value) != 0
-            || log.get("credit_used_after") == null) throw Api.conflict("请求编号已用于另一笔操作，请重新确认");
-        return Map.of(
-            "log_id",
-            log.get("id"),
-            "balance",
-            log.get("balance_after"),
-            "credit_used",
-            log.get("credit_used_after"),
-            "credit_limit",
-            wallet.get("credit_limit"),
-            "replayed",
-            true);
-      }
+    if (amount(wallet, "credit_used").compareTo(value) < 0) throw Api.conflict("还款金额超过历史已用信用额度");
+    var data = new HashMap<String, Object>();
+    data.put("agent_id", actor.id());
+    data.put("amount", value);
+    data.put("request_key", requestKey);
+    data.put("request_status", payment.status());
+    data.put("request_note", payment.note());
+    long id = db.insert("credit_repayments", data);
+    applyRepayment(actor, id, value, payment, wallet, false);
+    var result =
+        new HashMap<>(db.one("SELECT * FROM credit_repayments WHERE id=:id", Map.of("id", id)));
+    result.put("replayed", false);
+    return result;
+  }
+
+  @Transactional
+  public Map<String, Object> confirmRepayment(Actor actor, long id, Map<String, Object> body) {
+    policy.requireFinance(actor);
+    Values.only(body, Set.of("payment_status", "payment_note"));
+    var payment = PaymentConfirmation.parse(body);
+    var repayment =
+        db.one(
+            "SELECT * FROM credit_repayments WHERE id=:id AND agent_id=:agent FOR UPDATE",
+            Map.of("id", id, "agent", actor.id()));
+    var wallet =
+        db.one(
+            "SELECT * FROM wallets WHERE agent_id=:agent FOR UPDATE", Map.of("agent", actor.id()));
+    applyRepayment(
+        actor,
+        id,
+        amount(repayment, "amount"),
+        payment,
+        wallet,
+        "paid".equals(repayment.get("payment_status")));
+    return db.one("SELECT * FROM credit_repayments WHERE id=:id", Map.of("id", id));
+  }
+
+  private void applyRepayment(
+      Actor actor,
+      long id,
+      BigDecimal value,
+      PaymentConfirmation payment,
+      Map<String, Object> wallet,
+      boolean alreadyPaid) {
+    if (alreadyPaid && !payment.paid()) throw Api.conflict("已确认的历史信用还款不能撤回，请保留原记录并联系财务更正");
+    if (payment.paid() && !alreadyPaid) {
+      var used = amount(wallet, "credit_used");
+      if (used.compareTo(value) < 0) throw Api.conflict("还款金额超过当前历史欠款，请重新核对");
+      db.update(
+          "UPDATE wallets SET credit_used=credit_used-:amount,updated_at=NOW(6) WHERE id=:id",
+          Map.of("amount", value, "id", wallet.get("id")));
+      var log = new HashMap<String, Object>();
+      log.put("wallet_id", wallet.get("id"));
+      log.put("amount", BigDecimal.ZERO);
+      log.put("balance_before", amount(wallet, "balance"));
+      log.put("balance_after", amount(wallet, "balance"));
+      log.put("credit_used_before", used);
+      log.put("credit_used_after", used.subtract(value));
+      log.put("log_type", "credit_repay");
+      log.put("ref_id", id);
+      log.put("remark", "线下还款人工确认 ¥" + value + "；钱包余额不扣款");
+      db.insert("wallet_logs", log);
     }
-    if (Values.id(wallet, "status") != 1) throw Api.conflict("钱包已冻结");
-    var before = amount(wallet, "balance");
-    var used = amount(wallet, "credit_used");
-    if (used.compareTo(value) < 0) throw Api.conflict("还款金额超过已用信用额度");
-    if (before.subtract(amount(wallet, "frozen_amount")).compareTo(value) < 0)
-      throw Api.conflict("可用余额不足，冻结资金不可用于还款");
-    var after = before.subtract(value);
-    var usedAfter = used.subtract(value);
-    db.update(
-        "UPDATE wallets SET balance=:balance,credit_used=:used,updated_at=NOW(6) WHERE id=:id",
-        Map.of("balance", after, "used", usedAfter, "id", wallet.get("id")));
-    var entry = new HashMap<String, Object>();
-    entry.put("wallet_id", wallet.get("id"));
-    entry.put("amount", value.negate());
-    entry.put("balance_before", before);
-    entry.put("balance_after", after);
-    entry.put("credit_used_before", used);
-    entry.put("credit_used_after", usedAfter);
-    entry.put("log_type", "credit_repay");
-    entry.put("request_key", requestKey);
-    entry.put("remark", "信用额度还款: ¥" + value.toPlainString());
-    long log = db.insert("wallet_logs", entry);
-    audit.record(actor, "repay", "wallet_logs", log);
-    return Map.of(
-        "log_id",
-        log,
-        "balance",
-        after,
-        "credit_used",
-        usedAfter,
-        "credit_limit",
-        wallet.get("credit_limit"),
-        "replayed",
-        false);
+    payment.save(db, audit, actor, "credit_repayments", id, value);
   }
 
   public Map<String, Object> recharges(
       Actor actor, int page, int size, String status, String tradeNo) {
+    return recharges(actor,page,size,status,tradeNo,Map.of());
+  }
+
+  public Map<String,Object> recharges(Actor actor,int page,int size,String status,String tradeNo,Map<String,String> filters) {
     var args = new HashMap<String, Object>();
-    String from = "FROM recharge_orders r WHERE 1=1";
+    String from = "FROM recharge_orders r LEFT JOIN agents a ON a.id=r.agent_id WHERE 1=1";
     if (actor.admin()) actor.require("recharge-orders", "view");
     else {
       policy.requireFinance(actor);
@@ -180,16 +216,27 @@ public class FinanceService {
       from += " AND r.trade_no LIKE :trade";
       args.put("trade", "%" + tradeNo + "%");
     }
-    return db.paginate(from, "r.*", "r.id DESC", args, page, size);
+    var f = new ListFilters(filters,args);
+    f.equal("agent_id","r.agent_id").equal("amount_type","r.amount_type").equal("payment_status","r.payment_status").dates("from_date","to_date","r.created_at");
+    return db.paginate(from+f, "r.*,a.name agent_name", "r.id DESC", args, page, size);
   }
 
   @Transactional
   public Map<String, Object> submit(Actor actor, Map<String, Object> body) {
     policy.requireFinance(actor);
-    Values.only(body, Set.of("amount_type", "amount", "voucher_url", "promised_time"));
+    Values.only(
+        body,
+        Set.of(
+            "amount_type",
+            "amount",
+            "voucher_url",
+            "promised_time",
+            "payment_status",
+            "payment_note"));
     var amount = Values.money(body.get("amount"), "amount", false);
+    var payment = PaymentConfirmation.parse(body);
     String type = Values.text(body, "amount_type", 20, true);
-    if (!Set.of("bank_transfer", "alipay", "wechat").contains(type)) throw Api.bad("充值方式不正确");
+    if (!Set.of("bank_transfer", "alipay", "wechat").contains(type)) throw Api.bad("付款方式不正确");
     String tradeNo =
         "CZ"
             + LocalDateTime.now(ZoneId.of("Asia/Shanghai"))
@@ -213,67 +260,64 @@ public class FinanceService {
       }
     }
     long id = db.insert("recharge_orders", data);
+    payment.save(db, audit, actor, "recharge_orders", id, amount);
     audit.record(actor, "submit", "recharge_orders", id);
-    return db.one(
-        "SELECT id,trade_no,amount,amount_type,status,created_at FROM recharge_orders WHERE id=:id",
-        Map.of("id", id));
+    return db.one("SELECT * FROM recharge_orders WHERE id=:id", Map.of("id", id));
+  }
+
+  public List<Map<String, Object>> paymentHistory(Actor actor, String resource, long id) {
+    String table =
+        switch (resource) {
+          case "recharge-orders" -> "recharge_orders";
+          case "monthly-bills" -> "monthly_bills";
+          default -> throw Api.bad("不支持的支付记录类型");
+        };
+    if (actor.admin()) actor.require(resource, "view");
+    else policy.requireFinance(actor);
+    db.one(
+        "SELECT id FROM " + table + " WHERE id=:id" + (actor.admin() ? "" : " AND agent_id=:agent"),
+        Map.of("id", id, "agent", actor.id()));
+    return db.rows(
+        "SELECT * FROM payment_confirmations WHERE target_type=:type AND target_id=:id ORDER BY id"
+            + " DESC",
+        Map.of("type", table, "id", id));
+  }
+
+  @Transactional
+  public Map<String, Object> confirmRecharge(Actor actor, long id, Map<String, Object> body) {
+    policy.requireFinance(actor);
+    Values.only(body, Set.of("payment_status", "payment_note"));
+    var payment = PaymentConfirmation.parse(body);
+    var order =
+        db.one(
+            "SELECT * FROM recharge_orders WHERE id=:id AND agent_id=:agent FOR UPDATE",
+            Map.of("id", id, "agent", actor.id()));
+    if ("rejected".equals(order.get("status"))) throw Api.conflict("该付款登记已被驳回，请重新登记");
+    payment.save(db, audit, actor, "recharge_orders", id, amount(order, "amount"));
+    return db.one("SELECT * FROM recharge_orders WHERE id=:id", Map.of("id", id));
+  }
+
+  @Transactional
+  public Map<String, Object> approve(Actor actor, long id, Map<String, Object> body) {
+    actor.require("recharge-orders", "operate");
+    Values.only(body, Set.of("payment_status", "payment_note"));
+    var payment = PaymentConfirmation.parse(body);
+    var order = db.one("SELECT * FROM recharge_orders WHERE id=:id FOR UPDATE", Map.of("id", id));
+    if (!Set.of("pending", "approved").contains(Objects.toString(order.get("status"))))
+      throw Api.conflict("该收款登记已被驳回");
+    db.update(
+        "UPDATE recharge_orders SET"
+            + " status='approved',approver_id=:actor,approved_at=COALESCE(approved_at,NOW(6)),updated_at=NOW(6)"
+            + " WHERE id=:id",
+        Map.of("actor", actor.id(), "id", id));
+    payment.save(db, audit, actor, "recharge_orders", id, amount(order, "amount"));
+    audit.record(actor, "approve", "recharge_orders", id);
+    return db.one("SELECT * FROM recharge_orders WHERE id=:id", Map.of("id", id));
   }
 
   @Transactional
   public Map<String, Object> approve(Actor actor, long id) {
-    actor.require("recharge-orders", "operate");
-    // Order first, then wallet: every approval uses the same locking order.
-    var order = db.one("SELECT * FROM recharge_orders WHERE id=:id FOR UPDATE", Map.of("id", id));
-    if (!"pending".equals(order.get("status"))) throw Api.conflict("该充值申请已经处理，请刷新列表");
-    long agent = Values.id(order, "agent_id");
-    db.one(
-        "SELECT id FROM agents WHERE id=:id AND deleted_at IS NULL AND status=1",
-        Map.of("id", agent));
-    db.update(
-        "INSERT INTO wallets (agent_id) VALUES (:agent) ON DUPLICATE KEY UPDATE"
-            + " agent_id=VALUES(agent_id)",
-        Map.of("agent", agent));
-    var wallet =
-        db.one("SELECT * FROM wallets WHERE agent_id=:agent FOR UPDATE", Map.of("agent", agent));
-    if (Values.id(wallet, "status") != 1) throw Api.conflict("钱包已冻结");
-    var value = amount(order, "amount");
-    if (value.signum() <= 0) throw Api.conflict("充值金额不正确");
-    var before = amount(wallet, "balance");
-    if (db.update(
-            "UPDATE recharge_orders SET"
-                + " status='approved',approver_id=:actor,approved_at=NOW(6),updated_at=NOW(6) WHERE"
-                + " id=:id AND status='pending'",
-            Map.of("id", id, "actor", actor.id()))
-        != 1) throw Api.conflict("充值申请已被其他人处理");
-    db.update(
-        "UPDATE wallets SET"
-            + " balance=balance+:amount,total_recharged=COALESCE(total_recharged,0)+:amount,updated_at=NOW(6)"
-            + " WHERE id=:id",
-        Map.of("amount", value, "id", wallet.get("id")));
-    var after =
-        amount(
-            db.one("SELECT balance FROM wallets WHERE id=:id", Map.of("id", wallet.get("id"))),
-            "balance");
-    db.insert(
-        "wallet_logs",
-        Map.of(
-            "wallet_id",
-            wallet.get("id"),
-            "amount",
-            value,
-            "balance_before",
-            before,
-            "balance_after",
-            after,
-            "log_type",
-            "recharge",
-            "ref_id",
-            id,
-            "remark",
-            "充值审批通过: " + order.get("trade_no")));
-    audit.record(actor, "approve", "recharge_orders", id);
-    return Map.of(
-        "id", id, "trade_no", order.get("trade_no"), "status", "approved", "balance", after);
+    return approve(actor, id, Map.of("payment_status", "unpaid"));
   }
 
   @Transactional
@@ -292,95 +336,47 @@ public class FinanceService {
   }
 
   @Transactional
-  public Map<String, Object> payBill(Actor actor, long id) {
-    policy.requireFinance(actor);
-    var bill =
-        db.one(
-            "SELECT * FROM monthly_bills WHERE id=:id AND agent_id=:agent FOR UPDATE",
-            Map.of("id", id, "agent", actor.id()));
-    if (!Set.of("已出", "欠费").contains(Objects.toString(bill.get("bill_status"), ""))
-        || !"待支付".equals(bill.get("payment_status"))
-        || "prepaid".equals(bill.get("bill_type"))) throw Api.conflict("该账单当前不可支付");
-    var value = amount(bill, "total_amount");
-    if (value.signum() <= 0) throw Api.conflict("账单金额为0，无需支付");
-    var wallet =
-        db.one(
-            "SELECT * FROM wallets WHERE agent_id=:agent FOR UPDATE", Map.of("agent", actor.id()));
-    if (Values.id(wallet, "status") != 1) throw Api.conflict("钱包已冻结");
-    var before = amount(wallet, "balance");
-    var frozen = amount(wallet, "frozen_amount");
-    var cardFee = amount(bill, "postpaid_card_fee");
-    if (cardFee.compareTo(frozen) > 0) throw Api.conflict("账单卡板费与冻结金额不一致，请联系管理员核对");
-    // An unrelated bill must never release the locks owned by newly delivered orders.
-    var protectedFees =
-        amount(
-            db.one(
-                "SELECT COALESCE(SUM(postpaid_card_reserved),0) fees FROM purchase_orders"
-                    + " WHERE agent_id=:agent AND postpaid_card_reserved>0"
-                    + " AND (card_fee_bill_id IS NULL OR card_fee_bill_id<>:bill)",
-                Map.of("agent", actor.id(), "bill", id)),
-            "fees");
-    if (cardFee.compareTo(frozen.subtract(protectedFees)) > 0)
-      throw Api.conflict("该账单尚未关联对应订单卡板费，不能释放其他订单冻结资金");
-    var available = before.subtract(frozen.subtract(cardFee)).max(BigDecimal.ZERO);
-    var fromBalance = available.min(value);
-    var fromCredit = value.subtract(fromBalance);
-    if (amount(wallet, "credit_limit").subtract(amount(wallet, "credit_used")).compareTo(fromCredit)
-        < 0) throw new Api.Failure(409, 4001, "可用余额与信用额度不足");
-    if (db.update(
-            "UPDATE monthly_bills SET"
-                + " payment_status='已支付',bill_status='已出',pay_time=:time,updated_at=NOW(6) WHERE"
-                + " id=:id AND payment_status='待支付'",
-            Map.of("id", id, "time", Instant.now().getEpochSecond()))
-        != 1) throw Api.conflict("该账单已支付");
-    db.update(
-        "UPDATE wallets SET"
-            + " balance=balance-:balance,credit_used=credit_used+:credit,frozen_amount=frozen_amount-:cardFee,updated_at=NOW(6)"
-            + " WHERE id=:id",
-        Map.of(
-            "id",
-            wallet.get("id"),
-            "balance",
-            fromBalance,
-            "credit",
-            fromCredit,
-            "cardFee",
-            cardFee));
-    if (cardFee.signum() > 0)
-      db.update(
-          "UPDATE purchase_orders p SET"
-              + " p.card_fee_deducted=1,p.settled_amount=p.settled_amount+p.postpaid_card_reserved,"
-              + " p.postpaid_card_reserved=0,p.settlement_status='postpaid_card_settled',p.updated_at=NOW(6)"
-              + " WHERE p.agent_id=:agent AND p.card_fee_bill_id=:bill AND p.status='已完成' AND"
-              + " p.card_fee_deducted=0 AND EXISTS(SELECT 1 FROM order_items i WHERE"
-              + " i.order_id=p.id AND i.billing_mode='after_pay')",
-          Map.of("agent", actor.id(), "bill", id));
-    db.insert(
-        "wallet_logs",
-        Map.of(
-            "wallet_id",
-            wallet.get("id"),
-            "amount",
-            value.negate(),
-            "balance_before",
-            before,
-            "balance_after",
-            before.subtract(fromBalance),
-            "log_type",
-            "bill_payment",
-            "ref_id",
-            id,
-            "remark",
-            "月账单支付 " + bill.get("bill_month") + "，余额 " + fromBalance + "，信用 " + fromCredit));
-    audit.record(actor, "pay", "monthly_bills", id);
+  public Map<String, Object> payBill(Actor actor, long id, Map<String, Object> body) {
+    if (actor.admin()) {
+      actor.require("monthly-bills", "view");
+      actor.require("monthly-bills", "operate");
+    } else policy.requireFinance(actor);
+    Values.only(body, Set.of("payment_status", "payment_note"));
+    var payment = PaymentConfirmation.parse(body);
+    var args = Map.of("id", id, "agent", actor.id());
+    String own = actor.admin() ? "" : " AND agent_id=:agent";
+    var summary = db.one("SELECT * FROM monthly_bills WHERE id=:id" + own, args);
+    // Match order payment updates' lock order to prevent deadlocks with receipt confirmation.
+    Map<String, Object> order = null;
+    if ("prepaid".equals(summary.get("bill_type")) && summary.get("purchase_order_id") != null)
+      order =
+          db.one(
+              "SELECT * FROM purchase_orders WHERE id=:id FOR UPDATE",
+              Map.of("id", summary.get("purchase_order_id")));
+    var bill = db.one("SELECT * FROM monthly_bills WHERE id=:id" + own + " FOR UPDATE", args);
+    if (!Set.of("已出", "欠费").contains(Objects.toString(bill.get("bill_status"))))
+      throw Api.conflict("账单尚未出账，请先核对账单金额");
+    if (order != null && !Objects.equals(order.get("agent_id"), bill.get("agent_id")))
+      throw Api.conflict("订单与账单客户不一致，请先核对");
+    if (order != null) payment.order(db, audit, actor, order);
+    else {
+      payment.save(db, audit, actor, "monthly_bills", id, amount(bill, "total_amount"));
+      db.update("UPDATE monthly_bills SET pay_time=:time WHERE id=:id", payment.nullableTime(id));
+    }
+    audit.record(actor, "manual_payment", "monthly_bills", id);
     return Map.of(
         "bill_id",
         id,
         "payment_status",
-        "已支付",
+        payment.paid() ? "已支付" : "待支付",
         "deduct_balance",
-        fromBalance,
+        BigDecimal.ZERO,
         "deduct_credit",
-        fromCredit);
+        BigDecimal.ZERO);
+  }
+
+  @Transactional
+  public Map<String, Object> payBill(Actor actor, long id) {
+    return payBill(actor, id, Map.of("payment_status", "unpaid"));
   }
 }

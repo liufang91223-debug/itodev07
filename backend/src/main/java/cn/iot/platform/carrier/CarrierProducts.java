@@ -12,7 +12,7 @@ public class CarrierProducts {
   private final Db db;
   private final Audit audit;
   public CarrierProducts(Db db, Audit audit) { this.db = db; this.audit = audit; }
-  private static final String PRODUCT_COLUMNS = "p.id,p.name,p.tags,p.share_type,p.billing_mode,p.billing_rule,p.capacity,p.service_cycle_type,p.service_cycle_value,p.status,p.created_at,p.updated_at";
+  private static final String PRODUCT_COLUMNS = "p.id,p.name,p.tags,p.share_type,p.billing_mode,p.billing_rule,p.capacity,p.service_cycle_type,p.service_cycle_value,p.status,p.created_at,p.updated_at,(SELECT COUNT(DISTINCT c.id) FROM sim_card_inventories i JOIN cards c ON c.id=i.card_id WHERE i.carrier_product_id=p.id AND c.deleted_at IS NULL AND c.status NOT IN ('cancelled','已销卡') AND COALESCE(c.carrier_card_status,'')<>'已销卡') card_count";
   private static final String BINDING_COLUMNS = "b.id,b.id binding_id,b.carrier_product_id product_id,b.seq,b.operator_product_id,b.traffic_attribute,b.suspend_fee,b.status,b.created_at,b.updated_at,p.name,p.tags,p.share_type,p.billing_mode,p.billing_rule,p.capacity,p.service_cycle_type,p.service_cycle_value,p.status product_status";
   private static final String BINDINGS = "FROM carrier_account_product_bindings b JOIN carrier_products p ON p.id=b.carrier_product_id WHERE b.carrier_account_id=:account";
 
@@ -66,7 +66,7 @@ public class CarrierProducts {
     String from=selected.from();
     if(body.containsKey("ids") && !(body.get("ids") instanceof List<?> list && list.isEmpty())) { var ids=ids(body.get("ids")); from+=" AND p.id IN (:ids)"; selected.args().put("ids",ids); }
     // Never silently truncate an export to the first list page.
-    var rows=db.rows("SELECT "+PRODUCT_COLUMNS+",(SELECT COUNT(DISTINCT c.id) FROM sim_card_inventories i JOIN cards c ON c.id=i.card_id WHERE i.carrier_product_id=p.id AND c.deleted_at IS NULL AND c.status NOT IN ('cancelled','已销卡') AND COALESCE(c.carrier_card_status,'')<>'已销卡') card_count "+from+" ORDER BY p.id LIMIT 5001",selected.args());
+    var rows=db.rows("SELECT "+PRODUCT_COLUMNS+" "+from+" ORDER BY p.id LIMIT 5001",selected.args());
     if(rows.size()>5000) throw Api.bad("单次导出最多5000条，请缩小筛选范围");
     try(var workbook=new org.apache.poi.xssf.usermodel.XSSFWorkbook(); var out=new java.io.ByteArrayOutputStream()) {
       var sheet=workbook.createSheet("通用套餐");

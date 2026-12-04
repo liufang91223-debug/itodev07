@@ -305,7 +305,7 @@ const ring = computed(() => {
           }}</strong
           ><span>新的业务订单会显示在这里</span>
         </div>
-        <div v-else class="table-wrap">
+        <div v-else class="list-table table-wrap">
           <table>
             <thead>
               <tr>

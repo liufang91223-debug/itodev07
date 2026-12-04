@@ -185,7 +185,7 @@ test("批次状态筛选、完整详情和备注保存，不把批次删除当�
     exact: true,
   });
   await expect(detail).toContainText("CMIOT");
-  await expect(detail).toContainText("关联库存数量");
+  await expect(detail).toContainText("关联卡片总数（含已出库）");
   await expect(detail.locator(".status-badge")).toHaveText("成功");
   await expect(detail.locator(".status-badge")).toHaveClass(/positive/);
   await expect(
@@ -198,7 +198,8 @@ test("批次状态筛选、完整详情和备注保存，不把批次删除当�
   await expect(detail.getByRole("status")).toContainText("批次备注已保存");
   expect(writes).toEqual([{ remarks: "核对后的备注" }]);
   await detail
-    .getByRole("button", { name: "查看本批次库存卡", exact: true })
+    .getByRole("button", { name: "查看本批次收发记录", exact: true })
     .click();
   await expect(page).toHaveURL(/batch_id=4/);
+  await expect(page).toHaveURL(/scope=history/);
 });

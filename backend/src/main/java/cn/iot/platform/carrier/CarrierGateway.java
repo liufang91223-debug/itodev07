@@ -85,7 +85,36 @@ public class CarrierGateway {
     return Api.ok(Map.of("iccid",iccid,"reading",result.reading(),"errors",result.errors(),"synced",false));
   }
   public record Reading(Map<String,Object> reading,Map<String,String> errors,Set<String> completed,boolean retryable,boolean synced) {}
+  static boolean poolSyncSupported(Map<String,Object> row){return third(row)?YixiClient.CODE.equals(row.get("api_adapter")):"运营商API".equals(row.get("account_type")) && Set.of("CMCC","CMTE").contains(Objects.toString(row.get("external_api_handler"),""));}
+  void requirePoolSync(long id){var row=account(id);if(!poolSyncSupported(row))throw Api.conflict("该账户外部分类尚未接入流量池同步");credentials(row);}
+  private Reading syncPools(long id,CarrierContracts.Context context,Runnable guard){
+    var row=account(id);requirePoolSync(id);
+    List<Map<String,Object>> pools;
+    Map<String,String> errors;
+    boolean retry;
+    Object remote;
+    if(third(row)){
+      var response=suppliers.query(credentials(row),row,"pools",null,"",Map.of(),context);check(response);
+      pools=CarrierPoolReadings.yixi(response.result());errors=Map.of();retry=false;remote=response.result();
+    } else {
+      var result=new CarrierDirectPools((key,params)->raw(id,key,params,context),()->tx.executeWithoutResult(s->guard.run())).fetch(text(row,"external_api_handler"));
+      pools=result.rows();errors=result.errors();retry=result.retryable();remote=pools;
+    }
+    var result=tx.execute(s->{
+      guard.run();
+      db.one("SELECT id FROM carrier_accounts WHERE id=:id FOR UPDATE",Map.of("id",id));
+      var current=account(id);
+      if(!Objects.equals(row.get("external_api_category"),current.get("external_api_category"))||!Objects.equals(row.get("external_api_handler"),current.get("external_api_handler")))throw Api.conflict("账户外部分类已变更，请重新同步");
+      var counts=new LinkedHashMap<>(CarrierPoolReadings.save(db,current,pools));
+      counts.put("missing",pools.stream().filter(p->"missing".equals(p.get("remote_sync_state"))).count());
+      counts.put("partial",pools.stream().filter(p->"partial".equals(p.get("remote_sync_state"))).count());
+      snapshot(id,"","supplier_pools",remote);
+      return counts;
+    });
+    return new Reading(result,errors,Set.of("pool_sync"),retry,true);
+  }
   Reading queryOne(Actor actor,long id,String iccid,String mode,Map<String,Object> params,boolean sync,CarrierContracts.Context context,Set<String> completed,Runnable guard){
+    if(mode.equals("pool_sync"))return syncPools(id,context,guard);
     var row=account(id);if(mode.equals("token")&&!tokenSupported(row))throw Api.bad("该账户协议不支持移动 Token 维护");var a=credentials(row);var reading=new LinkedHashMap<String,Object>();var errors=new LinkedHashMap<String,String>();var done=new HashSet<>(completed);boolean retry=false,saved=false;
     String msisdn=db.rows("SELECT c.msisdn FROM cards c WHERE c.iccid=:iccid AND c.deleted_at IS NULL AND EXISTS(SELECT 1 FROM sim_card_inventories i WHERE i.card_id=c.id AND i.carrier_account_id=:account)",Map.of("iccid",iccid,"account",id)).stream().findFirst().map(r->text(r,"msisdn")).orElse("");
     for(String op:effectiveOperations(row,mode)){
@@ -136,6 +165,7 @@ public class CarrierGateway {
     return new Reading(reading,errors,done,retry,saved);
   }
   List<String> operations(String mode){
+    if(mode.equals("pool_sync"))return List.of(mode);
     if(mode.equals("token"))return List.of("token");
     if(mode.startsWith("endpoint:")){var s=CarrierEndpointCatalog.require(mode.substring(9));if(!s.readOnly())throw Api.bad("写操作不能加入查询任务");return List.of(mode);}
     return switch(mode){case "info","fill_info"->List.of("identity","basic");case "details"->List.of("identity","basic","status","usage","package");case "both"->List.of("status","usage");case "status","usage","package","group","apn","pcc","communication","frozen","monthly","daily"->List.of(mode);default->throw Api.bad("未知查询类型");};

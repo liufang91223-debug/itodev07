@@ -91,7 +91,9 @@ const fields = [
   ["total_count", "入库总数"],
   ["success_count", "成功数量"],
   ["fail_count", "失败数量"],
-  ["inventory_count", "关联库存数量"],
+  ["inventory_count", "关联卡片总数（含已出库）"],
+  ["in_stock_count", "当前在库"],
+  ["outbound_count", "累计出库"],
   ["status", "批次状态"],
   ["operator", "入库人"],
   ["created_at", "创建时间"],
@@ -157,7 +159,7 @@ function value(key: string) {
             :disabled="busy"
             @click="emit('cards', row)"
           >
-            查看本批次库存卡</button
+            查看本批次收发记录</button
           ><button
             v-if="
               session.can('sim-card-inventories', 'delete') &&

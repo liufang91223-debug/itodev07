@@ -11,6 +11,7 @@ async function fixture(page: Page, operate = true) {
     reserved_amount: 0,
     settled_amount: 0,
     settlement_status: "unconfirmed",
+    payment_status: "unpaid",
     delivery_method: "自提",
     items: [],
     projects: [],
@@ -93,8 +94,10 @@ async function fixture(page: Page, operate = true) {
       order.total_amount = order.total_quantity * 12;
       order.projects = [];
     } else if (path.endsWith("/confirm-funds")) {
-      order.settlement_status = "reserved";
-      order.reserved_amount = order.total_amount;
+      order.settlement_status = "manual";
+      order.payment_status = body.payment_status;
+      order.payment_note = body.payment_note;
+      order.reserved_amount = 0;
     } else if (path.endsWith("/init-project"))
       order.projects = [
         {
@@ -129,7 +132,7 @@ async function fixture(page: Page, operate = true) {
         failDelivery = false;
         await route.fulfill({
           status: 409,
-          json: { code: 4090, message: "钱包冻结金额不符，交付已回滚" },
+          json: { code: 4090, message: "所选库存状态变更，交付已回滚" },
         });
         return;
       }
@@ -154,8 +157,8 @@ async function fixture(page: Page, operate = true) {
         });
       else {
         order.status = "已完成";
-        order.settlement_status = "settled";
-        order.settled_amount = 24;
+        order.settlement_status = "manual";
+        order.settled_amount = 0;
         order.reserved_amount = 0;
       }
     } else if (path.endsWith("/logistics")) {
@@ -212,9 +215,11 @@ test("管理端商品维护、审批、两批交付与物流贯通，失败重�
   await dialog.getByRole("combobox", { name: /^客户套餐/ }).selectOption("11");
   await dialog.getByLabel("数量", { exact: true }).fill("2");
   await dialog.getByRole("button", { name: "保存明细并重算" }).click();
-  await main.getByRole("button", { name: "确认结算", exact: true }).click();
-  await page.getByRole("button", { name: "确认结算并锁定资金" }).click();
-  await expect(main).toContainText("订单金额已锁定");
+  await main
+    .getByRole("button", { name: "确认金额及支付状态", exact: true })
+    .click();
+  await page.getByRole("button", { name: "确认并继续" }).click();
+  await expect(main).toContainText("人工确认，不占用金额");
   await main.getByRole("button", { name: "生成订单项目" }).click();
   await main.getByRole("button", { name: "配置 / 审批" }).click();
   dialog = page.getByRole("dialog", { name: "项目配置与审批", exact: true });
@@ -254,7 +259,10 @@ test("管理端商品维护、审批、两批交付与物流贯通，失败重�
     .fill("89860000000000000002\n89860000000000000002");
   await dialog.getByRole("button", { name: "确认交付本批" }).click();
   await expect(main).toContainText("已完成");
-  await expect(main).toContainText("已结算 ¥24.00");
+  await expect(main).toContainText("未支付");
+  expect(
+    writes.find((w) => w.path.endsWith("/confirm-funds"))?.body.payment_status,
+  ).toBe("unpaid");
   await expect(
     main.getByRole("button", { name: "添加商品", exact: true }),
   ).toHaveCount(0);

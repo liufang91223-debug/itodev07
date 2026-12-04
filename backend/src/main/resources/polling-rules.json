@@ -288,5 +288,21 @@
     "continuous": true,
     "deprecated": false,
     "status": 0
+  },
+  {
+    "rule_key": "carrier_pool_sync",
+    "rule_name": "运营商流量池同步",
+    "rule_value": "1",
+    "unit": "小时",
+    "description": "平台共用：每小时指定分钟同步已启用账户的流量池。移动组合群组、余量、月用量和成员查询，电信群组与用量，上海伊息 getPoolList。未支持的分类跳过。开始时间填写00至59；保存并启用后执行，可在流量池页面查看任务。",
+    "sort_order": 18,
+    "start_time": "05",
+    "units": [
+      "小时"
+    ],
+    "global_rule": true,
+    "continuous": false,
+    "deprecated": false,
+    "status": 0
   }
 ]

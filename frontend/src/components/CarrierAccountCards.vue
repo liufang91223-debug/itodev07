@@ -83,7 +83,7 @@ const stateName = (value: string) =>
 <template>
   <div v-if="error" class="alert error" role="alert">{{ error }}</div>
   <form
-    class="form-actions"
+    class="list-filters"
     @submit.prevent="
       page = 1;
       load();
@@ -124,7 +124,7 @@ const stateName = (value: string) =>
     </button>
   </form>
   <p v-if="loading" role="status">正在加载卡片…</p>
-  <div class="table-scroll">
+  <div class="list-table table-scroll">
     <table>
       <thead>
         <tr>

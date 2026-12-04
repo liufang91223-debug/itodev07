@@ -48,9 +48,10 @@ public class PollingRules {
   private Map<String, Object> snapshot(long accountId) {
     var account =
         db.one(
-            "SELECT id,name,carrier_type,api_enabled,auth_method,account_type,api_adapter FROM carrier_accounts WHERE"
+            "SELECT id,name,carrier_type,api_enabled,auth_method,account_type,api_adapter,external_api_category FROM carrier_accounts WHERE"
                 + " id=:id",
             Map.of("id", accountId));
+    try { account = new ExternalApiCategories(db,audit).resolve(account); } catch (Api.Failure ignored) { /* Invalid categories remain visible, without execution capability. */ }
     var existing = new HashMap<String, Map<String, Object>>();
     for (var row :
         db.rows(
@@ -64,7 +65,7 @@ public class PollingRules {
         db.rows(
             "SELECT r.* FROM api_call_rules r JOIN carrier_accounts c ON c.id=r.carrier_account_id"
                 + " WHERE r.rule_key IN"
-                + " ('monthly_usage_collect','daily_usage_collect','carrier_frozen_check','postpaid_bill_generate')"
+                + " ('monthly_usage_collect','daily_usage_collect','carrier_frozen_check','postpaid_bill_generate','carrier_pool_sync')"
                 + " ORDER BY r.updated_at,r.id",
             Map.of())) {
       var definition = byKey.get(row.get("rule_key"));
@@ -168,16 +169,17 @@ public class PollingRules {
     long status = Values.integer(rule.get("status"), "status", 0, 1);
     String time = Values.text(rule, "start_time", 16, false);
     time = time == null ? "" : time;
-    boolean needsTime = number != 0 && Set.of("天", "月", "周").contains(unit);
+    boolean pool = "carrier_pool_sync".equals(rule.get("rule_key"));
+    boolean needsTime = number != 0 && (pool || Set.of("天", "月", "周").contains(unit));
     String pattern =
-        switch (unit) {
+        pool ? "[0-5][0-9]" : switch (unit) {
           case "天" -> CLOCK;
           case "月" -> "(?:0?[1-9]|[12]\\d|3[01])-" + CLOCK;
           case "周" -> "[1-7]-" + CLOCK;
           default -> "";
         };
     if ((!time.isBlank() && !time.matches(pattern)) || needsTime && time.isBlank())
-      throw Api.bad("开始时间格式不正确：天为HH:mm，月为日-HH:mm，周为星期-HH:mm");
+      throw Api.bad("开始时间格式不正确：流量池为分钟00至59，天为HH:mm，月为日-HH:mm，周为星期-HH:mm");
     rule.put("rule_value", String.valueOf(number));
     rule.put("unit", unit);
     rule.put("start_time", time);

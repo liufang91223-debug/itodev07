@@ -23,7 +23,16 @@ public class Resources {
               "base-products",
               new Spec(
                   "base_products",
-                  "r.id,r.name,r.carrier_type,r.traffic_property,r.user_business_type,r.service_cycle,r.billing_mode,r.billing_rule,r.sharing_type,r.package_capacity,r.capacity_unit,r.status,r.product_category,r.remark,r.created_at,r.updated_at",
+                  "r.id,r.name,r.carrier_type,r.traffic_property,r.user_business_type,r.service_cycle,r.billing_mode,r.billing_rule,r.sharing_type,r.package_capacity,r.capacity_unit,r.status,r.product_category,r.remark,r.additional_function,r.is_has_voice_function,r.is_allow_retail,r.created_at,r.updated_at,(SELECT"
+                      + " COUNT(DISTINCT ap.agent_id) FROM agent_products ap JOIN agents ca ON"
+                      + " ca.id=ap.agent_id AND ca.deleted_at IS NULL WHERE"
+                      + " ap.base_product_id=r.id) customer_count,(SELECT COUNT(*) FROM cards c"
+                      + " WHERE c.base_product_id=r.id AND c.deleted_at IS NULL) card_count,(SELECT"
+                      + " f.distributor_price FROM base_product_favorable_prices f WHERE"
+                      + " f.base_product_id=r.id ORDER BY f.effective_at,f.id LIMIT 1)"
+                      + " standard_price,(SELECT f.floor_price FROM base_product_favorable_prices f"
+                      + " WHERE f.base_product_id=r.id ORDER BY f.effective_at,f.id LIMIT 1)"
+                      + " floor_price",
                   "r.name",
                   false,
                   Map.of(),
@@ -63,7 +72,8 @@ public class Resources {
                       + " COUNT(*) FROM suppliers s WHERE s.contracting_party_id=r.id)"
                       + " supplier_ref,(SELECT COUNT(*) FROM carrier_accounts c JOIN suppliers s ON"
                       + " s.id=c.supplier_id WHERE s.contracting_party_id=r.id)"
-                      + " carrier_account_ref,r.created_at,r.updated_at",
+                      + " carrier_account_ref,(SELECT COUNT(*) FROM agents a WHERE a.deleted_at IS"
+                      + " NULL AND a.signing_entity=r.name) customer_ref,r.created_at,r.updated_at",
                   "r.name",
                   false,
                   Map.of(
@@ -84,8 +94,12 @@ public class Resources {
               "carrier-accounts",
               new Spec(
                   "carrier_accounts",
-                  "r.id,r.name,r.supplier_id,(SELECT s.name FROM suppliers s WHERE s.id=r.supplier_id) supplier_name,r.external_api_category,(SELECT d.name FROM external_api_categories d WHERE d.code=r.external_api_category) external_api_category_name,r.carrier_type,r.province_city,r.contact_person,r.contact_email,r.contact_phone,r.sms_enabled,r.api_enabled,r.account_type,r.platform_account,r.status,r.created_at,r.updated_at",
-                  "CONCAT_WS(' ',r.name,r.external_api_category,(SELECT d.name FROM external_api_categories d WHERE d.code=r.external_api_category))",
+                  "r.id,r.name,r.supplier_id,(SELECT s.name FROM suppliers s WHERE"
+                      + " s.id=r.supplier_id) supplier_name,r.external_api_category,(SELECT d.name"
+                      + " FROM external_api_categories d WHERE d.code=r.external_api_category)"
+                      + " external_api_category_name,r.carrier_type,r.province_city,r.contact_person,r.contact_email,r.contact_phone,r.sms_enabled,r.api_enabled,r.account_type,r.platform_account,r.status,r.created_at,r.updated_at",
+                  "CONCAT_WS(' ',r.name,r.external_api_category,(SELECT d.name FROM"
+                      + " external_api_categories d WHERE d.code=r.external_api_category))",
                   false,
                   Map.of(),
                   Set.of())),
@@ -93,7 +107,8 @@ public class Resources {
               "orders",
               new Spec(
                   "purchase_orders",
-                  "r.id,r.order_no,r.agent_id,r.status,r.total_quantity,r.total_amount,r.delivery_method,r.express_company,r.tracking_no,r.return_reason,r.remarks,r.created_at,r.updated_at",
+                  "r.id,r.order_no,r.agent_id,a.name agent_name,bp.name"
+                      + " sales_person_name,r.project_no,r.status,r.total_quantity,r.total_amount,r.payment_status,r.payment_note,r.payment_confirmed_by,r.payment_confirmed_at,r.delivery_method,r.express_company,r.tracking_no,r.return_reason,r.remarks,r.created_at,r.updated_at",
                   "r.order_no",
                   true,
                   Map.of(),
@@ -102,7 +117,8 @@ public class Resources {
               "monthly-bills",
               new Spec(
                   "monthly_bills",
-                  "r.id,r.agent_id,r.bill_month,r.bill_type,r.bill_status,r.payment_status,r.auto_deduct,r.purchase_amount,r.renewal_amount,r.postpaid_package_fee,r.postpaid_function_fee,r.postpaid_excess_fee,r.postpaid_card_fee,r.postpaid_suspend_fee,r.total_amount,r.pay_time,r.created_at,r.updated_at",
+                  "r.id,r.agent_id,a.name"
+                      + " agent_name,r.overdue_months,r.bill_month,r.bill_type,r.bill_status,r.payment_status,r.payment_note,r.payment_confirmed_by,r.payment_confirmed_at,r.auto_deduct,r.purchase_amount,r.renewal_amount,r.postpaid_package_fee,r.postpaid_function_fee,r.postpaid_excess_fee,r.postpaid_card_fee,r.postpaid_suspend_fee,r.total_amount,r.pay_time,r.created_at,r.updated_at",
                   "r.bill_month",
                   true,
                   Map.of(),
@@ -128,21 +144,15 @@ public class Resources {
                   Set.of())),
           Map.entry(
               "async-tasks",
-              new Spec(
-                  "async_tasks",
-                  "r.id,r.task_type,r.status,r.progress,r.total,r.completed_count,r.fail_count,r.result_message,r.started_at,r.finished_at,r.parent_task_id,r.step_name,r.created_at,r.updated_at",
-                  "r.task_type",
-                  false,
-                  Map.of(),
-                  Set.of())),
+              new Spec(TaskRecords.TABLE, "r.*", "r.task_type", false, Map.of(), Set.of())),
           Map.entry(
               "announcements",
               new Spec(
                   "announcements",
-                  "r.id,r.title,r.content,r.status,r.creator,r.published_at,r.created_at,r.updated_at",
-                  "r.title",
+                  "r.id,r.title,r.content,r.type,r.priority,r.status,r.creator,r.published_at,r.created_at,r.updated_at",
+                  "CONCAT_WS(' ',r.title,r.creator)",
                   true,
-                  Map.of("title", 200, "content", 100000, "status", 10),
+                  Map.of("title", 200, "content", 100000, "status", 10, "type", 30, "priority", 20),
                   Set.of("title", "content"))),
           Map.entry(
               "card-types",
@@ -157,10 +167,12 @@ public class Resources {
               "business-persons",
               new Spec(
                   "business_persons",
-                  "r.id,r.name,r.phone,r.email,r.payee,r.bank_type,r.bank_account,r.remarks,r.status,r.created_at,r.updated_at",
+                  "r.id,r.name,r.department,r.phone,r.email,r.payee,r.bank_type,r.bank_account,r.remarks,r.status,r.created_at,r.updated_at",
                   "r.name",
                   false,
                   Map.of(
+                      "department",
+                      100,
                       "name",
                       100,
                       "phone",
@@ -181,9 +193,19 @@ public class Resources {
           Map.entry(
               "audit-events",
               new Spec(
-                  "audit_events",
-                  "r.id,r.actor_id,r.actor_type,r.action,r.target_type,r.target_id,r.created_at",
-                  "r.action",
+                  "(SELECT CONCAT('event:',e.id) id,'业务事件'"
+                      + " source,e.actor_id,e.actor_type,COALESCE(u.name,a.name) actor_name,ro.name"
+                      + " role_name,e.action,e.target_type,CAST(e.target_id AS CHAR CHARACTER SET"
+                      + " utf8mb4) COLLATE utf8mb4_0900_as_cs target_id,NULL success,NULL"
+                      + " result_summary,NULL duration_ms,NULL status_code,NULL"
+                      + " request_id,e.created_at FROM audit_events e LEFT JOIN admin_users u ON"
+                      + " e.actor_type='admin' AND u.id=e.actor_id LEFT JOIN roles ro ON"
+                      + " ro.id=u.role_id LEFT JOIN agents a ON e.actor_type='client' AND"
+                      + " a.id=e.actor_id UNION ALL SELECT"
+                      + " CONCAT('request:',l.id),'请求日志',l.admin_user_id,'admin',l.admin_name,l.role_name,l.action_name,l.module,l.target,l.success,l.result_summary,l.duration_ms,l.status_code,l.request_id,l.created_at"
+                      + " FROM admin_operation_logs l)",
+                  "r.*",
+                  "CONCAT_WS(' ',r.actor_name,r.action,r.target_type,r.target_id,r.result_summary)",
                   false,
                   Map.of(),
                   Set.of())));
@@ -220,13 +242,24 @@ public class Resources {
   private record Query(String from, Map<String, Object> args) {}
 
   private Query query(Actor actor, String resource, String keyword, String status) {
+    return query(actor, resource, keyword, status, Map.of());
+  }
+
+  private Query query(
+      Actor actor, String resource, String keyword, String status, Map<String, String> filters) {
     var spec = spec(resource);
     String from = "FROM " + spec.table() + " r";
     var args = new HashMap<String, Object>();
+    if (Set.of("orders", "monthly-bills").contains(resource))
+      from += " LEFT JOIN agents a ON a.id=r.agent_id";
+    if (resource.equals("orders"))
+      from += " LEFT JOIN business_persons bp ON bp.id=r.sales_person_id";
     if (resource.equals("wallet-logs")) from += " JOIN wallets w ON w.id=r.wallet_id";
     if (resource.equals("wallets"))
       from += " JOIN agents a ON a.id=r.agent_id AND a.deleted_at IS NULL";
     from += " WHERE 1=1";
+    if (resource.equals("async-tasks") && !actor.allowed("carrier-accounts", "view"))
+      from += " AND r.source<>'carrier'";
     if (!actor.admin()) {
       if (resource.equals("announcements")) from += " AND r.status='已发布'";
       else {
@@ -247,14 +280,84 @@ public class Resources {
           " AND r." + (resource.equals("monthly-bills") ? "payment_status" : "status") + "=:status";
       args.put("status", status);
     }
-    return new Query(from, args);
+    var f = new ListFilters(filters, args);
+    f.dates("from_date", "to_date", "r.created_at");
+    switch (resource) {
+      case "base-products" -> {
+        for (String key :
+            List.of(
+                "carrier_type",
+                "user_business_type",
+                "billing_mode",
+                "billing_rule",
+                "is_allow_retail",
+                "traffic_property",
+                "product_category")) f.equal(key, "r." + key);
+      }
+      case "orders" -> {
+        f.equal("agent_id", "r.agent_id")
+            .like("agent_name", "a.name")
+            .equal("delivery_method", "r.delivery_method")
+            .like("order_no", "r.order_no")
+            .like("tracking_no", "r.tracking_no")
+            .like("project_no", "r.project_no")
+            .like("sales_person", "bp.name")
+            .equal("payment_status", "r.payment_status");
+      }
+      case "monthly-bills" ->
+          f.equal("agent_id", "r.agent_id")
+              .like("agent_name", "a.name")
+              .equal("bill_month", "r.bill_month")
+              .equal("bill_type", "r.bill_type")
+              .equal("bill_status", "r.bill_status");
+      case "wallets" -> f.equal("agent_id", "r.agent_id").like("agent_name", "a.name");
+      case "wallet-logs" -> f.equal("log_type", "r.log_type");
+      case "announcements" -> f.equal("type", "r.type").equal("priority", "r.priority");
+      case "carrier-accounts" ->
+          f.equal("supplier_id", "r.supplier_id")
+              .like("supplier_name", "(SELECT s.name FROM suppliers s WHERE s.id=r.supplier_id)")
+              .equal("carrier_type", "r.carrier_type")
+              .equal("account_type", "r.account_type")
+              .equal("status", "r.status");
+      case "business-persons" -> f.like("department", "r.department");
+      case "async-tasks" -> f.equal("task_type", "r.task_type");
+      case "audit-events" ->
+          f.equal("actor_type", "r.actor_type")
+              .equal("actor_id", "r.actor_id")
+              .like("target_type", "r.target_type")
+              .like("actor_name", "r.actor_name")
+              .like("role_name", "r.role_name")
+              .equal("success", "r.success")
+              .like("action", "r.action");
+      default -> {}
+    }
+    return new Query(from + f, args);
   }
 
   public Map<String, Object> list(
       Actor actor, String resource, int page, int size, String keyword, String status) {
+    return list(actor, resource, page, size, keyword, status, Map.of());
+  }
+
+  public Map<String, Object> list(
+      Actor actor,
+      String resource,
+      int page,
+      int size,
+      String keyword,
+      String status,
+      Map<String, String> filters) {
     access(actor, resource, "view");
-    var q = query(actor, resource, keyword, status);
-    return db.paginate(q.from(), spec(resource).columns(), "r.id DESC", q.args(), page, size);
+    var q = query(actor, resource, keyword, status, filters);
+    return db.paginate(
+        q.from(),
+        spec(resource).columns(),
+        resource.equals("async-tasks") || resource.equals("audit-events")
+            ? "r.created_at DESC,r.id DESC"
+            : "r.id DESC",
+        q.args(),
+        page,
+        size);
   }
 
   public Map<String, Object> supplierFormOptions(Actor actor) {
@@ -277,9 +380,14 @@ public class Resources {
 
   public List<Map<String, Object>> export(
       Actor actor, String resource, String keyword, String status) {
+    return export(actor, resource, keyword, status, Map.of());
+  }
+
+  public List<Map<String, Object>> export(
+      Actor actor, String resource, String keyword, String status, Map<String, String> filters) {
     actor.require(resource, "export");
     access(actor, resource, "view");
-    var q = query(actor, resource, keyword, status);
+    var q = query(actor, resource, keyword, status, filters);
     if (db.count("SELECT COUNT(*) " + q.from(), q.args()) > 100000)
       throw Api.bad("单次最多导出10万条，请缩小筛选范围");
     return db.rows(
@@ -338,6 +446,10 @@ public class Resources {
         && data.containsKey("status")
         && !Set.of("草稿", "已发布", "已下架").contains(Objects.toString(data.get("status"), "")))
       throw Api.bad("公告状态不正确");
+    if (spec.table().equals("announcements")
+        && data.containsKey("priority")
+        && !Set.of("普通", "重要", "紧急").contains(Objects.toString(data.get("priority"), "")))
+      throw Api.bad("公告优先级不正确");
     return data;
   }
 

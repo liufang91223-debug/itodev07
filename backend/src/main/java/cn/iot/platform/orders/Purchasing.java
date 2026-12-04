@@ -1,5 +1,6 @@
 package cn.iot.platform.orders;
 
+import cn.iot.platform.billing.PaymentConfirmation;
 import cn.iot.platform.common.*;
 import cn.iot.platform.identity.*;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -37,7 +38,7 @@ public class Purchasing {
           "工业级贴片卡", List.of("5mm*6mm", "2mm*2mm"),
           "车规级贴片卡", List.of("5mm*6mm", "2mm*2mm"));
   private static final String ORDER_COLUMNS =
-      "id,order_no,agent_id,status,return_reason,returned_at,delivery_method,express_company,tracking_no,auto_deduct,total_quantity,total_amount,reserved_amount,settlement_status,settled_amount,settled_at,postpaid_card_reserved,projects,project_no,project_status,delivery_address_id,receiver_name,receiver_phone,delivery_address,logistics_remarks,remarks,created_at,updated_at";
+      "id,order_no,agent_id,status,return_reason,returned_at,delivery_method,express_company,tracking_no,auto_deduct,total_quantity,total_amount,payment_status,payment_note,payment_confirmed_by,payment_confirmed_at,reserved_amount,settlement_status,settled_amount,settled_at,postpaid_card_reserved,projects,project_no,project_status,delivery_address_id,receiver_name,receiver_phone,delivery_address,logistics_remarks,remarks,created_at,updated_at";
 
   public Purchasing(Db db, ClientPolicy policy, Audit audit, ObjectMapper json) {
     this.db = db;
@@ -424,7 +425,13 @@ public class Purchasing {
     Values.only(
         body,
         Set.of(
-            "delivery_address_id", "remark", "delivery_method", "auto_deduct", "idempotency_key"));
+            "delivery_address_id",
+            "remark",
+            "delivery_method",
+            "auto_deduct",
+            "idempotency_key",
+            "payment_status",
+            "payment_note"));
     String key = Values.text(body, "idempotency_key", 64, true);
     if (!key.matches("[a-zA-Z0-9_-]{16,64}")) throw Api.bad("结算请求编号需为16至64位字母、数字、下划线或短横线");
     String delivery = Values.text(body, "delivery_method", 100, false);
@@ -436,12 +443,15 @@ public class Purchasing {
             ? null
             : Values.integer(
                 body.get("delivery_address_id"), "delivery_address_id", 1, Long.MAX_VALUE);
-    long auto = Values.integer(body.getOrDefault("auto_deduct", 1), "auto_deduct", 0, 1);
+    var payment = PaymentConfirmation.parse(body);
+    long auto = 0;
     var request = new TreeMap<String, Object>();
     request.put("delivery_method", delivery);
     request.put("delivery_address_id", address);
     request.put("remark", remark);
     request.put("auto_deduct", auto);
+    request.put("payment_status", payment.status());
+    request.put("payment_note", payment.note());
     String hash = fingerprint(request);
     var existing =
         db.rows(
@@ -491,8 +501,8 @@ public class Purchasing {
     order.put("remarks", remark);
     order.put("idempotency_key", key);
     order.put("checkout_request_hash", hash);
-    order.put("reserved_amount", postpaid ? BigDecimal.ZERO : total);
-    order.put("settlement_status", postpaid ? "postpaid_pending" : "reserved");
+    order.put("reserved_amount", BigDecimal.ZERO);
+    order.put("settlement_status", "manual");
     long orderId = db.insert("purchase_orders", order);
     for (int i = 0; i < lines.size(); i++) {
       var line = lines.get(i);
@@ -534,28 +544,46 @@ public class Purchasing {
     db.update(
         "UPDATE purchase_orders SET projects=:projects WHERE id=:id",
         Map.of("projects", write(groups), "id", orderId));
-    if (!postpaid && total.signum() > 0) {
-      var wallet =
-          db.one(
-              "SELECT * FROM wallets WHERE agent_id=:agent FOR UPDATE",
-              Map.of("agent", actor.id()));
-      if (Values.id(wallet, "status") != 1) throw Api.conflict("钱包已冻结，无法锁定订单金额");
-      BigDecimal available =
-          amount(wallet, "balance")
-              .add(amount(wallet, "credit_limit"))
-              .subtract(amount(wallet, "credit_used"))
-              .subtract(amount(wallet, "frozen_amount"));
-      if (available.compareTo(total) < 0) throw Api.conflict("可用余额不足，无法锁定订单金额");
-      db.update(
-          "UPDATE wallets SET frozen_amount=frozen_amount+:amount,updated_at=NOW(6) WHERE id=:id",
-          Map.of("id", wallet.get("id"), "amount", total));
-      ledger(wallet, total, "order_lock", orderId, "采购订单锁定：" + orderNo);
-    }
+    payment.order(
+        db,
+        audit,
+        actor,
+        db.one("SELECT * FROM purchase_orders WHERE id=:id", Map.of("id", orderId)));
     db.update("DELETE FROM shopping_cart_items WHERE agent_id=:agent", Map.of("agent", actor.id()));
     audit.record(actor, "checkout", "purchase_orders", orderId);
     var result = new HashMap<>(detail(actor, orderId));
     result.put("idempotent", false);
     return result;
+  }
+
+  @Transactional
+  public Map<String, Object> confirmPayment(Actor actor, long id, Map<String, Object> body) {
+    if (actor.admin()) {
+      actor.require("orders", "view");
+      actor.require("orders", "operate");
+    } else {
+      policy.requireFinance(actor);
+    }
+    Values.only(body, Set.of("payment_status", "payment_note"));
+    var payment = PaymentConfirmation.parse(body);
+    var order =
+        db.one(
+            "SELECT * FROM purchase_orders WHERE id=:id"
+                + (actor.admin() ? "" : " AND agent_id=:agent")
+                + " FOR UPDATE",
+            Map.of("id", id, "agent", actor.id()));
+    payment.order(db, audit, actor, order);
+    return detail(actor, id);
+  }
+
+  public Object paymentHistory(Actor actor, long id) {
+    if (!actor.admin()) policy.requireFinance(actor);
+    detail(actor, id); // Ownership and view permission are mandatory for history, too.
+    return db.rows(
+        "SELECT id,amount,payment_status,payment_note,actor_name,actor_type,created_at FROM"
+            + " payment_confirmations WHERE target_type='purchase_orders' AND target_id=:id ORDER"
+            + " BY id DESC",
+        Map.of("id", id));
   }
 
   private record Quote(
@@ -660,27 +688,6 @@ public class Purchasing {
         quote.postpaid());
   }
 
-  private void ledger(
-      Map<String, Object> wallet, BigDecimal value, String type, long order, String remark) {
-    db.insert(
-        "wallet_logs",
-        Map.of(
-            "wallet_id",
-            wallet.get("id"),
-            "amount",
-            value,
-            "balance_before",
-            amount(wallet, "balance"),
-            "balance_after",
-            amount(wallet, "balance"),
-            "log_type",
-            type,
-            "ref_id",
-            order,
-            "remark",
-            remark));
-  }
-
   public Map<String, Object> detail(Actor actor, long id) {
     if (actor.admin()) actor.require("orders", "view");
     else policy.account(actor);
@@ -738,35 +745,7 @@ public class Purchasing {
       }
     if (db.count("SELECT COUNT(*) FROM allocation_records WHERE order_id=:id", Map.of("id", id))
         > 0) throw Api.conflict("订单存在划拨记录，不能整单关闭");
-    BigDecimal reserved;
-    if (order.get("reserved_amount") == null) {
-      boolean postpaid =
-          db.count(
-                  "SELECT COUNT(*) FROM order_items WHERE order_id=:id AND"
-                      + " billing_mode='after_pay'",
-                  Map.of("id", id))
-              > 0;
-      if (!postpaid && amount(order, "total_amount").signum() > 0)
-        throw Api.conflict("历史订单锁定金额尚未核对，请先完成资金迁移对账");
-      reserved = BigDecimal.ZERO;
-    } else reserved = amount(order, "reserved_amount");
-    if (reserved.signum() > 0) {
-      var wallet =
-          db.one(
-              "SELECT * FROM wallets WHERE agent_id=:agent FOR UPDATE",
-              Map.of("agent", order.get("agent_id")));
-      if (amount(wallet, "frozen_amount").compareTo(reserved) < 0)
-        throw Api.conflict("订单冻结资金不足，关闭已回滚，请核对钱包流水");
-      db.update(
-          "UPDATE wallets SET frozen_amount=frozen_amount-:amount,updated_at=NOW(6) WHERE id=:id",
-          Map.of("amount", reserved, "id", wallet.get("id")));
-      ledger(
-          wallet,
-          reserved,
-          "order_unlock",
-          id,
-          "采购订单" + ("cancel".equals(action) ? "取消" : "退回") + "解锁：" + order.get("order_no"));
-    }
+    BigDecimal reserved = BigDecimal.ZERO;
     var args = new HashMap<String, Object>();
     args.put("id", id);
     args.put("status", target);

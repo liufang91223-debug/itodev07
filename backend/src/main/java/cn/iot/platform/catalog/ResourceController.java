@@ -21,8 +21,8 @@ public class ResourceController {
       @RequestParam(defaultValue = "1") int page,
       @RequestParam(defaultValue = "20") int size,
       @RequestParam(required = false) String keyword,
-      @RequestParam(required = false) String status) {
-    return service.list(Actor.current(), resource, page, size, keyword, status);
+      @RequestParam(required = false) String status, @RequestParam Map<String,String> filters) {
+    return service.list(Actor.current(), resource, page, size, keyword, status, filters);
   }
 
   @GetMapping("/{id:[0-9]+}")
@@ -53,8 +53,8 @@ public class ResourceController {
   ResponseEntity<String> export(
       @PathVariable String resource,
       @RequestParam(required = false) String keyword,
-      @RequestParam(required = false) String status) {
-    var rows = service.export(Actor.current(), resource, keyword, status);
+      @RequestParam(required = false) String status, @RequestParam Map<String,String> filters) {
+    var rows = service.export(Actor.current(), resource, keyword, status, filters);
     var out = new StringBuilder("\uFEFF");
     if (!rows.isEmpty()) {
       var keys = new ArrayList<>(rows.getFirst().keySet());

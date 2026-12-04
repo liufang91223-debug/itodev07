@@ -43,18 +43,22 @@ test("采购订单选择客户创建手工记录，禁止通用编辑与删除",
   await page.goto("/admin/orders");
   await page.getByRole("button", { name: "新增", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "新增采购订单" });
-  await expect(dialog).toContainText("不冻结钱包资金");
+  await expect(dialog).toContainText("未支付先下单");
   const customer = dialog.getByRole("combobox", { name: /^客户/ });
   await expect(customer.locator("option")).toHaveCount(27);
   await customer.selectOption({ label: "测试客户26" });
   await dialog.getByLabel(/^总张数/).fill("2");
   await dialog.getByLabel(/^总金额/).fill("12.34");
+  await dialog
+    .getByLabel("是否已支付 *", { exact: true })
+    .selectOption("unpaid");
   await dialog.getByRole("button", { name: "确认保存" }).click();
   await expect(dialog).not.toBeVisible();
   expect(saved).toMatchObject({
     agent_id: 26,
     total_quantity: 2,
     total_amount: 12.34,
+    payment_status: "unpaid",
     delivery_method: "自提",
   });
   for (const key of ["status", "reserved_amount", "auto_deduct"])
@@ -357,6 +361,11 @@ test("按供应商账户套餐入库、查看批次，并预览和写入运营�
     .getByRole("button", { name: "RK-TEST", exact: true })
     .click();
   await expect(page).toHaveURL(/batch_id=4/);
+  await expect(page).toHaveURL(/scope=history/);
+  await expect(
+    page.getByRole("button", { name: "运营商详情", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("link", { name: "当前库存", exact: true }).click();
   await page.getByRole("button", { name: "运营商详情", exact: true }).click();
   const details = page.getByRole("dialog", {
     name: "接口调试与任务 · 移动查询账户",

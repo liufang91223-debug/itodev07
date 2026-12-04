@@ -1,0 +1,4 @@
+ALTER TABLE announcements
+  ADD COLUMN type VARCHAR(30) NOT NULL DEFAULT '通知',
+  ADD COLUMN priority VARCHAR(20) NOT NULL DEFAULT '普通';
+ALTER TABLE business_persons ADD COLUMN department VARCHAR(100) NULL;

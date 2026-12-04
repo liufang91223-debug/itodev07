@@ -131,3 +131,76 @@ test("库存列表展示完整入库和运营商字段，手机号与 IMSI 分�
     table.getByRole("button", { name: "入库详情" }).first(),
   ).toBeVisible();
 });
+
+test("当前库存与收发历史切换，并按批次保留已交付记录", async ({ page }) => {
+  const queries: URL[] = [];
+  await page.addInitScript(() => {
+    sessionStorage.setItem("iot_token", "inventory-history-fixture");
+    sessionStorage.setItem("iot_area", "admin");
+  });
+  await page.route("**/api/v1/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/auth/me")) {
+      return route.fulfill({
+        json: {
+          code: 0,
+          data: { user: { role_code: "SUPER_ADMIN" }, permissions: {} },
+        },
+      });
+    }
+    if (url.pathname.endsWith("/sim-card-inventories")) {
+      queries.push(url);
+      const history = url.searchParams.get("scope") === "history";
+      return route.fulfill({
+        json: {
+          code: 0,
+          total: history ? 1 : 0,
+          items: history
+            ? [
+                {
+                  id: 7,
+                  iccid: "89860000000000000007",
+                  status: "已分配",
+                  outbound_batch_no: "ALLOC-59-HISTORY",
+                  order_no: "ORDER-59",
+                  customer_name: "历史收货客户",
+                  outbound_time: "2026-12-03T18:27:19",
+                  delivery_method: "自提",
+                },
+              ]
+            : [],
+        },
+      });
+    }
+    return route.fulfill({ json: { code: 0, data: [] } });
+  });
+  await page.goto("/admin/sim-card-inventories?batch_id=114");
+  await expect
+    .poll(() => queries.at(-1)?.searchParams.get("scope"))
+    .toBe("stock");
+  const table = page.locator(".data-panel table");
+  await expect(table.getByText("89860000000000000007")).toHaveCount(0);
+  await page.getByRole("link", { name: "收发历史", exact: true }).click();
+  await expect
+    .poll(() => queries.at(-1)?.searchParams.get("scope"))
+    .toBe("history");
+  expect(queries.at(-1)?.searchParams.get("batch_id")).toBe("114");
+  await expect(table.getByText("89860000000000000007")).toBeAttached();
+  await expect(table.getByText("已分配", { exact: true })).toBeAttached();
+  await expect(table.getByText("ORDER-59", { exact: true })).toBeAttached();
+  await expect(table.getByText("历史收货客户", { exact: true })).toBeAttached();
+  await expect(table.getByRole("checkbox")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: /手动获取供应商信息/ }),
+  ).toHaveCount(0);
+  await page.getByRole("link", { name: "清除批次筛选", exact: true }).click();
+  await expect
+    .poll(() => queries.at(-1)?.searchParams.get("batch_id"))
+    .toBeNull();
+  expect(queries.at(-1)?.searchParams.get("scope")).toBe("history");
+  await page.getByRole("link", { name: "当前库存", exact: true }).click();
+  await expect
+    .poll(() => queries.at(-1)?.searchParams.get("scope"))
+    .toBe("stock");
+  await expect(table.getByText("ORDER-59", { exact: true })).toHaveCount(0);
+});

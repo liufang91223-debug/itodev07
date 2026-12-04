@@ -691,5 +691,13 @@
     "constraints": "一次一个 msisdn、多个 APN 模板",
     "response": "执行结果",
     "notes": "⚠️ 名字叫批量，批的是「一张卡的多个 APN 模板」，不是多张卡；CM031/CM034/CM046/CM047 同理"
+  },
+  {
+    "carrier": "电信",
+    "code": "UQ003",
+    "name": "群组流量查询",
+    "path": "/api/v3/getGroupDataUsage",
+    "parameters": "groupId",
+    "constraints": "返回 dataAmount，单位 MB；不返回群组容量"
   }
 ]

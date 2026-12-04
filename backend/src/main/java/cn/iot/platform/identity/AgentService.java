@@ -17,7 +17,9 @@ public class AgentService {
           + " WHEN NULLIF(a.login_password,'') IS NULL THEN 0 ELSE 1 END"
           + " has_credentials,a.contact_person,a.email,a.sales_person,a.manager_id,(SELECT b.name"
           + " FROM business_persons b WHERE b.id=a.manager_id)"
-          + " manager_name,a.legal_representative,a.business_license_no,a.registered_address,a.registered_capital,a.signing_entity,a.finance_id,a.service_hotline,a.postpaid_permission,a.overage_exempt,a.created_at,a.updated_at,COALESCE(w.balance,0)"
+          + " manager_name,a.legal_representative,a.business_license_no,a.registered_address,a.registered_capital,a.signing_entity,a.finance_id,a.service_hotline,a.postpaid_permission,a.overage_exempt,(SELECT"
+          + " COUNT(*) FROM agent_vpdn_groups vg WHERE vg.agent_id=a.id)"
+          + " vpdn_group_count,a.enterprise_count,a.created_at,a.updated_at,COALESCE(w.balance,0)"
           + " balance,COALESCE(w.credit_limit,0) credit_limit,COALESCE(w.credit_used,0)"
           + " credit_used,COALESCE(w.frozen_amount,0) frozen_amount,p.name parent_name,(SELECT"
           + " COUNT(*) FROM cards c WHERE c.agent_id=a.id AND c.deleted_at IS NULL) card_count";
@@ -68,6 +70,17 @@ public class AgentService {
 
   public Map<String, Object> list(
       Actor actor, int page, int size, String keyword, Integer status, Integer level) {
+    return list(actor, page, size, keyword, status, level, Map.of());
+  }
+
+  public Map<String, Object> list(
+      Actor actor,
+      int page,
+      int size,
+      String keyword,
+      Integer status,
+      Integer level,
+      Map<String, String> filters) {
     actor.require("agents", "view");
     var args = new HashMap<String, Object>();
     String from =
@@ -88,7 +101,20 @@ public class AgentService {
       from += " AND a.agent_level=:level";
       args.put("level", level);
     }
-    return db.paginate(from, COLUMNS, "a.id DESC", args, page, size);
+    var f = new ListFilters(filters, args);
+    f.equal("agent_id", "a.id")
+        .equal("parent_id", "a.parent_id")
+        .like("agent_name", "a.name")
+        .like("parent_name", "p.name")
+        .like("city", "a.city")
+        .like("contact_person", "a.contact_person")
+        .like("email", "a.email")
+        .like("sales_person", "a.sales_person")
+        .like("signing_entity", "a.signing_entity")
+        .like("login_account", "a.login_account")
+        .equal("postpaid_permission", "a.postpaid_permission")
+        .dates("from_date", "to_date", "a.created_at");
+    return db.paginate(from + f, COLUMNS, "a.id DESC", args, page, size);
   }
 
   public Map<String, Object> detail(Actor actor, long id) {
@@ -111,7 +137,10 @@ public class AgentService {
         "managers",
         db.rows("SELECT id,name FROM business_persons WHERE status=1 ORDER BY name,id", Map.of()),
         "parents",
-        db.rows("SELECT id,name,agent_level FROM agents WHERE status=1 AND deleted_at IS NULL AND agent_level IN (1,2) ORDER BY name,id", Map.of()));
+        db.rows(
+            "SELECT id,name,agent_level FROM agents WHERE status=1 AND deleted_at IS NULL AND"
+                + " agent_level IN (1,2) ORDER BY name,id",
+            Map.of()));
   }
 
   @Transactional

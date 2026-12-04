@@ -14,14 +14,28 @@ import { request, download, date, type Row } from "../api/http";
 import { useSession } from "../stores/session";
 import { resources, labels } from "../resources";
 import Modal from "../components/Modal.vue";
+import CarrierPoolSyncDialog from "../components/CarrierPoolSyncDialog.vue";
 
 const session = useSession(),
   route = useRoute();
 const module = "carrier-traffic-pools";
+const syncOpen = ref(false);
 const columns = resources[module]!.columns;
 const detailColumns = [
   ...columns,
+  { key: "remote_attempted_at", label: "最近同步尝试时间" },
+  { key: "remote_sync_error", label: "读数说明" },
+  { key: "remote_protocol", label: "同步协议" },
+  { key: "remote_pool_type", label: "上游流量池类型" },
+  { key: "card_count", label: "本地关联卡数" },
+  { key: "monthly_record_count", label: "本月用量已采集卡数" },
+  { key: "usage_month", label: "用量月份" },
+  { key: "operator_usage", label: "本地卡片运营商用量汇总" },
+  { key: "customer_usage", label: "本地卡片客户用量汇总" },
+  { key: "billing_mode", label: "计费模式" },
+  { key: "monthly_limit", label: "本月限额" },
   { key: "billing_rule", label: "计费规则" },
+  { key: "remote_external_category", label: "最近同步外部分类" },
   { key: "created_at", label: "创建时间" },
   { key: "updated_at", label: "更新时间" },
 ];
@@ -150,16 +164,48 @@ async function exportRows() {
   }
 }
 function display(row: Row, key: string) {
+  if (key === "capacity" && Number(row.remote_unlimited) === 1) return "无限制";
+  if (key === "remaining_mb" && Number(row.remote_unlimited) === 1)
+    return "无限制";
   const value = row[key];
   if (value == null || value === "") {
     if (key === "supplier_name") return `供应商 #${row.supplier_id}`;
     if (key === "carrier_account_name")
       return `运营商账户 #${row.carrier_account_id}`;
-    return "—";
+    return key === "tariff_display"
+      ? "未维护"
+      : key === "monthly_usage"
+        ? "未采集"
+        : "—";
   }
-  if (["created_at", "updated_at", "activate_time"].includes(key))
+  if (
+    [
+      "created_at",
+      "updated_at",
+      "activate_time",
+      "remote_synced_at",
+      "remote_attempted_at",
+    ].includes(key)
+  )
     return date(value);
   if (key.startsWith("oversell_ratio")) return `${Number(value)} 倍`;
+  if (["usage_rate", "month_progress"].includes(key))
+    return `${Number(value).toLocaleString("zh-CN", { maximumFractionDigits: 1 })}%`;
+  if (
+    ["capacity", "remote_usage_mb", "remaining_mb", "monthly_usage"].includes(
+      key,
+    )
+  ) {
+    const mb = Number(value);
+    const factor = mb >= 1048576 ? 1048576 : mb >= 1024 ? 1024 : 1;
+    const unit = factor === 1048576 ? "TB" : factor === 1024 ? "GB" : "MB";
+    const partial =
+      key === "monthly_usage" &&
+      row.monthly_usage_source !== "carrier" &&
+      Number(row.monthly_record_count) <
+        Number(row.member_count ?? row.card_count);
+    return `${partial ? "≥ " : ""}${(mb / factor).toLocaleString("zh-CN", { maximumFractionDigits: 2 })} ${unit}`;
+  }
   if (key === "monthly_limit") return Number(value) === 1 ? "是" : "否";
   if (
     [
@@ -169,10 +215,68 @@ function display(row: Row, key: string) {
       "flow_total",
       "flow_used",
       "customer_flow_used",
+      "remote_usage_mb",
     ].includes(key)
   )
     return Number(value).toLocaleString("zh-CN", { maximumFractionDigits: 2 });
   return labels[String(value)] || String(value);
+}
+function sourceTitle(row: Row, key: string) {
+  if (key === "member_count")
+    return row.member_count_source === "carrier"
+      ? "上游接口返回的成员卡数"
+      : "上游未返回卡数，显示本地关联卡数";
+  if (key === "remote_synced_at")
+    return row.remote_sync_error || "最近完成读数同步时间";
+  if (key === "monthly_usage" && row.monthly_usage_source === "carrier")
+    return "运营商接口返回的本月累计用量；空值表示未提供，部分失败时可能保留历史读数，详见同步说明";
+  if (key === "monthly_usage")
+    return `${row.usage_month || "本月"}本地关联卡片月用量采集汇总；已采集 ${row.monthly_record_count || 0} 张，本地关联 ${row.card_count || 0} 张，上游成员 ${row.remote_card_count ?? "未返回"} 张。未全量采集时仅为已知下限，不代表完整上游月用量。`;
+  if (key === "tariff_display")
+    return row.tariff_name
+      ? `手工维护：${row.tariff_name}`
+      : row.remote_tariff_name
+        ? `运营商返回：${row.remote_tariff_name}`
+        : `关联运营商产品：${row.tariff_display || "暂无；可编辑维护资费名称"}`;
+  if (key === "month_progress")
+    return "按北京时间当月已到天数 / 当月总天数计算";
+  return display(row, key);
+}
+function barWidth(value: unknown) {
+  return `${Math.max(0, Math.min(100, Number(value) || 0))}%`;
+}
+const editRow = ref<Row | null>(null),
+  saving = ref(false),
+  editError = ref("");
+function openEdit(row: Row) {
+  editError.value = "";
+  editRow.value = {
+    id: row.id,
+    name: row.name,
+    capacity: row.capacity,
+    tariff_name: row.tariff_name || "",
+    oversell_ratio_book: row.oversell_ratio_book ?? 1,
+    oversell_ratio_pool: row.oversell_ratio_pool ?? 1,
+    status: row.status,
+  };
+}
+async function saveEdit() {
+  if (!editRow.value || saving.value) return;
+  saving.value = true;
+  editError.value = "";
+  try {
+    const { id, name, ...body } = editRow.value;
+    await request(`/${module}/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    });
+    editRow.value = null;
+    await load();
+  } catch (e) {
+    editError.value = (e as Error).message;
+  } finally {
+    saving.value = false;
+  }
 }
 
 const detail = ref<Row | null>(null),
@@ -272,14 +376,23 @@ onMounted(() => {
         <h1>运营商流量池<span class="heading-dot">.</span></h1>
         <p>查看运营商流量池、所属账户与池内卡片。</p>
       </div>
-      <button
-        v-if="accessible && session.can(module, 'export')"
-        class="button"
-        :disabled="exporting || busy || !!error"
-        @click="exportRows"
-      >
-        <Download :size="16" />{{ exporting ? "正在导出…" : "导出数据" }}
-      </button>
+      <div class="pool-buttons">
+        <button
+          v-if="accessible && session.can(module, 'edit')"
+          class="button primary"
+          @click="syncOpen = true"
+        >
+          <RefreshCw :size="16" />同步运营商流量池
+        </button>
+        <button
+          v-if="accessible && session.can(module, 'export')"
+          class="button"
+          :disabled="exporting || busy || !!error"
+          @click="exportRows"
+        >
+          <Download :size="16" />{{ exporting ? "正在导出…" : "导出数据" }}
+        </button>
+      </div>
     </div>
     <div v-if="!accessible" class="panel empty-state">
       <PackageOpen :size="36" /><strong>当前账号没有此页面的访问权限</strong
@@ -287,7 +400,7 @@ onMounted(() => {
     </div>
     <template v-else>
       <p class="pool-note">
-        流量统计来自本地已同步的池内卡片记录，不包含已删除卡片；刷新仅重新读取本地数据。
+        直连账户的本月累计用量来自运营商；其他账户使用本地月用量采集，未全量采集时以“≥”标识。已用、剩余及成员卡数可悬停查看来源，普通刷新只读取本地数据。
       </p>
       <div v-if="error" class="alert error" role="alert">{{ error }}</div>
       <div v-if="optionError" class="alert error" role="alert">
@@ -359,16 +472,25 @@ onMounted(() => {
           }}</strong
           ><span v-if="!error">可调整筛选条件后查询。</span>
         </div>
-        <div v-else class="table-wrap" :class="{ 'is-loading': busy }">
+        <div
+          v-else
+          class="list-table table-wrap pool-table"
+          :class="{ 'is-loading': busy }"
+        >
           <table aria-label="运营商流量池列表">
             <thead>
               <tr>
                 <th v-for="c in columns" :key="c.key">{{ c.label }}</th>
+                <th class="table-actions-heading">操作</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="row in rows" :key="row.id">
-                <td v-for="c in columns" :key="c.key">
+                <td
+                  v-for="c in columns"
+                  :key="c.key"
+                  :title="sourceTitle(row, c.key)"
+                >
                   <button
                     v-if="c.key === 'name'"
                     class="record-link cell-text"
@@ -377,14 +499,67 @@ onMounted(() => {
                   >
                     {{ row.name }}
                   </button>
+                  <span
+                    v-else-if="c.key === 'remote_synced_at'"
+                    class="sync-reading-time"
+                  >
+                    {{ display(row, c.key) }}
+                    <small v-if="row.remote_sync_state === 'partial'"
+                      >部分查询失败 · 含历史读数</small
+                    >
+                    <small v-else-if="row.remote_sync_state === 'missing'"
+                      >运营商部分读数未提供</small
+                    >
+                  </span>
                   <StatusBadge
                     v-else-if="isStatusField(c.key)"
                     :value="row[c.key]"
                     :label="display(row, c.key)"
                   />
+                  <div
+                    v-else-if="
+                      ['usage_rate', 'month_progress'].includes(c.key) &&
+                      row[c.key] != null
+                    "
+                    class="pool-progress"
+                    :class="{
+                      calendar: c.key === 'month_progress',
+                      warning:
+                        c.key === 'usage_rate' && Number(row[c.key]) >= 80,
+                      danger:
+                        c.key === 'usage_rate' && Number(row[c.key]) >= 100,
+                    }"
+                  >
+                    <span>{{ display(row, c.key) }}</span>
+                    <div
+                      class="progress-track"
+                      role="progressbar"
+                      :aria-label="c.label"
+                      :aria-valuenow="Number(row[c.key])"
+                      :aria-valuemax="Math.max(100, Number(row[c.key]))"
+                      aria-valuemin="0"
+                      :aria-valuetext="display(row, c.key)"
+                    >
+                      <i :style="{ width: barWidth(row[c.key]) }" />
+                    </div>
+                  </div>
                   <span v-else class="cell-text">{{
                     display(row, c.key)
                   }}</span>
+                </td>
+                <td class="table-actions">
+                  <div class="row-actions">
+                    <button class="text-button" @click="openDetail(row)">
+                      详情
+                    </button>
+                    <button
+                      v-if="session.can(module, 'edit')"
+                      class="text-button"
+                      @click="openEdit(row)"
+                    >
+                      编辑
+                    </button>
+                  </div>
                 </td>
               </tr>
             </tbody>
@@ -423,6 +598,77 @@ onMounted(() => {
         </div>
       </section>
     </template>
+    <CarrierPoolSyncDialog
+      v-if="syncOpen"
+      :account-id="account"
+      @close="syncOpen = false"
+      @changed="load"
+    />
+    <Modal
+      :open="!!editRow"
+      title="编辑运营商流量池"
+      :busy="saving"
+      @close="editRow = null"
+    >
+      <form v-if="editRow" @submit.prevent="saveEdit">
+        <p class="pool-note">
+          {{ editRow.name }}。容量以 MB
+          保存，下次上游同步会更新容量；超卖比例、资费名称和状态保留本地设置。
+        </p>
+        <div v-if="editError" class="alert error" role="alert">
+          {{ editError }}
+        </div>
+        <fieldset class="pool-edit-fields" :disabled="saving">
+          <label class="field"
+            >套餐容量(MB)<input
+              v-model="editRow.capacity"
+              type="number"
+              required
+              min="0"
+              max="9999999999.99"
+              step="0.01"
+          /></label>
+          <label class="field"
+            >资费名称<input
+              v-model="editRow.tariff_name"
+              maxlength="200"
+              placeholder="留空时显示关联运营商产品名称"
+          /></label>
+          <label class="field"
+            >账面超卖比例<input
+              v-model="editRow.oversell_ratio_book"
+              type="number"
+              required
+              min="0.01"
+              max="999.99"
+              step="0.01"
+          /></label>
+          <label class="field"
+            >入池超卖比例<input
+              v-model="editRow.oversell_ratio_pool"
+              type="number"
+              required
+              min="0.01"
+              max="999.99"
+              step="0.01"
+          /></label>
+          <label class="field"
+            >状态<select v-model="editRow.status" aria-label="状态">
+              <option>正常</option>
+              <option>已用尽</option>
+              <option>已停用</option>
+            </select></label
+          >
+          <div class="pool-buttons">
+            <button class="button primary" type="submit">
+              {{ saving ? "正在保存…" : "保存" }}</button
+            ><button class="button" type="button" @click="editRow = null">
+              取消
+            </button>
+          </div>
+        </fieldset>
+      </form>
+    </Modal>
     <Modal
       :open="detailOpen"
       title="运营商流量池详情"
@@ -449,7 +695,7 @@ onMounted(() => {
         </div>
       </dl>
       <p class="pool-note">
-        已用流量按本地池内卡片汇总，客户流量未单独记录时沿用运营商已用流量。
+        上游成员卡数与本地关联卡数分别统计。直连账户的本月累计用量来自运营商；其他账户显示本地月用量采集汇总，采集不完整时标识“≥”。资费名称依次采用手工维护、运营商返回、关联产品。部分查询失败会保留对应历史读数，请查看读数说明与最近尝试时间。电信接口未提供容量、剩余量及成员数，容量可人工维护。
       </p>
       <section aria-label="池内卡片">
         <h3>池内卡片</h3>
@@ -479,7 +725,11 @@ onMounted(() => {
         <p v-else-if="!cards.length">
           {{ cardError ? "卡片加载失败，请重试。" : "暂无匹配的池内卡片。" }}
         </p>
-        <div v-else class="table-wrap" :class="{ 'is-loading': cardBusy }">
+        <div
+          v-else
+          class="list-table table-wrap"
+          :class="{ 'is-loading': cardBusy }"
+        >
           <table aria-label="池内卡片列表">
             <thead>
               <tr>
@@ -536,6 +786,129 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.sync-reading-time small {
+  display: block;
+  color: #a15c00;
+  margin-top: 4px;
+  font-size: 12px;
+}
+.pool-edit-fields {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.pool-table {
+  --list-key-width: 148px;
+}
+.pool-table > table {
+  min-width: 2660px;
+  table-layout: fixed;
+}
+.pool-table th,
+.pool-table td {
+  width: 145px;
+  font-size: 13px;
+}
+.pool-table th:nth-child(1),
+.pool-table td:nth-child(1) {
+  width: 148px;
+  min-width: 148px;
+  max-width: 148px;
+}
+.pool-table th:nth-child(2),
+.pool-table td:nth-child(2) {
+  width: 158px;
+}
+.pool-table th:nth-child(3),
+.pool-table td:nth-child(3) {
+  width: 220px;
+}
+.pool-table th:nth-child(4),
+.pool-table td:nth-child(4) {
+  width: 190px;
+}
+.pool-table th:nth-child(11),
+.pool-table td:nth-child(11) {
+  width: 220px;
+}
+.pool-table th:nth-child(16),
+.pool-table td:nth-child(16) {
+  width: 178px;
+}
+@media (max-width: 600px) {
+  .pool-table {
+    --list-key-width: 140px;
+  }
+  .pool-table th:nth-child(1),
+  .pool-table td:nth-child(1) {
+    width: 140px;
+    min-width: 140px;
+    max-width: 140px;
+  }
+}
+.pool-table .cell-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.pool-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #14815c;
+}
+.pool-progress > span {
+  min-width: 42px;
+  font-variant-numeric: tabular-nums;
+}
+.progress-track {
+  height: 5px;
+  flex: 1;
+  min-width: 45px;
+  background: #e9eef2;
+  border-radius: 5px;
+  overflow: hidden;
+}
+.progress-track i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: currentColor;
+}
+.pool-progress.calendar {
+  color: #288ac7;
+}
+.pool-progress.warning {
+  color: #b77912;
+}
+.pool-progress.danger {
+  color: #cb4545;
+}
+@media (min-width: 1101px) {
+  .pool-table th:nth-child(2),
+  .pool-table td:nth-child(2),
+  .pool-table th:nth-child(3),
+  .pool-table td:nth-child(3) {
+    position: sticky;
+    z-index: 3;
+  }
+  .pool-table th:nth-child(2),
+  .pool-table td:nth-child(2) {
+    left: 148px;
+  }
+  .pool-table th:nth-child(3),
+  .pool-table td:nth-child(3) {
+    left: 306px;
+    box-shadow: 4px 0 6px #172b4d08;
+  }
+  .pool-table th:nth-child(2),
+  .pool-table th:nth-child(3) {
+    z-index: 5;
+  }
+}
 .pool-note {
   color: var(--text-muted, #64748b);
   line-height: 1.8;
@@ -555,7 +928,9 @@ onMounted(() => {
   min-width: 0;
 }
 .pool-filters .field {
-  flex: 1 1 160px;
+  flex: 0 1 200px;
+  width: 200px;
+  margin-bottom: 0;
   min-width: 0;
 }
 .pool-buttons {
@@ -572,6 +947,14 @@ onMounted(() => {
   flex: 1;
 }
 @media (max-width: 600px) {
+  .pool-page .page-heading {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 16px;
+  }
+  .pool-page .page-heading .pool-buttons {
+    flex-wrap: wrap;
+  }
   .pool-filters {
     padding: 16px;
   }

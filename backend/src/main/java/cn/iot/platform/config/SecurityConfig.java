@@ -20,7 +20,11 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class SecurityConfig {
   @Bean
   SecurityFilterChain security(
-      HttpSecurity http, Tokens tokens, IdentityService identities, ObjectMapper json)
+      HttpSecurity http,
+      Tokens tokens,
+      IdentityService identities,
+      ObjectMapper json,
+      RequestAudit requestAudit)
       throws Exception {
     http.csrf(c -> c.disable())
         .cors(c -> c.disable())
@@ -72,9 +76,17 @@ public class SecurityConfig {
                     return;
                   }
                 }
+                Actor requestActor = null;
+                var authentication = SecurityContextHolder.getContext().getAuthentication();
+                if (authentication != null && authentication.getPrincipal() instanceof Actor a)
+                  requestActor = a;
+                long started = System.nanoTime();
+                boolean failed = true;
                 try {
                   chain.doFilter(req, res);
+                  failed = false;
                 } finally {
+                  requestAudit.record(requestActor, req, res, started, failed);
                   SecurityContextHolder.clearContext();
                 }
               }

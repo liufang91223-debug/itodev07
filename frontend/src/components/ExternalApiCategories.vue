@@ -144,7 +144,7 @@ onMounted(async () => {
         刷新分类
       </button>
     </div>
-    <div class="table-wrap">
+    <div class="list-table table-wrap">
       <table>
         <thead>
           <tr>
@@ -273,7 +273,7 @@ onMounted(async () => {
       <p v-for="method in catalog.authentication || []" :key="method">
         {{ method }}
       </p>
-      <div v-if="catalog.endpoints.length" class="table-wrap">
+      <div v-if="catalog.endpoints.length" class="list-table table-wrap">
         <table>
           <thead>
             <tr>

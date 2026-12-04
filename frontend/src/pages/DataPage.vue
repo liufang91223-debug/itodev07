@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { filtersFor } from "../listFilters";
+import PaymentConfirmation from "../components/PaymentConfirmation.vue";
 import { isStatusField } from "../status";
 import StatusBadge from "../components/StatusBadge.vue";
 import {
@@ -21,7 +23,13 @@ import {
   X,
   LoaderCircle,
 } from "lucide-vue-next";
-import { resources, labels, type Field, type Column } from "../resources";
+import {
+  resources,
+  resourceFor,
+  labels,
+  type Field,
+  type Column,
+} from "../resources";
 import { useSession, permissionKey } from "../stores/session";
 import { request, download, money, date, type Row } from "../api/http";
 import Modal from "../components/Modal.vue";
@@ -38,12 +46,46 @@ const emit = defineEmits<{ create: []; edit: [row: Row] }>();
 const route = useRoute(),
   session = useSession();
 const key = String(route.params.resource),
-  config = resources[key]!;
-const columns = computed(() =>
-  session.actor === "client"
-    ? config.clientColumns || config.columns
-    : config.columns,
+  config = resourceFor(key, session.actor);
+const inventoryHistory = computed(
+  () => key === "sim-card-inventories" && route.query.scope === "history",
 );
+const columns = computed(() => {
+  const base =
+    session.actor === "client"
+      ? config.clientColumns || config.columns
+      : config.columns;
+  const visible = inventoryHistory.value
+    ? [
+        base.find((column) => column.key === "iccid")!,
+        base.find((column) => column.key === "status")!,
+        { key: "customer_name", label: "收货客户" },
+        { key: "order_no", label: "关联订单" },
+        { key: "batch_no", label: "入库批次" },
+        base.find((column) => column.key === "inbound_time")!,
+        { key: "outbound_batch_no", label: "出库批次" },
+        { key: "outbound_time", label: "出库时间", format: "date" as const },
+        { key: "delivery_method", label: "交付方式" },
+        { key: "express_company", label: "快递公司" },
+        { key: "tracking_no", label: "快递单号" },
+        ...base.filter(
+          (column) => !["iccid", "status", "inbound_time"].includes(column.key),
+        ),
+      ]
+    : base;
+  const primaryKeys: Record<string, string> = {
+    agents: "name",
+    "base-products": "name",
+    "agent-products": "product_name",
+    "monthly-bills": session.actor === "admin" ? "agent_name" : "bill_month",
+    "contracting-parties": "name",
+    "card-types": "name",
+    roles: "name",
+    "admin-users": "login_account",
+  };
+  const primary = visible.find((c) => c.key === primaryKeys[key]);
+  return primary ? [primary, ...visible.filter((c) => c !== primary)] : visible;
+});
 const rows = ref<Row[]>([]),
   total = ref(0),
   page = ref(1),
@@ -52,9 +94,45 @@ const rows = ref<Row[]>([]),
   busy = ref(false),
   error = ref(""),
   notice = ref("");
+const batchSupported = computed(
+  () =>
+    session.actor === "admin" &&
+    [
+      "agents",
+      "base-products",
+      "agent-products",
+      "base-carrier-products",
+    ].includes(key) &&
+    (can("edit") || can("delete")),
+);
+const hasSelection = computed(() => !!props.selectable || batchSupported.value);
+function isSelectable(row: Row) {
+  return props.selectable ? props.selectable(row) : batchSupported.value;
+}
+const batchAction = ref("");
+async function runBatch() {
+  saving.value = true;
+  formError.value = "";
+  try {
+    const result = await request(`/${key}/batch`, {
+      method: "POST",
+      body: JSON.stringify({
+        ids: selectedIds.value,
+        action: batchAction.value,
+      }),
+    });
+    batchAction.value = "";
+    notice.value = `已处理${result.data.count}条记录`;
+    await load();
+  } catch (e) {
+    formError.value = (e as Error).message;
+  } finally {
+    saving.value = false;
+  }
+}
 const selectedIds = ref<number[]>([]);
 const selectableRows = computed(() =>
-  rows.value.filter((row) => props.selectable?.(row)),
+  rows.value.filter((row) => isSelectable(row)),
 );
 const selectedRows = computed(() =>
   selectableRows.value.filter((row) =>
@@ -94,6 +172,63 @@ onBeforeUnmount(() => {
   loadVersion++;
 });
 const pages = computed(() => Math.max(1, Math.ceil(total.value / size.value)));
+const listFilters = ref(
+  filtersFor(key, session.actor).map((f) => ({
+    ...f,
+    options: config.fields?.find((x) => x.key === f.key)?.options || f.options,
+  })),
+);
+const filterValues = ref<Record<string, string>>(
+  Object.fromEntries(
+    listFilters.value
+      .filter((f) => typeof route.query[f.key] === "string")
+      .map((f) => [f.key, String(route.query[f.key])]),
+  ),
+);
+// Keep exact scopes from linked pages; users edit names rather than database IDs.
+const exactFilters = ref<Record<string, string>>(
+  Object.fromEntries(
+    listFilters.value
+      .filter((f) => f.exactKey && typeof route.query[f.exactKey] === "string")
+      .map((f) => [f.exactKey!, String(route.query[f.exactKey!])]),
+  ),
+);
+const exactNames = ref<Record<string, string>>({});
+const scopedFilters = computed(() =>
+  listFilters.value.filter((f) => f.exactKey && exactFilters.value[f.exactKey]),
+);
+function editNameFilter(field: string) {
+  const exactKey = listFilters.value.find((f) => f.key === field)?.exactKey;
+  if (exactKey) delete exactFilters.value[exactKey];
+}
+function clearScope(field: string) {
+  editNameFilter(field);
+  delete filterValues.value[field];
+  search();
+}
+function resetFilters() {
+  keyword.value = "";
+  filterValues.value = {};
+  exactFilters.value = {};
+  for (const name of Object.keys(carrierFilters.value))
+    carrierFilters.value[name] = "";
+  search();
+}
+async function loadFilterOptions() {
+  if (key !== "cards" || session.actor !== "client") return;
+  try {
+    const options = (await request("/cards/filter-options")).data;
+    const field = listFilters.value.find((f) => f.key === "status");
+    if (field)
+      field.options = Object.entries(options.statuses).map(([value, label]) => [
+        value,
+        String(label),
+      ]);
+  } catch (e) {
+    error.value = (e as Error).message;
+  }
+}
+onMounted(loadFilterOptions);
 const carrierFilters = ref<Record<string, string>>({
   share_type: "",
   billing_mode: "",
@@ -119,11 +254,15 @@ function query() {
       key === "recharge-orders" ? "trade_no" : "keyword",
       keyword.value.trim(),
     );
-  if (key === "sim-card-inventories" && route.query.batch_id)
-    q.set("batch_id", String(route.query.batch_id));
+  if (key === "sim-card-inventories")
+    q.set("scope", inventoryHistory.value ? "history" : "stock");
   if (key === "base-carrier-products")
     for (const [field, value] of Object.entries(carrierFilters.value))
       if (value !== "") q.set(field, value);
+  for (const [field, value] of Object.entries(exactFilters.value))
+    q.set(field, value);
+  for (const [field, value] of Object.entries(filterValues.value))
+    if (value !== "") q.set(field, value);
   return q.toString();
 }
 async function load() {
@@ -135,6 +274,10 @@ async function load() {
     const result = await request(`/${config.endpoint || key}?${query()}`);
     if (version !== loadVersion) return;
     rows.value = result.items;
+    for (const field of scopedFilters.value) {
+      const name = result.items[0]?.[field.rowName || field.key];
+      if (name) exactNames.value[field.key] = String(name);
+    }
     selectedIds.value = [];
     total.value = result.total;
     if (page.value > pages.value) {
@@ -177,11 +320,12 @@ function showValue(row: Row, column: Column) {
     return Number(v) === 1 ? "有效" : "停用";
   if (column.key === "account_enabled")
     return Number(v) === 1 ? "已开启" : "已关闭";
+  if (column.format === "boolean") return Number(v) === 1 ? "是" : "否";
   if (column.format === "money") return `¥${money(v)}`;
   if (column.format === "date") return date(v);
   if (column.format === "months") return `${v}个月`;
   if (column.format === "traffic")
-    return `${Number(v).toFixed(2)} ${column.key === "current_topup" ? "MB" : row.customer_capacity_unit || "MB"}`;
+    return `${Number(v).toFixed(2)} ${["current_topup", "customer_used_mb", "cycle_remaining"].includes(column.key) ? "MB" : row.customer_capacity_unit || "MB"}`;
   if (column.format === "progress") return `${v}%`;
   if (column.format === "status" && typeof v === "number")
     return (
@@ -191,6 +335,9 @@ function showValue(row: Row, column: Column) {
   return labels[String(v)] || String(v);
 }
 const detail = ref<Row | null>(null);
+const paymentHistory = ref<Row[]>([]);
+const paymentStatus = ref("");
+const paymentNote = ref("");
 const pricing = ref<Row | null>(null);
 const detailKey = config.detailKey || config.columns[0]?.key;
 function detailLabel(row: Row, column: Column) {
@@ -225,14 +372,21 @@ function availableActions(row: Row) {
     permissions:
       key === "roles" && session.isSuper && row.code !== "SUPER_ADMIN",
     review:
-      key === "recharge-orders" && row.status === "pending" && can("operate"),
+      key === "recharge-orders" &&
+      ["pending", "approved"].includes(row.status) &&
+      can("operate"),
+    payment:
+      (key === "orders" ||
+        (key === "recharge-orders" &&
+          session.actor === "client" &&
+          row.status !== "rejected")) &&
+      (can("operate") ||
+        (session.actor === "client" &&
+          Number(session.user?.agent_level) === 1)),
     pay:
       key === "monthly-bills" &&
-      session.actor === "client" &&
-      ["已出", "欠费"].includes(row.bill_status) &&
-      row.payment_status === "待支付" &&
-      row.bill_type !== "prepaid" &&
-      Number(row.total_amount) > 0,
+      (session.actor === "client" || can("operate")) &&
+      ["已出", "欠费"].includes(row.bill_status),
     delete:
       !!config.fields &&
       key !== "orders" &&
@@ -250,6 +404,7 @@ const showActions = computed(
 );
 async function openDetail(row: Row) {
   error.value = "";
+  paymentHistory.value = [];
   try {
     detail.value = [
       "agents",
@@ -259,6 +414,11 @@ async function openDetail(row: Row) {
     ].includes(key)
       ? (await request(`/${key}/${row.id}`)).data
       : row;
+    paymentHistory.value =
+      ["orders", "recharge-orders", "monthly-bills"].includes(key) &&
+      (session.actor === "admin" || Number(session.user?.agent_level) === 1)
+        ? (await request<Row[]>(`/${key}/${row.id}/payment-history`)).data
+        : [];
   } catch (e) {
     error.value = (e as Error).message;
   }
@@ -272,13 +432,22 @@ const detailColumns = computed(() => {
       !cols.some((c) => c.key === f.key)
     )
       cols.push({ key: f.key, label: f.label });
-  if (key === "orders")
+  if (["orders", "monthly-bills", "recharge-orders"].includes(key))
     for (const c of [
       {
-        key: "reserved_amount",
-        label: "本订单冻结资金",
-        format: "money" as const,
+        key: "payment_note",
+        label: "支付备注",
       },
+      { key: "payment_confirmed_by", label: "支付确认人" },
+      {
+        key: "payment_confirmed_at",
+        label: "支付确认时间",
+        format: "date" as const,
+      },
+    ])
+      if (!cols.some((existing) => existing.key === c.key)) cols.push(c);
+  if (key === "orders")
+    for (const c of [
       { key: "return_reason", label: "退回原因" },
       { key: "delivery_method", label: "配送方式" },
       { key: "express_company", label: "快递公司" },
@@ -300,10 +469,10 @@ const editing = ref(false),
 const fields = computed<Field[]>(() => {
   if (key === "recharge-orders")
     return [
-      { key: "amount", label: "充值金额（元）", type: "money", required: true },
+      { key: "amount", label: "登记金额（元）", type: "money", required: true },
       {
         key: "amount_type",
-        label: "充值方式",
+        label: "付款方式",
         type: "select",
         required: true,
         options: [
@@ -497,6 +666,8 @@ async function openEdit(row?: Row) {
     credit_limit: "0.00",
     amount_type: "bank_transfer",
     transfer_type: "transfer",
+    type: "通知",
+    priority: "普通",
   };
   if (key === "base-carrier-products")
     Object.assign(model.value, {
@@ -639,6 +810,8 @@ async function openEdit(row?: Row) {
       return;
     }
   }
+  paymentStatus.value = row?.payment_status === "paid" ? "paid" : "";
+  paymentNote.value = row?.payment_note || "";
   editing.value = true;
 }
 async function save() {
@@ -664,6 +837,10 @@ async function save() {
             f.options?.some((o) => typeof o[0] === "number"))
             ? Number(value)
             : value;
+    }
+    if (["orders", "recharge-orders"].includes(key)) {
+      body.payment_status = paymentStatus.value;
+      body.payment_note = paymentNote.value || null;
     }
     if (key === "card-transfers") {
       body.iccids = String(body.iccids || "")
@@ -703,6 +880,7 @@ const action = ref<{
       | "approve"
       | "reject"
       | "pay"
+      | "payment"
       | "cancel-order"
       | "return-order"
       | "to-cart";
@@ -713,9 +891,10 @@ const actionTitle = computed(() =>
   action.value
     ? {
         delete: "确认删除",
-        approve: "确认通过充值申请",
-        reject: "驳回充值申请",
-        pay: "确认支付账单",
+        approve: "确认收款登记",
+        payment: "确认支付状态",
+        reject: "驳回收款登记",
+        pay: "确认账单支付状态",
         "cancel-order": "确认取消采购订单",
         "return-order": "退回采购订单",
         "to-cart": "重新加入购物车",
@@ -733,12 +912,17 @@ function confirmAction(
     | "approve"
     | "reject"
     | "pay"
+    | "payment"
     | "cancel-order"
     | "return-order"
     | "to-cart",
   row: Row,
 ) {
   action.value = { type, row };
+  paymentStatus.value = ["paid", "已支付"].includes(row.payment_status)
+    ? "paid"
+    : "unpaid";
+  paymentNote.value = row.payment_note || "";
   reason.value = "";
   formError.value = "";
 }
@@ -767,21 +951,35 @@ async function executeAction() {
       notice.value =
         type === "to-cart"
           ? `已将${result.data.added.length}项套餐加入购物车${result.data.skipped?.length ? `；已跳过不可采购套餐：${result.data.skipped.join("、")}` : ""}`
-          : "订单已更新，本订单剩余冻结资金已按规则释放。";
+          : "订单状态已更新，支付记录已保留。";
       await load();
       return;
     }
     const path =
       type === "delete"
         ? `/${key}/${row.id}`
-        : type === "pay"
-          ? `/monthly-bills/${row.id}/pay`
-          : `/recharge-orders/${row.id}/${type}`;
+        : type === "payment"
+          ? `/${key}/${row.id}/payment`
+          : type === "pay"
+            ? `/monthly-bills/${row.id}/pay`
+            : `/recharge-orders/${row.id}/${type}`;
     await request(path, {
-      method: type === "delete" ? "DELETE" : type === "pay" ? "POST" : "PUT",
+      method:
+        type === "delete"
+          ? "DELETE"
+          : ["pay", "payment"].includes(type)
+            ? "POST"
+            : "PUT",
       ...(type === "reject"
         ? { body: JSON.stringify({ remark: reason.value }) }
-        : {}),
+        : ["approve", "pay", "payment"].includes(type)
+          ? {
+              body: JSON.stringify({
+                payment_status: paymentStatus.value,
+                payment_note: paymentNote.value || null,
+              }),
+            }
+          : {}),
     });
     action.value = null;
     notice.value = "操作已完成";
@@ -875,6 +1073,35 @@ async function savePermissions() {
 onMounted(load);
 </script>
 <template>
+  <Modal
+    :open="true"
+    v-if="batchAction"
+    title="确认批量操作"
+    @close="!saving && (batchAction = '')"
+  >
+    <p>
+      确认对选中的 {{ selectedRows.length }} 条记录执行{{
+        batchAction === "delete"
+          ? "删除"
+          : batchAction === "enable"
+            ? "生效"
+            : key === "agents"
+              ? "冻结"
+              : "失效"
+      }}？
+    </p>
+    <p v-if="key === 'agents' && batchAction === 'delete'">
+      删除客户将同时删除其全部下级单位的账号，请确认客户范围。
+    </p>
+    <div v-if="formError" class="alert error">{{ formError }}</div>
+    <div class="modal-footer">
+      <button class="button" :disabled="saving" @click="batchAction = ''">
+        取消</button
+      ><button class="button primary" :disabled="saving" @click="runBatch">
+        确认执行
+      </button>
+    </div>
+  </Modal>
   <section class="data-page">
     <div class="page-heading">
       <div>
@@ -895,7 +1122,11 @@ onMounted(load);
           }}</button
         ><button v-if="canCreate" class="button primary" @click="openEdit()">
           <Plus :size="17" />{{
-            key === "recharge-orders" ? "申请充值" : "新增"
+            key === "recharge-orders"
+              ? session.actor === "client"
+                ? "登记付款"
+                : "登记收款"
+              : "新增"
           }}
         </button>
       </div>
@@ -958,15 +1189,129 @@ onMounted(load);
             </button>
           </form>
         </div>
+        <div
+          v-if="batchSupported"
+          class="heading-actions"
+          style="padding: 16px"
+        >
+          <span>已选 {{ selectedRows.length }} 条</span>
+          <button
+            v-if="can('edit')"
+            class="button"
+            :disabled="busy || !selectedRows.length"
+            @click="
+              batchAction = 'enable';
+              formError = '';
+            "
+          >
+            批量生效
+          </button>
+          <button
+            v-if="can('edit')"
+            class="button"
+            :disabled="busy || !selectedRows.length"
+            @click="
+              batchAction = 'disable';
+              formError = '';
+            "
+          >
+            {{ key === "agents" ? "批量冻结" : "批量失效" }}
+          </button>
+          <button
+            v-if="can('delete')"
+            class="button danger"
+            :disabled="busy || !selectedRows.length"
+            @click="
+              batchAction = 'delete';
+              formError = '';
+            "
+          >
+            批量删除
+          </button>
+        </div>
         <slot
           name="table-actions"
           :selected="selectedRows"
           :busy="busy"
           :refresh="load"
         />
+        <div
+          v-if="scopedFilters.length"
+          class="filter-scopes"
+          aria-label="关联页面筛选范围"
+        >
+          <button
+            v-for="field in scopedFilters"
+            :key="field.key"
+            class="button"
+            type="button"
+            @click="clearScope(field.key)"
+          >
+            {{ field.label }}：{{
+              exactNames[field.key] ||
+              filterValues[field.key] ||
+              "关联页面指定范围"
+            }}
+            <X :size="14" />
+          </button>
+        </div>
+        <form
+          v-if="listFilters.length"
+          class="list-filters carrier-filters"
+          @submit.prevent="search"
+        >
+          <label
+            v-for="field in listFilters"
+            :key="field.key"
+            class="field"
+            :class="
+              field.inputType
+                ? 'filter-date'
+                : field.type === 'select'
+                  ? 'filter-select'
+                  : 'filter-text'
+            "
+          >
+            {{ field.label }}
+            <select
+              v-if="field.type === 'select'"
+              v-model="filterValues[field.key]"
+              :aria-label="field.label + '筛选'"
+            >
+              <option value="">全部</option>
+              <option
+                v-for="option in field.options"
+                :key="option[0]"
+                :value="String(option[0])"
+              >
+                {{ labels[String(option[0])] || option[1] }}
+              </option>
+            </select>
+            <input
+              v-else
+              v-model="filterValues[field.key]"
+              :type="field.inputType || 'text'"
+              :aria-label="field.label + '筛选'"
+              :placeholder="
+                field.exactKey
+                  ? `输入${field.label}，支持模糊查询`
+                  : field.label
+              "
+              maxlength="200"
+              @input="editNameFilter(field.key)"
+            />
+          </label>
+          <div class="heading-actions">
+            <button class="button" type="submit" :disabled="busy">
+              应用筛选</button
+            ><button class="button" type="button" @click="resetFilters">
+              重置
+            </button>
+          </div>
+        </form>
         <form
           v-if="carrierFilterFields.length"
-          class="form-grid carrier-filters"
+          class="list-filters carrier-filters"
           @submit.prevent="search"
         >
           <label
@@ -1001,11 +1346,18 @@ onMounted(load);
               : "业务记录会在这里有序展示"
           }}</span>
         </div>
-        <div v-else class="table-wrap" :class="{ 'is-loading': busy }">
+        <div
+          v-else
+          class="list-table table-wrap"
+          :class="{ 'is-loading': busy }"
+          tabindex="0"
+          role="region"
+          :aria-label="config.title + '列表，可横向滚动'"
+        >
           <table>
             <thead>
               <tr>
-                <th v-if="selectable">
+                <th v-if="hasSelection">
                   <input
                     type="checkbox"
                     aria-label="选择本页可查询卡片"
@@ -1036,11 +1388,11 @@ onMounted(load);
             </thead>
             <tbody>
               <tr v-for="row in rows" :key="row.id">
-                <td v-if="selectable">
+                <td v-if="hasSelection">
                   <input
                     type="checkbox"
                     :aria-label="`选择卡片 ${row.iccid || row.id}`"
-                    :disabled="busy || !selectable(row)"
+                    :disabled="busy || !isSelectable(row)"
                     :checked="selectedIds.includes(Number(row.id))"
                     @change="
                       selectRow(
@@ -1139,19 +1491,30 @@ onMounted(load);
                         class="text-button primary"
                         @click="confirmAction('approve', row)"
                       >
-                        通过</button
+                        {{
+                          row.status === "approved"
+                            ? "确认支付"
+                            : "审核并确认支付"
+                        }}</button
                       ><button
                         class="text-button danger-text"
+                        v-if="row.status === 'pending'"
                         @click="confirmAction('reject', row)"
                       >
                         驳回
                       </button></template
                     ><button
+                      v-if="availableActions(row).payment"
+                      class="text-button"
+                      @click="confirmAction('payment', row)"
+                    >
+                      确认支付</button
+                    ><button
                       v-if="availableActions(row).pay"
                       class="text-button primary"
                       @click="confirmAction('pay', row)"
                     >
-                      支付</button
+                      确认支付</button
                     ><button
                       v-if="availableActions(row).delete"
                       class="text-button danger-text"
@@ -1225,10 +1588,42 @@ onMounted(load);
           </dd>
         </div>
       </dl>
+      <section v-if="paymentHistory.length" class="customer-section">
+        <h3>支付确认历史</h3>
+        <div class="list-table table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>金额</th>
+                <th>支付状态</th>
+                <th>备注</th>
+                <th>确认人</th>
+                <th>确认时间</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="entry in paymentHistory" :key="entry.id">
+                <td>¥{{ money(entry.amount) }}</td>
+                <td>
+                  <StatusBadge
+                    :value="entry.payment_status"
+                    :label="
+                      entry.payment_status === 'paid' ? '已支付' : '未支付'
+                    "
+                  />
+                </td>
+                <td>{{ entry.payment_note || "—" }}</td>
+                <td>{{ entry.actor_name }}</td>
+                <td>{{ date(entry.created_at) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
       <section v-if="key === 'agents'" class="customer-section">
         <div class="section-heading"><h3>客户联系人</h3></div>
         <p v-if="!detail?.contacts?.length" class="muted">暂无联系人</p>
-        <div v-else class="table-wrap">
+        <div v-else class="list-table table-wrap">
           <table>
             <thead>
               <tr>
@@ -1266,7 +1661,10 @@ onMounted(load);
           </table>
         </div>
       </section>
-      <div v-if="key === 'orders' && detail?.items?.length" class="table-wrap">
+      <div
+        v-if="key === 'orders' && detail?.items?.length"
+        class="list-table table-wrap"
+      >
         <table>
           <thead>
             <tr>
@@ -1314,7 +1712,9 @@ onMounted(load);
       :open="editing"
       :title="
         key === 'recharge-orders'
-          ? '申请充值'
+          ? session.actor === 'client'
+            ? '登记付款'
+            : '登记收款'
           : `${editId ? '编辑' : '新增'}${config.title}`
       "
       :busy="saving"
@@ -1322,7 +1722,7 @@ onMounted(load);
       @close="editing = false"
       ><form @submit.prevent="save">
         <div v-if="key === 'orders'" class="alert">
-          此入口登记客户采购订单，不冻结钱包资金。供应商卡片请在“库存卡管理”中批量入库；需要套餐定价和余额锁定时，请通过客户端套餐采购下单。
+          登记订单时请确认实际支付状态。支持未支付先下单、审批和交付，之后可通过“确认支付”补录；钱包余额和授信额度不再限制订单。
         </div>
         <div v-if="key === 'agent-products' && editId" class="alert">
           <p>客户：{{ model.agent_name }}</p>
@@ -1394,6 +1794,20 @@ onMounted(load);
             /><small v-if="f.hint">{{ f.hint }}</small></label
           >
         </div>
+        <PaymentConfirmation
+          v-if="['orders', 'recharge-orders'].includes(key)"
+          v-model:status="paymentStatus"
+          v-model:note="paymentNote"
+          :amount="model.total_amount ?? model.amount"
+          :disabled="saving"
+        />
+        <p v-if="key === 'recharge-orders'" class="field-help">
+          {{
+            session.actor === "client"
+              ? "此处登记线下付款及付款约定，支持预付或后付，不影响订单流转。"
+              : "此处登记线下收款及审批情况，不增加可消费钱包余额，也不作为下单前提。"
+          }}
+        </p>
         <label v-if="deepWarning" class="alert warning">
           <input
             v-model="deepConfirmed"
@@ -1459,16 +1873,17 @@ onMounted(load);
       :busy="saving"
       @close="action = null"
       ><form v-if="action" @submit.prevent="executeAction">
-        <p class="confirmation-text" v-if="action.type === 'approve'">
-          确认向「{{ action.row.agent_name }}」的钱包充值
-          <strong class="amount">¥{{ money(action.row.amount) }}</strong
-          >？
-        </p>
-        <p class="confirmation-text" v-else-if="action.type === 'pay'">
-          本次支付
-          <strong class="amount">¥{{ money(action.row.total_amount) }}</strong
-          >，系统将优先使用钱包余额，再使用可用信用额度。
-        </p>
+        <template v-if="['approve', 'pay', 'payment'].includes(action.type)">
+          <PaymentConfirmation
+            v-model:status="paymentStatus"
+            v-model:note="paymentNote"
+            :amount="action.row.total_amount ?? action.row.amount"
+            :disabled="saving"
+          />
+          <p v-if="action.type === 'approve'" class="field-help">
+            收款登记可在未支付时通过审核；实际付款后再次确认即可。本操作不增加钱包余额。
+          </p>
+        </template>
         <p
           v-else-if="
             action.type === 'cancel-order' || action.type === 'return-order'
@@ -1476,7 +1891,7 @@ onMounted(load);
         >
           确认处理订单「{{
             action.row.order_no
-          }}」？系统会检查是否已经划拨，并只解冻本订单的资金。已交付的订单无法在这里撤回。
+          }}」？系统会检查是否已经划拨。已交付的订单无法在这里撤回，支付记录会保留。
         </p>
         <p v-else-if="action.type === 'to-cart'">
           将可采购的套餐重新加入购物车，采用当前价格。再次操作会继续添加，请核对购物车数量。

@@ -20,8 +20,8 @@ public class ProductCatalogController {
       @RequestParam(defaultValue = "1") int page,
       @RequestParam(defaultValue = "20") int size,
       @RequestParam(required = false) Long agent_id,
-      @RequestParam(required = false) String keyword) {
-    return catalog.listAgents(Actor.current(), page, size, agent_id, keyword);
+      @RequestParam(required = false) String keyword, @RequestParam Map<String,String> filters) {
+    return catalog.listAgents(Actor.current(), page, size, agent_id, keyword, filters);
   }
 
   @GetMapping("/{resource:base-products|agent-products}/{id:[0-9]+}")

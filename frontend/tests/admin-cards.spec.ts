@@ -1,0 +1,246 @@
+import { test, expect, type Page } from "@playwright/test";
+const titles =
+  "ICCID,MSISDN,IMSI,运营商,靓号,运营商产品,运营商SIM卡状态,运营商状态变更时间,运营商开卡时间,运营商激活时间,管理停机,测试期,沉默期,APN 信息,归属群组,管理单位,PCCcode,供应商,网络状态,关停处置,复通处置,已用数据,客户名称,当前持有单位,业务套餐,客户SIM卡状态,客户开卡时间,客户卡激活时间,客户测试期,客户沉默期,客户联网状态,共享类型,客户流量池,套餐流量,客户已用数据,套餐到期时间,剩余周期,机卡分离状态,开关机状态".split(
+    ",",
+  );
+const keys =
+  "iccid,msisdn,imsi,operator,pretty_number,g2_package,g2_status,g2_status_changed_at,open_card_date,g2_activate,g2_frozen,test_period,silence_period,g2_apn,g2_group,group_unit_name,pcc_code,supplier,g2_comm_status,g2_disconnect_state,g2_reconnect_state,g2_flow,customer_name,current_holder_name,g3_package,g3_status,g3_open,g3_activate,g3_test,g3_silence,g3_online,g3_sharing,g3_pool,g3_pkg_cap,g3_flow,g3_expire,g3_remaining,card_separate,power_status".split(
+    ",",
+  );
+const iccid = "89860893162690510000";
+async function fixture(page: Page) {
+  const calls: { path: string; method: string; body: any; url: URL }[] = [];
+  await page.addInitScript(() => {
+    sessionStorage.setItem("iot_token", "admin-card-fixture");
+    sessionStorage.setItem("iot_area", "admin");
+  });
+  await page.route("**/api/v1/**", async (route) => {
+    const r = route.request(),
+      url = new URL(r.url()),
+      path = url.pathname.replace("/api/v1/admin", "");
+    let body: any = null;
+    try {
+      body = r.postDataJSON();
+    } catch {}
+    calls.push({ path, method: r.method(), body, url });
+    let data: any = [];
+    if (path === "/auth/me")
+      data = { user: { role_code: "SUPER_ADMIN" }, permissions: {} };
+    else if (path === "/cards/column-meta")
+      data = keys.map((key, i) => ({
+        key,
+        title: titles[i],
+        group: i < 4 ? "g1" : i < 22 ? "g2" : "g3",
+        type: [
+          "test_period",
+          "silence_period",
+          "g3_test",
+          "g3_silence",
+        ].includes(key)
+          ? "months"
+          : key === "g3_flow"
+            ? "traffic"
+            : "text",
+        source: "来源 " + key,
+      }));
+    else if (path === "/cards/options")
+      data = {
+        suppliers: [{ id: 8, name: "测试供应商" }],
+        statuses: { active: "已激活", pending: "待激活" },
+      };
+    else if (path === "/cards/column-config") data = null;
+    else if (path === "/cards/actions/catalog")
+      data = {
+        customer_activate: "客户卡激活",
+        disconnect_confirm: "确认关停（人工）",
+        network_stop: "网络关停",
+        network_resume: "网络复通",
+        keep: "停机保号",
+        cancel: "销户卡片",
+      };
+    else if (path === "/cards" && r.method() === "GET") {
+      await route.fulfill({
+        json: {
+          code: 0,
+          items: [
+            {
+              id: 1,
+              iccid,
+              msisdn: "1064823456789",
+              imsi: "460130478058669",
+              g2_package: "运营商30M",
+              g3_package: "客户30M",
+              g2_frozen: "未核查",
+              g3_flow: 0,
+              g3_test: 0,
+              g3_pool: "客户池",
+            },
+          ],
+          total: 1,
+        },
+      });
+      return;
+    } else if (path === "/cards/export") {
+      await route.fulfill({
+        contentType:
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        body: Buffer.from("fixture"),
+      });
+      return;
+    } else if (path.startsWith("/cards/import/"))
+      data = {
+        total: 2,
+        matched: 1,
+        success: body?.commit ? 1 : 0,
+        invalid: [{ row: 2, identifier: "bad", reason: "号码格式不正确" }],
+        duplicates: [],
+        warnings: [],
+        preview: [{ identifier: iccid, value: "888" }],
+        committed: body?.commit,
+      };
+    else if (path === "/cards/refresh")
+      data = {
+        total: 1,
+        jobs: [{ id: 99, account_id: 8, query: "apn", count: 1 }],
+        skipped: [],
+      };
+    else if (path === "/cards/refresh-jobs/99")
+      data = {
+        id: 99,
+        state: "completed",
+        counts: [{ state: "succeeded", count: 1 }],
+        items: [],
+      };
+    else if (path === "/cards/actions" && r.method() === "POST")
+      data = { id: 77 };
+    else if (path === "/cards/actions/77")
+      data = {
+        id: 77,
+        counts: [{ state: "failed", count: 1 }],
+        items: [{ iccid, state: "failed", message: "运营商拒绝，未自动重发" }],
+      };
+    await route.fulfill({ json: { code: 0, data } });
+  });
+  await page.goto("/admin/cards");
+  await expect(page.locator(".card-table tbody tr")).toHaveCount(1);
+  return calls;
+}
+test("管理端39列顺序、客户零值、筛选、列设置和导出范围一致", async ({
+  page,
+}) => {
+  const calls = await fixture(page);
+  expect(
+    (await page.locator(".card-table th").allTextContents()).slice(1),
+  ).toEqual(titles);
+  await expect(page.locator(".card-table tbody")).toContainText("0 MB");
+  await expect(page.locator(".card-table tbody")).toContainText("0个月");
+  await expect(page.getByLabel("操作", { exact: true })).toBeDisabled();
+  await page
+    .getByLabel("ICCID / MSISDN / IMSI", { exact: true })
+    .fill("898608");
+  await page.getByLabel("靓号（模糊）", { exact: true }).fill("888");
+  await page.getByLabel("供应商", { exact: true }).selectOption("8");
+  await page.getByRole("button", { name: "更多条件 ▼", exact: true }).click();
+  await page.getByLabel("客户名称", { exact: true }).fill("客户A");
+  await page.getByRole("button", { name: "查询", exact: true }).click();
+  await expect
+    .poll(() =>
+      calls
+        .filter((c) => c.path === "/cards")
+        .at(-1)
+        ?.url.searchParams.get("customer_name"),
+    )
+    .toBe("客户A");
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("button", { name: "导出", exact: true }).click();
+  await downloading;
+  const exp = calls.find((c) => c.path === "/cards/export")!;
+  expect(exp.body.filters).toMatchObject({
+    keyword: "898608",
+    pretty_number: "888",
+    supplier_id: 8,
+    customer_name: "客户A",
+  });
+  expect(exp.body.columns).toHaveLength(39);
+  await page.getByRole("button", { name: "列设置", exact: true }).click();
+  await page.getByRole("button", { name: "仅显示ICCID", exact: true }).click();
+  await page.getByRole("button", { name: "保存列设置", exact: true }).click();
+  await expect(page.locator(".card-table th")).toHaveCount(2);
+  expect(
+    calls.find((c) => c.path === "/cards/column-config" && c.method === "PUT")
+      ?.body,
+  ).toEqual(["iccid"]);
+  await page.getByRole("button", { name: "重置", exact: true }).click();
+  await expect
+    .poll(() =>
+      calls
+        .filter((c) => c.path === "/cards")
+        .at(-1)
+        ?.url.searchParams.has("customer_name"),
+    )
+    .toBe(false);
+});
+test("导入必须预览，选中刷新和运营商操作提交真实范围并展示失败", async ({
+  page,
+}) => {
+  const calls = await fixture(page);
+  await page.getByRole("button", { name: "导入靓号", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "确认导入有效行" }),
+  ).toBeDisabled();
+  await page
+    .getByLabel("粘贴数据", { exact: true })
+    .fill(iccid + ",888\nbad,999");
+  await page.getByRole("button", { name: "检查并预览" }).click();
+  await expect(page.getByRole("dialog")).toContainText("号码格式不正确");
+  expect(
+    calls.filter((c) => c.path.startsWith("/cards/import/")).at(-1)?.body
+      .commit,
+  ).toBe(false);
+  await page.getByRole("button", { name: "确认导入有效行" }).click();
+  await expect(page.getByRole("dialog")).toContainText("成功 1 张");
+  await page.getByRole("button", { name: "关闭弹窗" }).click();
+  await page.getByLabel("选择 " + iccid, { exact: true }).check();
+  await page.getByRole("button", { name: "刷新APN信息", exact: true }).click();
+  await page.getByRole("button", { name: "确认开始刷新" }).click();
+  await expect(page.getByRole("dialog")).toContainText("已创建 1 个任务");
+  expect(calls.find((c) => c.path === "/cards/refresh")?.body).toMatchObject({
+    mode: "apn",
+    iccids: [iccid],
+  });
+  await page.getByRole("button", { name: "关闭弹窗" }).click();
+  await page.getByLabel("选择 " + iccid, { exact: true }).check();
+  await page.getByLabel("操作", { exact: true }).selectOption("network_stop");
+  await expect(
+    page.getByRole("button", { name: "确认提交", exact: true }),
+  ).toBeDisabled();
+  await page.getByLabel("APN / 电信APN模块ID", { exact: true }).fill("cmiot");
+  await page.getByRole("checkbox", { name: /我已核对/ }).check();
+  await page.getByRole("button", { name: "确认提交", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "运营商拒绝，未自动重发",
+  );
+  expect(
+    calls.find((c) => c.path === "/cards/actions" && c.method === "POST")?.body,
+  ).toMatchObject({
+    action: "network_stop",
+    identifiers: [iccid],
+    apn: "cmiot",
+    confirmed: true,
+  });
+});
+test("手机宽度页面不横向溢出，表格可独立滚动", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fixture(page);
+  await page.waitForTimeout(300);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+  expect(
+    await page
+      .locator(".card-table")
+      .evaluate((e) => e.scrollWidth > e.clientWidth),
+  ).toBe(true);
+});

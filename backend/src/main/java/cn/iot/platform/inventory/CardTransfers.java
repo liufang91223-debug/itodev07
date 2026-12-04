@@ -37,17 +37,37 @@ public class CardTransfers {
     if (actor.admin()) actor.require("card-transfers", "view");
     else actor.requireClient();
     var args = new HashMap<String, Object>();
-    String from = "FROM card_transfer_records r WHERE 1=1";
+    // Include the original platform delivery directly, so existing deliveries are visible
+    // without backfilling or performing another transfer. Negative ids identify delivery details.
+    String from = """
+        FROM (
+          SELECT t.id,t.batch_no,t.iccid,t.card_id,t.from_agent_id,t.from_agent_name,
+                 t.to_agent_id,t.to_agent_name,t.operator_agent_id,t.operator_name,t.transfer_type,
+                 t.deep_confirm,t.remark,t.created_at,NULL order_no,NULL inbound_batch_no,
+                 NULL delivery_method,NULL express_company,NULL tracking_no
+          FROM card_transfer_records t
+          UNION ALL
+          SELECT -d.id,a.batch_no,d.iccid,i.card_id,NULL,'平台库存',d.agent_id,recipient.name,
+                 NULL,a.allocator,'delivery',0,a.remarks,a.created_at,o.order_no,b.batch_no,
+                 a.delivery_method,a.express_company,a.tracking_no
+          FROM allocation_details d JOIN allocation_records a ON a.id=d.allocation_id
+          JOIN purchase_orders o ON o.id=a.order_id
+          LEFT JOIN sim_card_inventories i ON i.id=d.sim_inventory_id
+          LEFT JOIN inventory_batches b ON b.id=i.batch_id
+          LEFT JOIN agents recipient ON recipient.id=d.agent_id
+          WHERE d.status='成功'
+        ) r WHERE 1=1
+        """;
     if (!actor.admin()) {
       from +=
-          " AND r.operator_agent_id IN (SELECT a.id FROM agents a JOIN agents me ON me.id=:me WHERE"
+          " AND (CASE WHEN r.transfer_type='delivery' THEN r.to_agent_id ELSE r.operator_agent_id END) IN (SELECT a.id FROM agents a JOIN agents me ON me.id=:me WHERE"
               + " a.deleted_at IS NULL AND (a.id=me.id OR a.path LIKE CONCAT(me.path,'/%')))";
       args.put("me", actor.id());
     }
     if (keyword != null && !keyword.isBlank()) {
       if (keyword.length() > 200) throw Api.bad("关键词过长");
       from +=
-          " AND CONCAT_WS(' ',r.iccid,r.batch_no,r.from_agent_name,r.to_agent_name,r.operator_name)"
+          " AND CONCAT_WS(' ',r.iccid,r.batch_no,r.from_agent_name,r.to_agent_name,r.operator_name,r.order_no,r.inbound_batch_no)"
               + " LIKE :keyword";
       args.put("keyword", "%" + keyword.trim() + "%");
     }
@@ -57,7 +77,7 @@ public class CardTransfers {
       args.put("iccid", "%" + iccid.trim() + "%");
     }
     if (type != null && !type.isBlank()) {
-      if (!TYPES.contains(type)) throw Api.bad("划拨类型不正确");
+      if (!TYPES.contains(type) && !"delivery".equals(type)) throw Api.bad("划拨类型不正确");
       from += " AND r.transfer_type=:type";
       args.put("type", type);
     }
@@ -79,9 +99,9 @@ public class CardTransfers {
     return db.paginate(
         from,
         "r.id,r.batch_no,r.iccid,r.card_id,r.from_agent_id,r.from_agent_name,r.to_agent_id,r.to_agent_name,r.operator_agent_id,r.operator_name,r.transfer_type,CASE"
-            + " r.transfer_type WHEN 'transfer' THEN '划拨' WHEN 'revert' THEN '回退' ELSE '转划拨' END"
-            + " transfer_type_display,r.deep_confirm,r.remark,r.created_at",
-        "r.id DESC",
+            + " r.transfer_type WHEN 'transfer' THEN '划拨' WHEN 'revert' THEN '回退' WHEN 'delivery' THEN '订单交付' ELSE '转划拨' END"
+            + " transfer_type_display,r.deep_confirm,r.remark,r.created_at,r.order_no,r.inbound_batch_no,r.delivery_method,r.express_company,r.tracking_no",
+        "r.created_at DESC,r.id DESC",
         args,
         page,
         size);

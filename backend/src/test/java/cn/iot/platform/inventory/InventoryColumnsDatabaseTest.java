@@ -43,7 +43,7 @@ class InventoryColumnsDatabaseTest {
             "inbound_time", "2026-11-02 10:00:00", "data_update_time", "2026-11-03 10:00:00"));
         db.insert("sim_card_inventories", stock);
         var controller = new CardController(db);
-        var response = (Map<String, Object>) controller.inventory(1, 20, iccid, null, null);
+        var response = (Map<String, Object>) controller.inventory(1, 20, iccid, null, null, "stock");
         var row = ((List<Map<String, Object>>) response.get("items")).getFirst();
         assertEquals("inbound-group", row.get("vpdn_group_id"));
         assertEquals("INBOUND-APN", row.get("apn_params"));
@@ -63,7 +63,7 @@ class InventoryColumnsDatabaseTest {
         assertNotNull(row.get("inbound_time"));
         assertNotNull(row.get("data_update_time"));
         db.update("UPDATE cards SET group_name='remote-group',apn_info='REMOTE-APN',carrier_card_status='已激活',activate_time='2026-12-01 11:22:33' WHERE id=:id", Map.of("id", card));
-        response = (Map<String, Object>) controller.inventory(1, 20, imsi, null, null);
+        response = (Map<String, Object>) controller.inventory(1, 20, imsi, null, null, "stock");
         row = ((List<Map<String, Object>>) response.get("items")).getFirst();
         assertEquals("remote-group", row.get("vpdn_group_id"));
         assertEquals("REMOTE-APN", row.get("apn_params"));
@@ -71,11 +71,22 @@ class InventoryColumnsDatabaseTest {
         assertEquals(java.time.LocalDateTime.of(2026, 12, 1, 11, 22, 33), row.get("activation_time"));
         // Empty carrier fields must not hide maintained inbound values.
         db.update("UPDATE cards SET group_name='   ',apn_info='',carrier_card_status='' WHERE id=:id", Map.of("id", card));
-        response = (Map<String, Object>) controller.inventory(1, 20, iccid, null, null);
+        response = (Map<String, Object>) controller.inventory(1, 20, iccid, null, null, "stock");
         row = ((List<Map<String, Object>>) response.get("items")).getFirst();
         assertEquals("inbound-group", row.get("vpdn_group_id"));
         assertEquals("INBOUND-APN", row.get("apn_params"));
         assertEquals("库存", row.get("carrier_status"));
+        db.update("UPDATE sim_card_inventories SET status='已分配' WHERE card_id=:id", Map.of("id", card));
+        response = (Map<String, Object>) controller.inventory(1, 20, iccid, null, null, "stock");
+        assertEquals(0L, ((Number) response.get("total")).longValue());
+        response = (Map<String, Object>) controller.inventory(1, 20, iccid, null, null, "history");
+        assertEquals(1L, ((Number) response.get("total")).longValue());
+        // Even inconsistent legacy status must not turn a customer-owned card back into stock.
+        long agent = db.insert("agents", Map.of("name", marker, "agent_level", 1, "path", "/" + marker));
+        db.update("UPDATE sim_card_inventories SET status='在库' WHERE card_id=:id", Map.of("id", card));
+        db.update("UPDATE cards SET agent_id=:agent WHERE id=:id", Map.of("agent", agent, "id", card));
+        response = (Map<String, Object>) controller.inventory(1, 20, iccid, null, null, "stock");
+        assertEquals(0L, ((Number) response.get("total")).longValue());
       } finally {
         connection.rollback();
       }

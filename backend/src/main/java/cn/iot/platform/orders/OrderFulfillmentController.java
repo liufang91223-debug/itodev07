@@ -40,8 +40,8 @@ public class OrderFulfillmentController {
   }
 
   @PostMapping("/{id:[0-9]+}/confirm-funds")
-  Object funds(@PathVariable long id) {
-    return service.confirmFunds(Actor.current(), id);
+  Object funds(@PathVariable long id, @RequestBody Map<String, Object> body) {
+    return service.confirmFunds(Actor.current(), id, body);
   }
 
   @PostMapping("/{id:[0-9]+}/init-project")

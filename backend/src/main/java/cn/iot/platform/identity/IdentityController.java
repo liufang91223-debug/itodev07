@@ -37,6 +37,9 @@ public class IdentityController {
     return Api.ok(identities.login("client", body.account(), body.password()));
   }
 
+  @PostMapping("/api/v1/admin/agents/{id}/client-login")
+  Object clientLoginAs(@PathVariable long id) {return Api.ok(identities.loginAsClient(Actor.current(),id));}
+
   @GetMapping({"/api/v1/admin/auth/me", "/api/v1/client/auth/me"})
   Object me() {
     return Api.ok(identities.me(Actor.current()));
