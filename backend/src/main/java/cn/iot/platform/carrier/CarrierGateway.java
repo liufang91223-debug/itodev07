@@ -140,7 +140,7 @@ public class CarrierGateway {
           }
           var r=raw(id,code,p,context);check(r);snapshot=r.result();
           if(!mobile&&Set.of("info","status","usage").contains(op))fields=CarrierReadings.parse("CT",op,r.result(),iccid);
-          else if(op.equals("group"))fields=mapText(r.result(),Map.of("groupName","group_name"));
+          else if(op.equals("group"))fields=mobile?mobileGroup(r.result()):mapText(r.result(),Map.of("groupName","group_name"));
           else if(Set.of("apn","pcc","communication","frozen").contains(op))fields=CarrierReadings.diagnostic(mobile,op,r.result());
           else if(Set.of("monthly","daily").contains(op))fields=Map.of("history_mb",CarrierReadings.history(mobile,r.result(),iccid,msisdn));
           else fields=Map.of();
@@ -199,6 +199,15 @@ public class CarrierGateway {
   private void snapshot(long account,String iccid,String key,Object result){db.update("INSERT INTO carrier_remote_snapshots(account_id,iccid,endpoint_key,payload) VALUES(:account,:iccid,:key,:payload) ON DUPLICATE KEY UPDATE payload=:payload,received_at=NOW(6)",Map.of("account",account,"iccid",iccid,"key",key,"payload",encode(result,2_000_000)));}
   private String encode(Object o,int max){try{String s=json.writeValueAsString(o);if(s.length()>max)throw BaseCarrierClient.failure("响应超出字段存储范围","invalid_result");return s;}catch(com.fasterxml.jackson.core.JsonProcessingException e){throw BaseCarrierClient.failure("响应序列化失败","invalid_result");}}
   private static Map<String,Object> mapText(Object raw,Map<String,String> names){var r=LegacySupplierClient.first(raw);var out=new HashMap<String,Object>();names.forEach((k,v)->{if(r.get(k)!=null)out.put(v,r.get(k).toString());});return out;}
+  static Map<String,Object> mobileGroup(Object raw){
+    var row=LegacySupplierClient.first(raw);
+    if(!(row.get("groupList") instanceof List<?> groups)||groups.isEmpty()||!(groups.getFirst() instanceof Map<?,?> group))return Map.of();
+    for(String key:List.of("offeringName","groupName","groupId")){
+      String value=Objects.toString(group.get(key),"").trim();
+      if(!value.isEmpty())return Map.of("group_name",value);
+    }
+    return Map.of();
+  }
   static void check(CarrierResponse r){if(r.error()!=CarrierResponse.Error.NONE)throw new BaseCarrierClient.CarrierFailure("运营商查询失败",r.status(),r.error());}
   static String text(Map<String,Object> r,String k){return Objects.toString(r.get(k),"");}
 }

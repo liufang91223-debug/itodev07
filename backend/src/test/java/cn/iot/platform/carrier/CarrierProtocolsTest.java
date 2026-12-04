@@ -13,6 +13,12 @@ import static org.mockito.Mockito.*;
 
 class CarrierProtocolsTest {
   static final String ICCID="89860000000000000001";
+  @Test void mobileGroupReadsActualMemberResponseWithoutClearingOnEmpty(){
+    assertEquals(Map.of("group_name","套餐群组"),CarrierGateway.mobileGroup(List.of(Map.of("groupList",List.of(Map.of("offeringName","套餐群组","groupId","123"))))));
+    assertEquals(Map.of("group_name","旧群组"),CarrierGateway.mobileGroup(List.of(Map.of("groupList",List.of(Map.of("groupName","旧群组"))))));
+    assertEquals(Map.of("group_name","123"),CarrierGateway.mobileGroup(List.of(Map.of("groupList",List.of(Map.of("groupId","123"))))));
+    assertTrue(CarrierGateway.mobileGroup(List.of(Map.of("groupList",List.of()))).isEmpty());
+  }
   @Test void catalogRequiresActualBatchParametersEnforcesPerAuthLimitsAndKeepsWritesDisabled(){
     assertEquals(63,CarrierEndpointCatalog.all("移动").size()+CarrierEndpointCatalog.all("电信").size());
     var spec=CarrierEndpointCatalog.require("cmcc.CMIOT_API25U03");

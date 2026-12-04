@@ -40,7 +40,9 @@ public class CarrierScheduler {
         if(((Number)state.get("due")).intValue()!=1)return;
         if(state.get("last_job_id")!=null&&db.count("SELECT COUNT(*) FROM carrier_query_jobs WHERE id=:job AND state IN ('queued','running')",Map.of("job",state.get("last_job_id")))>0)return;
         String request="schedule:"+key+":"+state.get("next_run_at").toString().replaceAll("[^0-9]","");
-        long job=jobs.enqueue(0,account,Map.of("query",MODES.get(key),"all_cards",true,"sync",true,"request_key",request),0);
+        var requestBody=new HashMap<String,Object>(Map.of("query",MODES.get(key),"all_cards",true,"sync",true,"request_key",request));
+        if(key.equals("activate_time_fill_interval"))requestBody.put("parameters",Map.of("activation_gap",true));
+        long job=jobs.enqueue(0,account,requestBody,0);
         var q=new HashMap<String,Object>(p);q.put("job",job);
         db.update("UPDATE carrier_schedule_runs SET last_job_id=:job,next_run_at=:next,last_error=NULL,updated_at=NOW(6) WHERE account_id=:account AND rule_key=:key",q);
       });}catch(Api.Failure e){db.update("UPDATE carrier_schedule_runs SET last_error=:error WHERE account_id=:account AND rule_key=:key",Map.of("error","任务创建失败，请检查账户配置和库存卡归属","account",account,"key",key));org.slf4j.LoggerFactory.getLogger(getClass()).warn("Carrier schedule deferred: account={}, rule={}",account,key);}

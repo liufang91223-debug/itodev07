@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import PaymentConfirmation from "./PaymentConfirmation.vue";
 import { computed, onMounted, ref } from "vue";
 import { request, download, money, date, type Row } from "../api/http";
 import { useSession } from "../stores/session";
@@ -27,6 +26,8 @@ const panel = ref<
   | "delete"
   | null
 >(null);
+const refundAction = ref<{path: string; method: string; body?: Row; amount: string} | null>(null);
+const refundChecked = ref(false);
 const paymentStatus = ref("");
 const paymentNote = ref("");
 const form = ref<Row>({}),
@@ -51,7 +52,7 @@ const cards = ref<Row[]>([]),
   cardsPage = ref(1),
   cardsTotal = ref(0);
 const settlementNames: Record<string, string> = {
-  unconfirmed: "待确认金额及支付状态",
+  unconfirmed: "待确认订单金额",
   manual: "人工确认，不占用金额",
   reserved: "订单金额已锁定",
   settled: "已结算",
@@ -146,6 +147,8 @@ async function mutate(path: string, method = "POST", body?: Row) {
     return result;
   } catch (e) {
     error.value = (e as Error).message;
+    const match = error.value.match(/需线下退款\s*([\d.]+)\s*元并确认后继续/);
+    if (match) { refundChecked.value = false; refundAction.value = { path, method, body, amount: match[1] }; }
   } finally {
     busy.value = false;
   }
@@ -478,7 +481,7 @@ const title = computed(
       ship: "库存选卡与分批交付",
       logistics: "维护物流",
       cards: "本批交付卡片",
-      funds: "确认金额及支付状态",
+      funds: "确认订单金额",
       delete: "删除商品明细",
     })[panel.value || "item"],
 );
@@ -525,14 +528,14 @@ onMounted(load);
           >支付状态
           <StatusBadge
             :value="order.payment_status"
-            :label="order.payment_status === 'paid' ? '已支付' : '未支付'"
+            :label="({unpaid:'待支付',deferred:'延期支付',partial:'部分支付',pending_confirm:'待确认',paid:'已支付'} as Record<string,string>)[order.payment_status] || '—'"
         /></span>
         <span v-if="order.payment_note"
           >支付备注：{{ order.payment_note }}</span
         >
       </div>
       <p class="field-help">
-        流程：维护商品 → 确认金额及支付状态 → 生成项目并审批 →
+        流程：维护商品 → 确认订单金额 → 生成项目并审批 →
         选卡分批交付。未支付也可办理，交付不扣余额、不占用授信、不冻结卡板费，后续可补录付款。
       </p>
       <div class="order-section-title">
@@ -559,7 +562,7 @@ onMounted(load);
               panel = 'funds';
             "
           >
-            确认金额及支付状态
+            确认订单金额
           </button>
         </div>
       </div>
@@ -1397,22 +1400,17 @@ onMounted(load);
       </div></template
     >
     <template v-else-if="panel === 'funds'">
-      <PaymentConfirmation
-        v-model:status="paymentStatus"
-        v-model:note="paymentNote"
-        :amount="order?.total_amount"
-        :disabled="busy"
-      />
+      <p>确认订单金额 ¥{{ money(order?.total_amount) }}，付款请在销售订单列表操作。</p>
       <footer class="form-actions">
         <button class="button" :disabled="busy" @click="panel = null">
           取消
         </button>
         <button
           class="button primary"
-          :disabled="busy || !paymentStatus"
+          :disabled="busy"
           @click="
             mutate(`${base}/confirm-funds`, 'POST', {
-              payment_status: paymentStatus,
+              payment_status: 'unpaid',
               payment_note: paymentNote || null,
             })
           "
@@ -1437,6 +1435,13 @@ onMounted(load);
         </button>
       </footer></template
     >
+  </Modal>
+  <Modal :open="!!refundAction" title="确认线下退款" :busy="busy" @close="refundAction = null">
+    <template v-if="refundAction">
+      <p>已确认收款：¥{{ money(order?.confirmed_amount || 0) }}；应退金额：¥{{ refundAction.amount }}。</p>
+      <label><input type="checkbox" v-model="refundChecked" /> 已线下退款</label>
+      <div class="form-actions"><button class="button" @click="refundAction = null">取消</button><button class="button primary" :disabled="!refundChecked || busy" @click="mutate(refundAction.path, refundAction.method, {...refundAction.body, refund_confirmed: true}); refundAction = null">确认并继续</button></div>
+    </template>
   </Modal>
 </template>
 <style scoped>

@@ -415,6 +415,38 @@ export const resources: Record<string, Resource> = {
       col("expire_time", "到期时间", "date"),
     ],
   },
+  "agent-pools": {
+    title: "流量池",
+    subtitle: "查看本单位流量池及池内卡片。",
+    group: "业务管理",
+    icon: Layers3,
+    client: true,
+    clientOnly: true,
+    search: "搜索流量池名称",
+    columns: [
+      col("pool_name", "流量池名称"),
+      col("product_name", "客户套餐"),
+      col("package_capacity", "每卡套餐容量"),
+      col("capacity_unit", "容量单位"),
+      col("status", "状态"),
+      col("total_cards", "池内卡数"),
+      col("activated_cards", "已激活卡数"),
+      col("actual_capacity_mb", "有效容量(MB)"),
+      col("topup_capacity_mb", "当月加油量(MB)"),
+      col("used_capacity_mb", "已用流量(MB)"),
+      col("remaining_capacity_mb", "剩余流量(MB)"),
+      col("computed_at", "统计时间", "date"),
+    ],
+  },
+  "expiry-management": {
+    title: "到期管理",
+    subtitle: "查看本单位未来三个月的套餐到期情况。",
+    group: "业务管理",
+    icon: FileClock,
+    client: true,
+    clientOnly: true,
+    columns: [],
+  },
   "sim-card-inventories": {
     title: "库存卡管理",
     subtitle: "查看入库信息，保持库存清晰可追溯。",
@@ -674,7 +706,8 @@ export const resources: Record<string, Resource> = {
     ],
   },
   orders: {
-    title: "采购订单",
+    title: "销售订单",
+    clientTitle: "采购订单",
     subtitle: "从提交到完成，随时了解订单进展。",
     group: "业务管理",
     icon: ClipboardList,
@@ -687,8 +720,13 @@ export const resources: Record<string, Resource> = {
       col("sales_person_name", "责任销售"),
       col("status", "订单状态", "status"),
       col("total_amount", "订单金额", "money"),
-      col("total_quantity", "采购数量"),
+      col("total_quantity", "数量"),
       col("payment_status", "支付状态", "status"),
+      col("confirmed_amount", "已确认收款", "money"),
+      col("pending_payment_amount", "待确认金额", "money"),
+      col("payment_due_date", "延期到期日", "date"),
+      col("payment_request_note", "客户付款信息"),
+      col("payment_requested_at", "付款提交时间", "date"),
       col("delivery_method", "配送方式"),
       col("express_company", "快递公司"),
       col("tracking_no", "快递单号"),
@@ -702,13 +740,6 @@ export const resources: Record<string, Resource> = {
         type: "select",
         required: true,
         options: [],
-        createOnly: true,
-      },
-      {
-        key: "order_no",
-        label: "订单编号",
-        max: 100,
-        hint: "留空由系统生成",
         createOnly: true,
       },
       {
@@ -778,6 +809,8 @@ export const resources: Record<string, Resource> = {
       col("amount_type", "付款方式"),
       col("amount", "登记金额", "money"),
       col("payment_status", "支付状态", "status"),
+      col("payment_request_note", "客户付款信息"),
+      col("payment_requested_at", "付款提交时间", "date"),
       col("payment_note", "支付备注"),
       col("payment_confirmed_by", "确认人"),
       col("payment_confirmed_at", "确认时间", "date"),
@@ -794,7 +827,7 @@ export const resources: Record<string, Resource> = {
     client: true,
     export: true,
     columns: [
-      col("id", "账单编号"),
+      col("business_no", "账单编号"),
       col("bill_type", "账单类型"),
       col("agent_name", "客户名称"),
       col("agent_id", "客户编号"),
@@ -821,7 +854,7 @@ export const resources: Record<string, Resource> = {
     client: true,
     export: true,
     columns: [
-      col("id", "流水编号"),
+      col("business_no", "流水编号"),
       col("agent_id", "客户编号"),
       col("log_type", "业务类型"),
       col("amount", "变动金额", "money"),
@@ -839,7 +872,7 @@ export const resources: Record<string, Resource> = {
     client: true,
     clientOnly: true,
     columns: [
-      col("id", "流水编号"),
+      col("business_no", "流水编号"),
       col("log_type", "业务类型"),
       col("amount", "变动金额", "money"),
       col("balance_after", "变动后余额", "money"),
@@ -1248,7 +1281,15 @@ export const labels: Record<string, string> = {
 
 export function resourceFor(key: string, actor: string): Resource {
   const resource = resources[key]!;
-  return actor === "client" && resource?.clientTitle
-    ? { ...resource, title: resource.clientTitle }
-    : resource;
+  if (actor !== "client") return resource;
+  const result = resource?.clientTitle ? { ...resource, title: resource.clientTitle } : resource;
+  if (key !== "orders") return result;
+  const names: Record<string, string> = {
+    sales_person_name: "商务人员",
+    confirmed_amount: "已确认付款",
+    payment_request_note: "付款信息",
+  };
+  return { ...result, clientColumns: result.columns
+    .filter((column) => !["agent_id", "agent_name"].includes(column.key))
+    .map((column) => names[column.key] ? { ...column, label: names[column.key] } : column) };
 }

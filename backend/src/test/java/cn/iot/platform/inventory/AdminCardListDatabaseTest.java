@@ -115,6 +115,14 @@ class AdminCardListDatabaseTest {
                 + " 12:34:56',group_name=:marker,pretty_number='888_%',disconnect_manual_state='pending',reconnect_manual_state='rejected'"
                 + " WHERE id=:id",
             Map.of("marker", marker, "id", card));
+        db.update("UPDATE cards SET status='pre_cancelled',status_changed_at=NULL,expire_time=DATE_SUB(NOW(), INTERVAL 4 MONTH) WHERE id=:id", Map.of("id",card));
+        assertEquals(((Number)originalManualSummary.get("pre_cancelled_matured")).longValue()+1,
+            ((Number)service.manualSummary(actor).get("pre_cancelled_matured")).longValue());
+        var maturedRows = (Map<String,Object>)service.list(actor, 1, 20, Map.of("pre_cancelled_matured","1","keyword",iccid));
+        assertEquals(1, ((Number)maturedRows.get("total")).intValue());
+        db.update("UPDATE cards SET status_changed_at=NOW() WHERE id=:id", Map.of("id",card));
+        assertEquals(originalManualSummary.get("pre_cancelled_matured"),service.manualSummary(actor).get("pre_cancelled_matured"));
+        db.update("UPDATE cards SET status='pending',status_changed_at=NULL,expire_time=NULL WHERE id=:id", Map.of("id",card));
         var manualSummary = service.manualSummary(actor);
         assertEquals(((Number)originalManualSummary.get("pending")).longValue()+1,
             ((Number)manualSummary.get("pending")).longValue());

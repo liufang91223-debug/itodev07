@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import cn.iot.platform.common.Api;
 import cn.iot.platform.common.Db;
+import cn.iot.platform.common.Audit;
 import cn.iot.platform.identity.Actor;
 import java.math.BigDecimal;
 import java.sql.DriverManager;
@@ -47,6 +48,54 @@ class ClientCardColumnsDatabaseTest {
         var client = new Actor(owner, "client", marker, marker, "", Map.of());
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(client, null, List.of()));
         var controller = new CardController(db);
+        var pools = new ClientPoolsController(db, new PoolUsageSnapshots(db));
+        var expiry = new ClientExpiryController(db);
+        var month = YearMonth.now(ZoneId.of("Asia/Shanghai")).atDay(1).atStartOfDay();
+        db.update("UPDATE cards SET expire_time=:expire WHERE id=:id", Map.of("expire", month.plusMonths(1), "id", card));
+        var expirySummary = (Map<String,Object>) ((Map<String,Object>) expiry.summary()).get("data");
+        assertEquals(List.of(1L, 0L, 0L), expirySummary.get("levels"));
+        assertEquals(1, ((Number)((Map<String,Object>)expiry.list(1,20,1)).get("total")).intValue());
+        try (var workbook = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(expiry.export(1).getBody()))) {
+          assertEquals(1, workbook.getSheetAt(0).getLastRowNum());
+          assertEquals(iccid, workbook.getSheetAt(0).getRow(1).getCell(0).getStringCellValue());
+        }
+        assertEquals(0, ((Number)((Map<String,Object>)expiry.list(1,20,2)).get("total")).intValue());
+        db.update("UPDATE cards SET expire_time=:expire WHERE id=:id", Map.of("expire", month, "id", card));
+        assertEquals(0, ((Number)((Map<String,Object>)expiry.list(1,20,null)).get("total")).intValue());
+        db.update("UPDATE cards SET expire_time=:expire WHERE id=:id", Map.of("expire", month.plusMonths(1).plusSeconds(1), "id", card));
+        assertEquals(1, ((Number)((Map<String,Object>)expiry.list(1,20,2)).get("total")).intValue());
+        db.update("UPDATE base_products SET billing_mode='after_pay' WHERE id=:id", Map.of("id", product));
+        assertEquals(0, ((Number)((Map<String,Object>)expiry.list(1,20,null)).get("total")).intValue());
+        db.update("UPDATE base_products SET billing_mode='预付' WHERE id=:id", Map.of("id", product));
+        var poolList = (Map<String, Object>) pools.list(1, 20, "客户共享");
+        assertEquals(1, ((Number) poolList.get("total")).intValue());
+        var poolRow = ((List<Map<String, Object>>) poolList.get("items")).getFirst();
+        assertEquals("客户共享池", poolRow.get("pool_name"));
+        assertEquals(1, ((Number) poolRow.get("total_cards")).intValue());
+        assertEquals(new BigDecimal("999.00"), poolRow.get("actual_capacity_mb"));
+        assertEquals(new BigDecimal("128.25"), poolRow.get("topup_capacity_mb"));
+        // A card kept suspended for the whole month does not contribute usage or capacity.
+        long kept = db.insert("cards", Map.of("iccid", "K" + iccid.substring(1), "operator_id", operator,
+            "agent_id", owner, "agent_pool_id", pool, "status", "suspend_keep", "keep_number_start_at", "2000-01-01 00:00:00",
+            "package_capacity", 10, "capacity_unit", "GB", "flow_used", 500));
+        db.update("UPDATE pool_usage_snapshots SET computed_at=DATE_SUB(NOW(), INTERVAL 301 SECOND) WHERE pool_id=:id", Map.of("id",pool));
+        poolRow = ((List<Map<String, Object>>) ((Map<String,Object>) pools.list(1,20,"客户共享")).get("items")).getFirst();
+        assertEquals(1, ((Number) poolRow.get("total_cards")).intValue());
+        assertEquals(new BigDecimal("999.00"), poolRow.get("actual_capacity_mb"));
+        db.update("UPDATE cards SET keep_number_start_at=NOW(), status='active',package_capacity=1,capacity_unit=' GB ',flow_used=200 WHERE id=:id",Map.of("id",kept));
+        db.update("UPDATE pool_usage_snapshots SET month='2000-01' WHERE pool_id=:id",Map.of("id",pool));
+        poolRow = ((List<Map<String, Object>>) ((Map<String,Object>) pools.list(1,20,"客户共享")).get("items")).getFirst();
+        assertEquals(2, ((Number) poolRow.get("total_cards")).intValue());
+        assertEquals(new BigDecimal("2023.00"), poolRow.get("actual_capacity_mb"));
+        assertEquals(new BigDecimal("200.00"), poolRow.get("used_capacity_mb"));
+        assertEquals(new BigDecimal("1951.25"), poolRow.get("remaining_capacity_mb"));
+        assertEquals(1, ((Number) ((Map<String, Object>) pools.cards(pool, 1, 20, iccid)).get("total")).intValue());
+        assertEquals(0, ((Number) ((Map<String, Object>) pools.cards(pool, 1, 20, "9999")).get("total")).intValue());
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(new Actor(outsider, "client", "other", "other", "", Map.of()), null, List.of()));
+        assertEquals(0, ((Number)((Map<String,Object>)expiry.list(1,20,null)).get("total")).intValue());
+        assertEquals(0, ((Number) ((Map<String, Object>) pools.list(1, 20, "客户共享")).get("total")).intValue());
+        assertThrows(Api.Failure.class, () -> pools.cards(pool, 1, 20, null));
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(client, null, List.of()));
         var response = (Map<String, Object>) controller.list(1, 20, iccid, null, null);
         assertEquals(1, ((Number) response.get("total")).intValue());
         var row = ((List<Map<String, Object>>) response.get("items")).getFirst();
@@ -64,14 +113,17 @@ class ClientCardColumnsDatabaseTest {
         assertEquals("active", row.get("status"));
         assertNull(row.get("online_status"));
         assertEquals("停机", row.get("carrier_network_status"));
-        assertEquals(row, ((Map<String, Object>) controller.detail(card)).get("data"));
+        var detail = (Map<String, Object>) ((Map<String, Object>) controller.detail(card)).get("data");
+        assertEquals(row.get("iccid"), detail.get("iccid"));
+        assertNull(detail.get("purchase_order"));
+        assertEquals(false, detail.get("activation_pending"));
         assertThrows(Api.Failure.class, () -> controller.detail(hidden));
         assertEquals(0, ((Number) ((Map<String, Object>) controller.list(1, 20, "X" + iccid.substring(1), null, null)).get("total")).intValue());
         // A missing customer activation date stays unknown; an upstream date cannot replace it.
         db.update("UPDATE cards SET topup_month='2000-01',current_holder_agent_id=NULL,customer_activate_time=NULL WHERE id=:id", Map.of("id", card));
         row = (Map<String, Object>) ((Map<String, Object>) controller.detail(card)).get("data");
         assertEquals(0, ((Number) row.get("current_topup")).intValue());
-        assertEquals(marker, row.get("current_holder_name"));
+        assertEquals("当前单位", row.get("current_holder_name"));
         assertNull(row.get("activation_time"));
         // Linked allocation data supplies legacy opening/network values when card values are absent.
         long supplier = db.insert("suppliers", Map.of("name", marker));
@@ -82,6 +134,26 @@ class ClientCardColumnsDatabaseTest {
         row = (Map<String, Object>) ((Map<String, Object>) controller.detail(card)).get("data");
         assertEquals(LocalDateTime.of(2026, 10, 1, 12, 0), row.get("customer_open_card_date"));
         assertEquals("在用", row.get("online_status"));
+        var options = (Map<String,Object>) ((Map<String,Object>) controller.options()).get("data");
+        assertTrue(((List<Map<String,Object>>) options.get("carriers")).stream().anyMatch(x -> "中国移动".equals(x.get("name"))));
+        assertEquals(1, ((Number)((Map<String,Object>)controller.list(1,20,iccid,null,null,Map.of("carrier","中国移动"))).get("total")).intValue());
+        assertEquals(0, ((Number)((Map<String,Object>)controller.list(1,20,iccid,null,null,Map.of("carrier","不存在"))).get("total")).intValue());
+        db.update("UPDATE cards SET status='pending' WHERE id=:id",Map.of("id",card));
+        var requests = new ClientActivationController(db,new Audit(db),new CardCustomerDates(db,new AdminCardList(db,new com.fasterxml.jackson.databind.ObjectMapper())));
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(new Actor(outsider, "client", "other", "other", "", Map.of()), null, List.of()));
+        assertThrows(Api.Failure.class, () -> requests.create(card));
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(client, null, List.of()));
+        long oldRequest = db.insert("client_activation_requests", Map.of("card_id",card,"agent_id",owner));
+        requests.create(card);
+        var activated = db.one("SELECT status,customer_activate_time,customer_activate_time_manual,expire_time,activate_time FROM cards WHERE id=:id",Map.of("id",card));
+        assertEquals("active", activated.get("status"));
+        assertEquals(true, activated.get("customer_activate_time_manual"));
+        var activation = (LocalDateTime) activated.get("customer_activate_time");
+        assertNotNull(activation);
+        assertEquals(YearMonth.from(activation).plusMonths(1).atDay(1).atStartOfDay().minusSeconds(1), activated.get("expire_time"));
+        assertEquals(LocalDateTime.of(2026, 1, 2, 0, 0), activated.get("activate_time"));
+        assertEquals("handled", db.one("SELECT status FROM client_activation_requests WHERE id=:id",Map.of("id",oldRequest)).get("status"));
+        assertThrows(Api.Failure.class, () -> requests.create(card));
       } finally {
         connection.rollback();
       }

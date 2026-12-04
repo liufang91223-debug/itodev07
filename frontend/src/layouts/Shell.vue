@@ -10,14 +10,27 @@ import {
   ChevronRight,
   ChevronDown,
   ArrowUpRight,
+  Bell,
 } from "lucide-vue-next";
 import { resources, resourceFor } from "../resources";
+import { request, type Row } from "../api/http";
 import BrandLogo from "../components/BrandLogo.vue";
 import { useSession } from "../stores/session";
 const session = useSession(),
   route = useRoute(),
   router = useRouter(),
   mobileOpen = ref(false);
+const clientGroups: Record<string, string> = {
+  products: "订单管理", "shopping-cart": "订单管理", orders: "订单管理",
+  cards: "卡号管理", "agent-pools": "卡号管理", "expiry-management": "卡号管理",
+  "sub-units": "单位管理", "card-transfers": "单位管理",
+  wallets: "财务管理", "recharge-orders": "财务管理", "monthly-bills": "财务管理",
+  "wallet-logs": "财务管理", "credit-logs": "财务管理", "credit-records": "财务管理",
+  addresses: "账户设置",
+};
+function groupFor(key: string) {
+  return (session.actor === "client" && clientGroups[key]) || resources[key]?.group;
+}
 const groups = computed(() => {
   const result: Record<
     string,
@@ -31,19 +44,39 @@ const groups = computed(() => {
       !session.can(key)
     )
       continue;
-    (result[item.group] ||= []).push({
+    (result[groupFor(key)] ||= []).push({
       key,
       item: resourceFor(key, session.actor),
     });
   }
   return result;
 });
+const remindersOpen = ref(false),
+  remindersBusy = ref(false),
+  remindersError = ref(""),
+  reminders = ref<Row[]>([]);
+async function refreshReminders() {
+  remindersBusy.value = true;
+  remindersError.value = "";
+  try {
+    const result = await request("/cards/disconnect-manual/summary");
+    reminders.value = result.data.reminders || [];
+  } catch (e) {
+    remindersError.value = (e as Error).message;
+  } finally {
+    remindersBusy.value = false;
+  }
+}
+function toggleReminders() {
+  remindersOpen.value = !remindersOpen.value;
+  if (remindersOpen.value) void refreshReminders();
+}
 const expandedGroup = ref<string | null>(null);
 const navigationId = useId();
 watch(
   () => route.params.resource,
   (resource) => {
-    const group = resources[String(resource)]?.group;
+    const group = groupFor(String(resource));
     expandedGroup.value = group && groups.value[group] ? group : null;
   },
   { immediate: true },
@@ -155,6 +188,45 @@ function logout() {
           ><ChevronRight :size="14" /><strong>{{ title }}</strong>
         </div>
         <div class="topbar-actions">
+          <div
+            v-if="session.actor === 'admin' && session.can('cards')"
+            class="reminder-wrap"
+          >
+            <button
+              class="icon-button"
+              aria-label="人工处置提醒"
+              :aria-expanded="remindersOpen"
+              @click="toggleReminders"
+            >
+              <Bell :size="19" />
+            </button>
+            <div v-if="remindersOpen" class="reminder-panel">
+              <div class="reminder-heading">
+                <strong>人工处置提醒</strong
+                ><button
+                  type="button"
+                  :disabled="remindersBusy"
+                  @click="refreshReminders"
+                >
+                  刷新
+                </button>
+              </div>
+              <p v-if="remindersError" class="error" role="alert">
+                {{ remindersError }}
+              </p>
+              <p v-else-if="remindersBusy">加载中…</p>
+              <p v-else-if="!reminders.length">暂无待处理提醒</p>
+              <RouterLink
+                v-for="item in reminders"
+                :key="item.key"
+                :to="item.target_route"
+                class="reminder-item"
+                @click="remindersOpen = false"
+                ><strong>{{ item.title }}</strong
+                ><small>{{ item.desc }}</small></RouterLink
+              >
+            </div>
+          </div>
           <span class="today">{{
             new Intl.DateTimeFormat("zh-CN", {
               month: "long",

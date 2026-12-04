@@ -77,7 +77,7 @@ public class FinanceService {
         "FROM wallet_logs l JOIN wallets w ON w.id=l.wallet_id WHERE w.agent_id=:agent AND"
             + " l.log_type IN"
             + " ('admin','order_deduct','order_refund','bill_payment','credit_repay')",
-        "l.id,l.log_type,l.log_type AS"
+        "l.id,COALESCE(l.business_no,CAST(l.id AS CHAR)) business_no,l.log_type,l.log_type AS"
             + " type,l.amount,l.balance_before,l.balance_after,l.credit_used_before,l.credit_used_after,l.remark,l.created_at",
         "l.id DESC",
         Map.of("agent", actor.id()),
@@ -217,7 +217,9 @@ public class FinanceService {
       args.put("trade", "%" + tradeNo + "%");
     }
     var f = new ListFilters(filters,args);
-    f.equal("agent_id","r.agent_id").equal("amount_type","r.amount_type").equal("payment_status","r.payment_status").dates("from_date","to_date","r.created_at");
+    f.equal("agent_id","r.agent_id").equal("amount_type","r.amount_type").dates("from_date","to_date","r.created_at");
+    if ("__empty__".equals(f.value("payment_status"))) from += " AND (r.payment_status IS NULL OR r.payment_status='')";
+    else f.equal("payment_status","r.payment_status");
     return db.paginate(from+f, "r.*,a.name agent_name", "r.id DESC", args, page, size);
   }
 
@@ -235,13 +237,10 @@ public class FinanceService {
             "payment_note"));
     var amount = Values.money(body.get("amount"), "amount", false);
     var payment = PaymentConfirmation.parse(body);
+    if (!"unpaid".equals(payment.status())) throw Api.denied();
     String type = Values.text(body, "amount_type", 20, true);
     if (!Set.of("bank_transfer", "alipay", "wechat").contains(type)) throw Api.bad("付款方式不正确");
-    String tradeNo =
-        "CZ"
-            + LocalDateTime.now(ZoneId.of("Asia/Shanghai"))
-                .format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"))
-            + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+    String tradeNo = db.nextBusinessNumber("SK");
     var data = new HashMap<String, Object>();
     data.put("agent_id", actor.id());
     data.put("trade_no", tradeNo);
@@ -285,16 +284,7 @@ public class FinanceService {
 
   @Transactional
   public Map<String, Object> confirmRecharge(Actor actor, long id, Map<String, Object> body) {
-    policy.requireFinance(actor);
-    Values.only(body, Set.of("payment_status", "payment_note"));
-    var payment = PaymentConfirmation.parse(body);
-    var order =
-        db.one(
-            "SELECT * FROM recharge_orders WHERE id=:id AND agent_id=:agent FOR UPDATE",
-            Map.of("id", id, "agent", actor.id()));
-    if ("rejected".equals(order.get("status"))) throw Api.conflict("该付款登记已被驳回，请重新登记");
-    payment.save(db, audit, actor, "recharge_orders", id, amount(order, "amount"));
-    return db.one("SELECT * FROM recharge_orders WHERE id=:id", Map.of("id", id));
+    throw Api.denied();
   }
 
   @Transactional
@@ -303,6 +293,7 @@ public class FinanceService {
     Values.only(body, Set.of("payment_status", "payment_note"));
     var payment = PaymentConfirmation.parse(body);
     var order = db.one("SELECT * FROM recharge_orders WHERE id=:id FOR UPDATE", Map.of("id", id));
+    if (order.get("purchase_order_id") != null) throw Api.conflict("订单关联登记请在采购订单中处理");
     if (!Set.of("pending", "approved").contains(Objects.toString(order.get("status"))))
       throw Api.conflict("该收款登记已被驳回");
     db.update(
@@ -325,7 +316,7 @@ public class FinanceService {
     actor.require("recharge-orders", "operate");
     if (reason == null || reason.trim().isEmpty() || reason.trim().length() > 500)
       throw Api.bad("请填写1至500字的驳回原因");
-    db.one("SELECT id FROM recharge_orders WHERE id=:id", Map.of("id", id));
+    if (db.one("SELECT purchase_order_id FROM recharge_orders WHERE id=:id", Map.of("id", id)).get("purchase_order_id") != null) throw Api.conflict("订单关联登记请在采购订单中处理");
     if (db.update(
             "UPDATE recharge_orders SET"
                 + " status='rejected',remark=:reason,approver_id=:actor,approved_at=NOW(6),updated_at=NOW(6)"
@@ -358,7 +349,7 @@ public class FinanceService {
       throw Api.conflict("账单尚未出账，请先核对账单金额");
     if (order != null && !Objects.equals(order.get("agent_id"), bill.get("agent_id")))
       throw Api.conflict("订单与账单客户不一致，请先核对");
-    if (order != null) payment.order(db, audit, actor, order);
+    if (order != null) throw Api.conflict("采购订单关联账单请在采购订单中办理付款");
     else {
       payment.save(db, audit, actor, "monthly_bills", id, amount(bill, "total_amount"));
       db.update("UPDATE monthly_bills SET pay_time=:time WHERE id=:id", payment.nullableTime(id));

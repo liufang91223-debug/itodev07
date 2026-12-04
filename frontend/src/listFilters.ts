@@ -97,6 +97,7 @@ const configs: Record<string, ListFilter[]> = {
     input("agent_name", "客户名称"),
     choices("delivery_method", "收货方式", ["商家邮寄", "自提"]),
     input("order_no", "订单编号"),
+    select("payment_status", "支付状态", [["__empty__", "—"], ["unpaid", "待支付"], ["deferred", "延期支付"], ["partial", "部分支付"], ["pending_confirm", "待确认"], ["paid", "已支付"]]),
     input("tracking_no", "快递单号"),
     input("project_no", "项目编号"),
     input("sales_person", "责任销售"),
@@ -125,6 +126,7 @@ const configs: Record<string, ListFilter[]> = {
     ...dates,
   ],
   "recharge-orders": [
+    select("payment_status", "支付状态", [["__empty__", "—"], ["unpaid", "待支付"], ["deferred", "延期支付"], ["partial", "部分支付"], ["pending_confirm", "待确认"], ["paid", "已支付"]]),
     choices("status", "审批状态", ["pending", "approved", "rejected"]),
     ...dates,
   ],
@@ -222,12 +224,13 @@ export function filtersFor(key: string, actor: string): ListFilter[] {
     if (key === "cards")
       return [
         input("pretty_number", "靓号"),
+        select("carrier", "运营商", []),
         select("status", "SIM卡状态", []),
         input("remark", "备注"),
       ];
     if (key === "orders")
       return configs.orders!.filter((f) =>
-        ["status", "from_date", "to_date"].includes(f.key),
+        ["status", "order_no", "payment_status", "from_date", "to_date"].includes(f.key),
       );
     if (key === "monthly-bills")
       return configs[key]!.filter(

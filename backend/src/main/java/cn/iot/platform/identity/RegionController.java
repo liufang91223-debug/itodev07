@@ -5,7 +5,7 @@ import java.util.*;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-@RequestMapping("/api/v1/admin/regions")
+@RequestMapping({"/api/v1/admin/regions", "/api/v1/client/regions"})
 public class RegionController {
   private final Db db;
 
@@ -15,7 +15,8 @@ public class RegionController {
 
   @GetMapping
   Object tree() {
-    Actor.current().require("agents", "view");
+    if (Actor.current().admin()) Actor.current().require("agents", "view");
+    else Actor.current().requireClient();
     var nodes = new LinkedHashMap<String, Map<String, Object>>();
     for (var row :
         db.rows(

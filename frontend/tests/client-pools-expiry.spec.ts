@@ -1,0 +1,54 @@
+import { test, expect, type Page } from "@playwright/test";
+
+async function fixture(page: Page) {
+  const calls: URL[] = [];
+  await page.addInitScript(() => { sessionStorage.setItem("iot_token", "fixture"); sessionStorage.setItem("iot_area", "client"); });
+  await page.route("**/api/v1/**", async (route) => {
+    const url = new URL(route.request().url()); calls.push(url);
+    const path = url.pathname.replace("/api/v1/client", "");
+    if (path === "/auth/me") return route.fulfill({ json: { code: 0, data: { user: { agent_level: 1 }, permissions: {} } } });
+    if (path === "/agent-pools") return route.fulfill({ json: { code: 0, total: 1, items: [{ id: 42, pool_name: "测试池", product_name: "测试套餐", total_cards: null, used_capacity_mb: 0 }] } });
+    if (path === "/agent-pools/42/cards") return route.fulfill({ json: { code: 0, total: 21, items: [{ id: 7, iccid: "89860000000000000000", status: "active", customer_flow_used: 0 }] } });
+    if (path === "/expiry-management/summary") return route.fulfill({ json: { code: 0, data: { levels: [4, 2, 1], groups: [{ base_product_name: "测试套餐", remaining_months: 2, count: 2 }] } } });
+    if (path === "/expiry-management/export") return route.fulfill({ contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", body: "fixture" });
+    if (path === "/expiry-management") return route.fulfill({ json: { code: 0, total: 2, items: [{ id: 1, iccid: "89860000000000000001", base_product_name: "测试套餐", remaining_months: 2 }] } });
+    return route.fulfill({ json: { code: 0, data: [] } });
+  });
+  return calls;
+}
+
+test("客户流量池支持搜索、查看卡片及分页", async ({ page }) => {
+  const calls = await fixture(page);
+  await page.goto("/client/agent-pools");
+  await expect(page.getByRole("link", { name: "流量池" })).toBeVisible();
+  await expect(page.locator("tbody").first()).toContainText("测试池");
+  await expect(page.locator("tbody").first()).toContainText("—");
+  await expect(page.locator("tbody").first()).toContainText("0");
+  await page.getByLabel("搜索关键词").fill("测试池");
+  await page.getByRole("button", { name: "查询", exact: true }).click();
+  await expect.poll(() => calls.filter(x => x.pathname.endsWith("/agent-pools")).at(-1)?.searchParams.get("keyword")).toBe("测试池");
+  await page.getByRole("button", { name: "查看池内卡" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("已激活");
+  await expect(dialog).toContainText("89860000000000000000");
+  await dialog.getByLabel("卡号搜索").fill("898600");
+  await dialog.getByRole("button", { name: "查询" }).click();
+  await expect.poll(() => calls.filter(x => x.pathname.endsWith("/agent-pools/42/cards")).at(-1)?.searchParams.get("keyword")).toBe("898600");
+  await dialog.getByRole("button", { name: "下一页" }).click();
+  await expect.poll(() => calls.filter(x => x.pathname.endsWith("/agent-pools/42/cards")).at(-1)?.searchParams.get("page")).toBe("2");
+});
+
+test("到期管理展示完整统计并按档位筛选明细", async ({ page }) => {
+  const calls = await fixture(page);
+  await page.goto("/client/expiry-management");
+  await expect(page.getByRole("link", { name: "到期管理" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "本月到期（4）" })).toBeVisible();
+  await page.getByRole("button", { name: "剩余1个月（2）" }).click();
+  await expect.poll(() => calls.filter(x => x.pathname.endsWith("/expiry-management")).at(-1)?.searchParams.get("remaining_months")).toBe("2");
+  await expect(page.getByText("89860000000000000001")).toBeVisible();
+  await expect(page.getByText("共 2 张，第 1 页")).toBeVisible();
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("button", { name: "导出明细" }).click();
+  await downloading;
+  expect(calls.find(x => x.pathname.endsWith("/expiry-management/export"))?.searchParams.get("remaining_months")).toBe("2");
+});

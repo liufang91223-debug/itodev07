@@ -37,8 +37,8 @@ public class CardTransfers {
     if (actor.admin()) actor.require("card-transfers", "view");
     else actor.requireClient();
     var args = new HashMap<String, Object>();
-    // Include the original platform delivery directly, so existing deliveries are visible
-    // without backfilling or performing another transfer. Negative ids identify delivery details.
+    // Platform delivery remains visible to admins; clients see only customer transfer records.
+    // Negative ids identify delivery details.
     String from = """
         FROM (
           SELECT t.id,t.batch_no,t.iccid,t.card_id,t.from_agent_id,t.from_agent_name,
@@ -60,7 +60,7 @@ public class CardTransfers {
         """;
     if (!actor.admin()) {
       from +=
-          " AND (CASE WHEN r.transfer_type='delivery' THEN r.to_agent_id ELSE r.operator_agent_id END) IN (SELECT a.id FROM agents a JOIN agents me ON me.id=:me WHERE"
+          " AND r.transfer_type<>'delivery' AND r.operator_agent_id IN (SELECT a.id FROM agents a JOIN agents me ON me.id=:me WHERE"
               + " a.deleted_at IS NULL AND (a.id=me.id OR a.path LIKE CONCAT(me.path,'/%')))";
       args.put("me", actor.id());
     }
@@ -208,7 +208,7 @@ public class CardTransfers {
             Map.of("iccids", resolved.keySet()));
     var mainByIccid = new HashMap<String, Map<String, Object>>();
     for (var main : mainCards) mainByIccid.put(main.get("iccid").toString(), main);
-    String batch = "CT" + UUID.randomUUID().toString().replace("-", "");
+    String batch = db.nextBusinessNumber("KH");
     for (var entry : resolved.entrySet()) {
       var card = entry.getValue();
       var main = mainByIccid.get(entry.getKey());

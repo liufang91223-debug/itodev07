@@ -5,6 +5,8 @@ test("客户端卡号展示指定字段及客户套餐数据，保留零值、�
 }) => {
   const card = {
     id: 1,
+    agent_id: 1,
+    status_changed_at: "2026-12-01T11:22:33",
     iccid: "89860893162690510000",
     msisdn: "1064823456789",
     imsi: "460130478058669",
@@ -33,7 +35,10 @@ test("客户端卡号展示指定字段及客户套餐数据，保留零值、�
       await route.fulfill({
         json: {
           code: 0,
-          data: { user: { name: "测试客户", agent_level: 1 }, permissions: {} },
+          data: {
+            user: { name: "测试客户", agent_level: 1, id: 1 },
+            permissions: {},
+          },
         },
       });
     } else if (new URL(route.request().url()).pathname.endsWith("/cards")) {
@@ -47,9 +52,26 @@ test("客户端卡号展示指定字段及客户套餐数据，保留零值、�
       await route.fulfill({
         json: { code: 0, items: [card, empty], total: 2 },
       });
+    } else if (new URL(route.request().url()).pathname.endsWith("/cards/1")) {
+      await route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            ...card,
+            purchase_order: {
+              order_no: "PO261204001",
+              status: "已完成",
+              unit_price: 1,
+              quantity: 10,
+            },
+          },
+        },
+      });
     } else await route.fulfill({ json: { code: 0, data: [] } });
   });
   await page.goto("/client/cards");
+  await expect(page.getByRole("button", { name: "批量修改备注" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "修改备注", exact: true })).toHaveCount(0);
   const table = page.locator(".data-panel table");
   const headers = [
     "ICCID",
@@ -73,7 +95,7 @@ test("客户端卡号展示指定字段及客户套餐数据，保留零值、�
     "设备名称",
     "备注",
   ];
-  await expect(table.locator("thead th")).toHaveText(["", ...headers, "操作"]);
+  await expect(table.locator("thead th")).toHaveText(["", ...headers]);
   const rows = table.locator("tbody tr");
   await expect(rows.first().locator("td")).toHaveText([
     "",
@@ -97,7 +119,6 @@ test("客户端卡号展示指定字段及客户套餐数据，保留零值、�
     "—",
     "—",
     "—",
-    "修改备注",
   ]);
   await expect(rows.nth(1).locator("td").nth(8)).toHaveText("0.00 MB");
   await expect(rows.nth(1).locator("td").nth(9)).toHaveText("0.00 MB");
@@ -107,13 +128,66 @@ test("客户端卡号展示指定字段及客户套餐数据，保留零值、�
     "停机",
   ]);
   await table.getByRole("button", { name: card.iccid, exact: true }).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.locator("dt")).toHaveText(headers);
-  await expect(dialog).toContainText("客户共享池");
-  await expect(dialog).not.toContainText("上游原始套餐");
-  await dialog.getByRole("button", { name: "关闭弹窗" }).click();
+  const detail = page.locator(".client-card-detail");
+  await expect(detail).toContainText("客户共享池");
+  await expect(detail).toContainText("PO261204001");
+  await expect(detail).not.toContainText("上游原始套餐");
+  await detail.getByRole("button", { name: "返回卡片列表" }).click();
+  await expect(table).toBeVisible();
   await page.screenshot({
     path: "test-artifacts/client-card-columns.png",
     fullPage: true,
   });
+});
+
+test("待激活卡确认后立即激活", async ({ page }) => {
+  let active = false;
+  const card = {
+    id: 31,
+    agent_id: 7,
+    current_holder_agent_id: 7,
+    iccid: "89860000000000000031",
+    status: "pending",
+    current_holder_name: "当前单位",
+  };
+  await page.addInitScript(() => {
+    sessionStorage.setItem("iot_token", "fixture");
+    sessionStorage.setItem("iot_area", "client");
+  });
+  await page.route("**/api/v1/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/auth/me"))
+      return route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            user: { id: 7, name: "测试", agent_level: 1 },
+            permissions: {},
+          },
+        },
+      });
+    if (path.endsWith("/activate")) {
+      active = true;
+      return route.fulfill({ json: { code: 0, data: { id: 1, warnings: [] } } });
+    }
+    if (path.endsWith("/cards/31"))
+      return route.fulfill({
+        json: { code: 0, data: { ...card, status: active ? "active" : "pending" } },
+      });
+    if (path.endsWith("/cards"))
+      return route.fulfill({ json: { code: 0, items: [card], total: 1 } });
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: { statuses: { pending: "待激活" }, carriers: [] },
+      },
+    });
+  });
+  await page.goto("/client/cards");
+  await page.getByRole("button", { name: card.iccid }).click();
+  await page.getByRole("button", { name: "激活此卡片" }).click();
+  await expect(page.getByRole("dialog")).toContainText("立即激活平台内的客户卡");
+  await page.getByRole("button", { name: "确认激活" }).click();
+  await expect(page.getByRole("button", { name: "激活此卡片" })).toHaveCount(0);
+  await expect(page.getByRole("status")).toContainText("卡片已激活");
 });

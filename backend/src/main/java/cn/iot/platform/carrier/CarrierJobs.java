@@ -71,8 +71,10 @@ public class CarrierJobs implements AutoCloseable {
       else{
         String filter=Boolean.TRUE.equals(body.get("all_cards"))?"":" AND c.iccid IN (:cards)";
         if(priority==0)filter+=pollingScope(accountRow,mode);
-        if(mode.equals("fill_info"))filter+=" AND (NULLIF(c.msisdn,'') IS NULL OR NULLIF(c.imsi,'') IS NULL OR c.open_date IS NULL OR c.activate_time IS NULL)";
-        int inserted=db.update("INSERT INTO carrier_query_items(job_id,iccid) SELECT :job,c.iccid FROM cards c WHERE c.deleted_at IS NULL AND EXISTS(SELECT 1 FROM sim_card_inventories i WHERE i.card_id=c.id AND i.carrier_account_id=:account)"+filter,p);
+        boolean activationGap=priority==0 && mode.equals("fill_info") && Boolean.TRUE.equals(params.get("activation_gap"));
+        if(activationGap)filter+=activationGapScope();
+        else if(mode.equals("fill_info"))filter+=" AND (NULLIF(c.msisdn,'') IS NULL OR NULLIF(c.imsi,'') IS NULL OR c.open_date IS NULL OR c.activate_time IS NULL)";
+        int inserted=db.update("INSERT INTO carrier_query_items(job_id,iccid) SELECT :job,c.iccid FROM cards c WHERE c.deleted_at IS NULL AND EXISTS(SELECT 1 FROM sim_card_inventories i WHERE i.card_id=c.id AND i.carrier_account_id=:account)"+filter+(activationGap?" ORDER BY c.id LIMIT 2000":""),p);
         if(priority!=0&&!mode.equals("fill_info")&&(inserted==0||!selected.isEmpty()&&inserted!=selected.size()))throw Api.bad("部分卡号不属于该账户或已删除，请刷新后重试");
       }
       db.update("UPDATE carrier_query_jobs SET total_count=(SELECT COUNT(*) FROM carrier_query_items WHERE job_id=:job) WHERE id=:job",p);
@@ -86,6 +88,9 @@ public class CarrierJobs implements AutoCloseable {
   private static String pollingScope(Map<String,Object> account,String mode){
     return " AND COALESCE(c.status,'') NOT IN ('cancelled','已销户','已销卡')"
       +(mode.equals("group")&&!CarrierGateway.third(account)&&CarrierGateway.carrier(account).equals("移动")?" AND NULLIF(TRIM(c.msisdn),'') IS NOT NULL":"");
+  }
+  private static String activationGapScope(){
+    return " AND NULLIF(TRIM(c.msisdn),'') IS NOT NULL AND (c.open_date IS NULL OR (TRIM(COALESCE(c.carrier_card_status,''))='已激活' AND c.activate_time IS NULL))";
   }
   public List<Map<String,Object>> list(Actor actor,long account){actor.require("carrier-accounts","view");return db.rows("SELECT j.*, (SELECT COUNT(*) FROM carrier_query_items i WHERE i.job_id=j.id AND i.state IN ('succeeded','partial','failed','cancelled')) processed_count FROM carrier_query_jobs j WHERE j.account_id=:id ORDER BY id DESC LIMIT 50",Map.of("id",account));}
   public Map<String,Object> detail(Actor actor,long account,long job,int page){actor.require("carrier-accounts","view");if(page<1)throw Api.bad("页码错误");var r=db.one("SELECT * FROM carrier_query_jobs WHERE id=:job AND account_id=:account",Map.of("job",job,"account",account));var p=Map.of("job",job,"offset",(long)(page-1)*100);var out=new LinkedHashMap<String,Object>(r);out.put("counts",db.rows("SELECT state,COUNT(*) count FROM carrier_query_items WHERE job_id=:job GROUP BY state",p));out.put("items",db.rows("SELECT * FROM carrier_query_items WHERE job_id=:job ORDER BY id LIMIT 100 OFFSET :offset",p));out.put("page",page);return out;}
@@ -117,7 +122,8 @@ public class CarrierJobs implements AutoCloseable {
         // A card may have been cancelled, deleted, or moved after the schedule snapshot was queued.
         if(Values.id(job,"priority")==0&&!Set.of("token","pool_sync").contains(CarrierGateway.text(job,"mode"))){
           var scope=new HashMap<String,Object>(p);scope.put("iccid",item.get("iccid"));
-          if(db.count("SELECT COUNT(*) FROM cards c WHERE c.iccid=:iccid AND c.deleted_at IS NULL AND EXISTS(SELECT 1 FROM sim_card_inventories i WHERE i.card_id=c.id AND i.carrier_account_id=:account)"+pollingScope(gateway.account(account),CarrierGateway.text(job,"mode")),scope)==0){
+          if(db.count("SELECT COUNT(*) FROM cards c WHERE c.iccid=:iccid AND c.deleted_at IS NULL AND EXISTS(SELECT 1 FROM sim_card_inventories i WHERE i.card_id=c.id AND i.carrier_account_id=:account)"+pollingScope(gateway.account(account),CarrierGateway.text(job,"mode"))
+              +("fill_info".equals(job.get("mode"))&&Boolean.TRUE.equals(readMap(job.get("parameters_json")).get("activation_gap"))?activationGapScope():""),scope)==0){
             tx.executeWithoutResult(s->{guard(account,owner);db.update("UPDATE carrier_query_items SET state='cancelled',reading_json=:reason,updated_at=NOW(6) WHERE id=:item",Map.of("item",itemId,"reason",write(Map.of("skipped_reason","卡片已不在自动轮询范围"))));finish(id);});
             continue;
           }

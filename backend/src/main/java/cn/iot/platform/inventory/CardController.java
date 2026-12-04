@@ -8,7 +8,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 public class CardController {
   public static final String COLUMNS =
-      "c.id,c.iccid,c.msisdn,c.imsi,c.agent_id,c.current_holder_agent_id,c.status,c.package_name,c.package_capacity,c.capacity_unit,c.carrier_card_status,c.communication_status,c.flow_used,c.customer_flow_used,c.activate_time,c.expire_time,c.remark,c.created_at,c.updated_at,a.name"
+      "c.id,c.iccid,c.msisdn,c.imsi,c.agent_id,c.current_holder_agent_id,c.status,c.status_changed_at,c.package_name,c.package_capacity,c.capacity_unit,c.carrier_card_status,c.communication_status,c.flow_used,c.customer_flow_used,c.activate_time,c.expire_time,c.remark,c.created_at,c.updated_at,a.name"
           + " agent_name";
   private final Db db;
 
@@ -19,7 +19,7 @@ public class CardController {
           + " c.topup_month=:topupMonth THEN COALESCE(c.month_topup_mb,0) ELSE 0 END)";
   // Client labels retain the legacy customer package/pool and customer lifecycle semantics.
   private static final String CLIENT_COLUMNS =
-      ",o.name carrier,h.name current_holder_name,COALESCE(p.name,NULLIF(c.package_name,''))"
+      ",o.name carrier,CASE WHEN COALESCE(c.current_holder_agent_id,c.agent_id)=:viewer THEN '当前单位' ELSE h.name END current_holder_name,COALESCE(p.name,NULLIF(c.package_name,''))"
           + " customer_package_name,pool.pool_name"
           + " customer_pool_name,COALESCE(p.package_capacity,c.package_capacity)"
           + " customer_package_capacity,COALESCE(p.capacity_unit,c.capacity_unit,'MB')"
@@ -102,7 +102,7 @@ public class CardController {
       args.put("agent", agent_id);
     }
     var f = new ListFilters(filters, args);
-    f.like("pretty_number", "c.pretty_number").like("remark", "COALESCE(sc.remarks,c.remark)");
+    f.like("pretty_number", "c.pretty_number").like("remark", "COALESCE(sc.remarks,c.remark)").equal("carrier", "o.name");
     var result = db.paginate(from + f, cardColumns(actor), "c.id DESC", args, page, size);
     enrich((List<Map<String, Object>>) result.get("items"));
     return result;
@@ -136,7 +136,7 @@ public class CardController {
   @GetMapping("/api/v1/client/cards/filter-options")
   Object options() {
     Actor.current().requireClient();
-    return Api.ok(Map.of("statuses", AdminCardList.STATUSES));
+    return Api.ok(Map.of("statuses", AdminCardList.STATUSES, "carriers", db.rows("SELECT DISTINCT o.name FROM cards c JOIN operator_configs o ON o.id=c.operator_id WHERE " + CardScope.visible(Actor.current(), new HashMap<>(Map.of("viewer", Actor.current().id()))) + " ORDER BY o.name", Map.of("viewer", Actor.current().id()))));
   }
 
   @GetMapping("/api/v1/client/cards/{id:[0-9]+}")
@@ -149,6 +149,12 @@ public class CardController {
         db.one(
             "SELECT " + cardColumns(actor) + " " + cardFrom(actor, args) + " AND c.id=:id", args);
     enrich(List.of(row));
+    if (!actor.admin()) {
+      var order = db.rows("SELECT po.id,po.order_no,po.status,po.created_at,oi.billing_mode,oi.service_cycle,oi.period_count,oi.quantity,oi.unit_price,ar.batch_no,d.created_at allocated_at FROM allocation_details d JOIN allocation_records ar ON ar.id=d.allocation_id JOIN purchase_orders po ON po.id=ar.order_id JOIN order_items oi ON oi.order_id=po.id AND oi.base_product_id=(SELECT COALESCE(sc.base_product_id,c.base_product_id) FROM cards c LEFT JOIN agent_sim_cards sc ON sc.iccid=c.iccid WHERE c.id=:id) WHERE d.iccid=:iccid AND d.status='成功' AND po.agent_id=:viewer ORDER BY d.id DESC,oi.id LIMIT 1", Map.of("id",id,"iccid",row.get("iccid"),"viewer",actor.id()));
+      row.put("purchase_order", order.isEmpty() ? null : order.getFirst());
+      var pending = db.rows("SELECT id FROM client_activation_requests WHERE card_id=:id AND status='pending' LIMIT 1", Map.of("id",id));
+      row.put("activation_pending", !pending.isEmpty());
+    }
     return Api.ok(row);
   }
 

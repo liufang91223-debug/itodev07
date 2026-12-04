@@ -175,7 +175,12 @@ const pages = computed(() => Math.max(1, Math.ceil(total.value / size.value)));
 const listFilters = ref(
   filtersFor(key, session.actor).map((f) => ({
     ...f,
-    options: config.fields?.find((x) => x.key === f.key)?.options || f.options,
+    options:
+      key === "card-transfers" &&
+      f.key === "transfer_type" &&
+      session.actor === "client"
+        ? f.options?.filter((option) => option[0] !== "delivery")
+        : config.fields?.find((x) => x.key === f.key)?.options || f.options,
   })),
 );
 const filterValues = ref<Record<string, string>>(
@@ -218,9 +223,11 @@ async function loadFilterOptions() {
   if (key !== "cards" || session.actor !== "client") return;
   try {
     const options = (await request("/cards/filter-options")).data;
+    const carrier = listFilters.value.find((f) => f.key === "carrier");
+    if (carrier) carrier.options = (options.carriers || []).map((c: Row) => [c.name, c.name]);
     const field = listFilters.value.find((f) => f.key === "status");
     if (field)
-      field.options = Object.entries(options.statuses).map(([value, label]) => [
+      field.options = Object.entries(options.statuses || {}).map(([value, label]) => [
         value,
         String(label),
       ]);
@@ -301,6 +308,8 @@ function changePage(delta: number) {
 function showValue(row: Row, column: Column) {
   const v = row[column.key];
   if (v == null || v === "") return "—";
+  if (["orders", "recharge-orders"].includes(key) && column.key === "payment_status")
+    return ({ unpaid: "待支付", deferred: "延期支付", partial: "部分支付", pending_confirm: "待确认", paid: "已支付" } as Record<string,string>)[String(v)] || String(v);
   if (column.key === "overspeed_stop")
     return Number(v) === 1 ? "已开启" : "已关闭";
   if (key === "carrier-accounts" && column.key === "api_enabled")
@@ -374,19 +383,19 @@ function availableActions(row: Row) {
     review:
       key === "recharge-orders" &&
       ["pending", "approved"].includes(row.status) &&
-      can("operate"),
-    payment:
-      (key === "orders" ||
-        (key === "recharge-orders" &&
-          session.actor === "client" &&
-          row.status !== "rejected")) &&
-      (can("operate") ||
-        (session.actor === "client" &&
-          Number(session.user?.agent_level) === 1)),
+      !row.purchase_order_id && !["paid", "已支付"].includes(row.payment_status) && can("operate"),
+    payment: key === "orders" && (session.actor === "client" ? Number(session.user?.agent_level) === 1 : can("operate")) && ["unpaid", "deferred", "partial"].includes(row.payment_status) && !["已取消", "已退回"].includes(row.status),
+    orderDecision: key === "orders" && session.actor !== "client" && can("operate") && !!row.pending_payment_id,
+    requestPayment:
+      key === "recharge-orders" && !row.purchase_order_id &&
+      session.actor === "client" &&
+      Number(session.user?.agent_level) === 1 &&
+      ["unpaid", "待支付"].includes(row.payment_status) &&
+      !["rejected", "已取消", "已退回"].includes(row.status),
     pay:
       key === "monthly-bills" &&
       (session.actor === "client" || can("operate")) &&
-      ["已出", "欠费"].includes(row.bill_status),
+      ["已出", "欠费"].includes(row.bill_status) && !row.purchase_order_id,
     delete:
       !!config.fields &&
       key !== "orders" &&
@@ -810,7 +819,12 @@ async function openEdit(row?: Row) {
       return;
     }
   }
-  paymentStatus.value = row?.payment_status === "paid" ? "paid" : "";
+  paymentStatus.value =
+    session.actor === "client"
+      ? "unpaid"
+      : row?.payment_status === "paid"
+        ? "paid"
+        : "";
   paymentNote.value = row?.payment_note || "";
   editing.value = true;
 }
@@ -839,7 +853,7 @@ async function save() {
             : value;
     }
     if (["orders", "recharge-orders"].includes(key)) {
-      body.payment_status = paymentStatus.value;
+      body.payment_status = key === "orders" ? "unpaid" : paymentStatus.value;
       body.payment_note = paymentNote.value || null;
     }
     if (key === "card-transfers") {
@@ -881,22 +895,29 @@ const action = ref<{
       | "reject"
       | "pay"
       | "payment"
+      | "request-payment"
+      | "order-confirm"
+      | "order-reject"
       | "cancel-order"
       | "return-order"
       | "to-cart";
     row: Row;
   } | null>(null),
   reason = ref("");
+const paymentAmount = ref<number | string>(""), deferDays = ref<number | string>(""), requestKey = ref(""), refundConfirmed = ref(false);
 const actionTitle = computed(() =>
   action.value
     ? {
         delete: "确认删除",
         approve: "确认收款登记",
-        payment: "确认支付状态",
+        payment: "提交线下付款",
+        "order-confirm": "确认收款",
+        "order-reject": "驳回付款",
+        "request-payment": "提交线下付款信息",
         reject: "驳回收款登记",
         pay: "确认账单支付状态",
-        "cancel-order": "确认取消采购订单",
-        "return-order": "退回采购订单",
+        "cancel-order": `确认取消${config.title}`,
+        "return-order": `退回${config.title}`,
         "to-cart": "重新加入购物车",
       }[action.value.type]
     : "",
@@ -913,18 +934,37 @@ function confirmAction(
     | "reject"
     | "pay"
     | "payment"
+    | "request-payment"
+    | "order-confirm"
+    | "order-reject"
     | "cancel-order"
     | "return-order"
     | "to-cart",
   row: Row,
 ) {
   action.value = { type, row };
+  paymentAmount.value = Math.max(0, Number(row.total_amount || 0) - Number(row.confirmed_amount || 0)).toFixed(2);
+  deferDays.value = "";
+  requestKey.value = crypto.randomUUID();
+  refundConfirmed.value = false;
   paymentStatus.value = ["paid", "已支付"].includes(row.payment_status)
     ? "paid"
     : "unpaid";
-  paymentNote.value = row.payment_note || "";
+  paymentNote.value =
+    (type === "request-payment"
+      ? row.payment_request_note
+      : row.payment_note) || "";
   reason.value = "";
   formError.value = "";
+}
+async function deferPayment() {
+  if (!action.value || saving.value) return;
+  saving.value = true; formError.value = "";
+  try {
+    await request(`/orders/${action.value.row.id}/payment-deferral`, { method: "POST", body: JSON.stringify({ days: deferDays.value }) });
+    action.value = null; notice.value = "已延期支付并生成登记单。"; await load();
+  } catch (e) { formError.value = (e as Error).message; }
+  finally { saving.value = false; }
 }
 async function executeAction() {
   if (!action.value || saving.value) return;
@@ -932,6 +972,14 @@ async function executeAction() {
   formError.value = "";
   const { type, row } = action.value;
   try {
+    if (type === "payment" || type === "order-confirm" || type === "order-reject") {
+      const path = type === "payment" ? `/orders/${row.id}/payment-submissions` : `/orders/${row.id}/payment-submissions/${row.pending_payment_id}/${type === "order-confirm" ? "confirm" : "reject"}`;
+      await request(path, { method: "POST", body: JSON.stringify(type === "payment" ? { amount: paymentAmount.value, note: paymentNote.value || null, request_key: requestKey.value } : type === "order-reject" ? { reason: reason.value } : {}) });
+      action.value = null;
+      notice.value = type === "payment" ? "付款信息已提交，等待管理端确认。" : "付款记录已处理。";
+      await load();
+      return;
+    }
     if (["cancel-order", "return-order", "to-cart"].includes(type)) {
       const path =
         type === "to-cart"
@@ -942,10 +990,10 @@ async function executeAction() {
       const result = await request(path, {
         method: type === "to-cart" ? "POST" : "PUT",
         ...(type === "return-order"
-          ? { body: JSON.stringify({ reason: reason.value }) }
+          ? { body: JSON.stringify({ reason: reason.value, refund_confirmed: refundConfirmed.value }) }
           : type === "cancel-order" && session.actor === "client"
-            ? { body: JSON.stringify({ status: "已取消" }) }
-            : {}),
+            ? { body: JSON.stringify({ status: "已取消", refund_confirmed: refundConfirmed.value }) }
+            : type === "cancel-order" ? { body: JSON.stringify({ refund_confirmed: refundConfirmed.value }) } : {}),
       });
       action.value = null;
       notice.value =
@@ -958,31 +1006,36 @@ async function executeAction() {
     const path =
       type === "delete"
         ? `/${key}/${row.id}`
-        : type === "payment"
-          ? `/${key}/${row.id}/payment`
+        : type === "request-payment"
+          ? `/${key}/${row.id}/payment-request`
           : type === "pay"
-            ? `/monthly-bills/${row.id}/pay`
-            : `/recharge-orders/${row.id}/${type}`;
+              ? `/monthly-bills/${row.id}/pay`
+              : `/recharge-orders/${row.id}/${type}`;
     await request(path, {
       method:
         type === "delete"
           ? "DELETE"
-          : ["pay", "payment"].includes(type)
+          : ["pay", "payment", "request-payment"].includes(type)
             ? "POST"
             : "PUT",
-      ...(type === "reject"
-        ? { body: JSON.stringify({ remark: reason.value }) }
-        : ["approve", "pay", "payment"].includes(type)
-          ? {
-              body: JSON.stringify({
-                payment_status: paymentStatus.value,
-                payment_note: paymentNote.value || null,
-              }),
-            }
-          : {}),
+      ...(type === "request-payment"
+        ? { body: JSON.stringify({ payment_request_note: paymentNote.value }) }
+        : type === "reject"
+          ? { body: JSON.stringify({ remark: reason.value }) }
+          : ["approve", "pay", "payment"].includes(type)
+            ? {
+                body: JSON.stringify({
+                  payment_status: paymentStatus.value,
+                  payment_note: paymentNote.value || null,
+                }),
+              }
+            : {}),
     });
     action.value = null;
-    notice.value = "操作已完成";
+    notice.value =
+      type === "request-payment"
+        ? "付款信息已提交，等待管理端确认。"
+        : "操作已完成";
     await load();
   } catch (e) {
     formError.value = (e as Error).message;
@@ -1102,8 +1155,8 @@ onMounted(load);
       </button>
     </div>
   </Modal>
-  <section class="data-page">
-    <div class="page-heading">
+  <section class="data-page" :class="{ 'client-card-list': key === 'cards' && session.actor === 'client' }">
+    <div v-if="!(key === 'cards' && session.actor === 'client')" class="page-heading">
       <div>
         <span class="eyebrow">{{ config.group }}</span>
         <h1>{{ config.title }}<span class="heading-dot">.</span></h1>
@@ -1416,8 +1469,9 @@ onMounted(load);
                     ].includes(c.key),
                   }"
                 >
+                  <slot v-if="slots.cell" name="cell" :row="row" :column="c" :value="showValue(row, c)" />
                   <button
-                    v-if="c.key === detailKey"
+                    v-else-if="c.key === detailKey"
                     type="button"
                     class="record-link cell-text"
                     aria-haspopup="dialog"
@@ -1506,9 +1560,18 @@ onMounted(load);
                     ><button
                       v-if="availableActions(row).payment"
                       class="text-button"
+                      :disabled="!!row.pending_payment_id"
+                      :title="row.pending_payment_id ? '请先确认或驳回待确认付款' : ''"
                       @click="confirmAction('payment', row)"
                     >
-                      确认支付</button
+                      支付</button
+                    ><template v-if="availableActions(row).orderDecision"><button class="text-button primary" @click="confirmAction('order-confirm', row)">确认支付</button><button class="text-button danger-text" @click="confirmAction('order-reject', row)">驳回付款</button></template
+                    ><button
+                      v-if="availableActions(row).requestPayment"
+                      class="text-button primary"
+                      @click="confirmAction('request-payment', row)"
+                    >
+                      付款</button
                     ><button
                       v-if="availableActions(row).pay"
                       class="text-button primary"
@@ -1608,7 +1671,7 @@ onMounted(load);
                   <StatusBadge
                     :value="entry.payment_status"
                     :label="
-                      entry.payment_status === 'paid' ? '已支付' : '未支付'
+                      ({paid:'已支付',pending_confirm:'待确认',rejected:'已驳回'} as Record<string,string>)[entry.payment_status] || '—'
                     "
                   />
                 </td>
@@ -1722,7 +1785,7 @@ onMounted(load);
       @close="editing = false"
       ><form @submit.prevent="save">
         <div v-if="key === 'orders'" class="alert">
-          登记订单时请确认实际支付状态。支持未支付先下单、审批和交付，之后可通过“确认支付”补录；钱包余额和授信额度不再限制订单。
+          新订单默认为待支付，可在订单列表登记线下付款。
         </div>
         <div v-if="key === 'agent-products' && editId" class="alert">
           <p>客户：{{ model.agent_name }}</p>
@@ -1795,7 +1858,10 @@ onMounted(load);
           >
         </div>
         <PaymentConfirmation
-          v-if="['orders', 'recharge-orders'].includes(key)"
+          v-if="
+            key === 'recharge-orders' &&
+            session.actor !== 'client'
+          "
           v-model:status="paymentStatus"
           v-model:note="paymentNote"
           :amount="model.total_amount ?? model.amount"
@@ -1873,7 +1939,15 @@ onMounted(load);
       :busy="saving"
       @close="action = null"
       ><form v-if="action" @submit.prevent="executeAction">
-        <template v-if="['approve', 'pay', 'payment'].includes(action.type)">
+        <template v-if="action.type === 'payment'">
+          <p>订单金额：¥{{ money(action.row.total_amount) }}；{{ session.actor === 'client' ? '已确认付款' : '已确认收款' }}：¥{{ money(action.row.confirmed_amount || 0) }}</p>
+          <label class="field">本次付款金额<input v-model="paymentAmount" type="number" step="0.01" min="0.01" required /></label>
+          <label class="field">线下付款信息<textarea v-model="paymentNote" maxlength="500" rows="3" /></label>
+          <label class="field">延期天数<input v-model="deferDays" type="number" min="1" max="3650" step="1" /></label>
+          <button type="button" class="button" :disabled="saving || !deferDays" @click="deferPayment">延期支付</button>
+        </template>
+        <p v-else-if="action.type === 'order-confirm' || action.type === 'order-reject'">待确认金额：¥{{ money(action.row.pending_payment_amount) }}</p>
+        <template v-else-if="['approve', 'pay'].includes(action.type)">
           <PaymentConfirmation
             v-model:status="paymentStatus"
             v-model:note="paymentNote"
@@ -1884,6 +1958,17 @@ onMounted(load);
             收款登记可在未支付时通过审核；实际付款后再次确认即可。本操作不增加钱包余额。
           </p>
         </template>
+        <label v-else-if="action.type === 'request-payment'" class="field">
+          线下付款信息<textarea
+            v-model="paymentNote"
+            required
+            maxlength="500"
+            rows="4"
+            :disabled="saving"
+            placeholder="请填写付款时间、方式及凭证等信息"
+          />
+          <small>提交后仍为待支付，等待管理端核实确认。</small>
+        </label>
         <p
           v-else-if="
             action.type === 'cancel-order' || action.type === 'return-order'
@@ -1893,11 +1978,12 @@ onMounted(load);
             action.row.order_no
           }}」？系统会检查是否已经划拨。已交付的订单无法在这里撤回，支付记录会保留。
         </p>
-        <p v-else-if="action.type === 'to-cart'">
+        <p v-if="['cancel-order', 'return-order'].includes(action.type) && Number(action.row.confirmed_amount) > 0">{{ session.actor === 'client' ? '已确认付款' : '已确认收款' }}：¥{{ money(action.row.confirmed_amount) }}；应退金额：¥{{ money(action.row.confirmed_amount) }}。<label><input type="checkbox" v-model="refundConfirmed" required /> 已线下退款</label></p>
+        <p v-if="action.type === 'to-cart'">
           将可采购的套餐重新加入购物车，采用当前价格。再次操作会继续添加，请核对购物车数量。
         </p>
         <label
-          v-if="action.type === 'reject' || action.type === 'return-order'"
+          v-if="action.type === 'reject' || action.type === 'return-order' || action.type === 'order-reject'"
           class="field"
           >驳回原因<textarea
             v-model="reason"

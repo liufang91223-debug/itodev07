@@ -137,7 +137,7 @@ public class Inbound {
       db.update("INSERT INTO operator_configs(code,name,adapter_class,config,status) VALUES(:code,:name,:adapter,'{}',1) ON DUPLICATE KEY UPDATE code=VALUES(code)", Map.of("code", code, "name", names.get(1), "adapter", code.toLowerCase(Locale.ROOT)));
       operator = Values.id(db.one("SELECT id FROM operator_configs WHERE code=:code AND status=1", Map.of("code", code)), "id");
     } else operator = Values.id(operators.getFirst(), "id");
-    String number = "RK" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss")) + UUID.randomUUID().toString().substring(0, 8);
+    String number = db.nextBusinessNumber("RK");
     var batch = new HashMap<String, Object>(common);
     batch.put("batch_no", number); batch.put("supplier_id", supplier); batch.put("carrier_account_id", account);
     batch.put("carrier_product_id", product); batch.put("billing_mode", mode); batch.put("service_cycle", Objects.toString(cp.get("service_cycle_value"),"1")+Objects.toString(cp.get("service_cycle_type"),"自然月"));

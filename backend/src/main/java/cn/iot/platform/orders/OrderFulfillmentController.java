@@ -35,8 +35,8 @@ public class OrderFulfillmentController {
   }
 
   @DeleteMapping("/{id:[0-9]+}/items/{item:[0-9]+}")
-  Object delete(@PathVariable long id, @PathVariable long item) {
-    return service.deleteItem(Actor.current(), id, item);
+  Object delete(@PathVariable long id, @PathVariable long item, @RequestBody(required = false) Map<String, Object> body) {
+    return service.deleteItem(Actor.current(), id, item, body != null && Boolean.TRUE.equals(body.get("refund_confirmed")));
   }
 
   @PostMapping("/{id:[0-9]+}/confirm-funds")

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { request, download, date, type Row } from "../api/http";
 import { useSession } from "../stores/session";
 import ClientCards from "./ClientCards.vue";
@@ -15,6 +16,8 @@ const statusKeys = new Set([
   "power_status",
 ]);
 const session = useSession();
+const route = useRoute();
+let initialized = false;
 const allowed = computed(
   () => session.actor === "admin" && session.can("cards"),
 );
@@ -59,6 +62,17 @@ const groups = [
   ["g2", "G2 运营商侧"],
   ["g3", "G3 客户侧"],
 ];
+const activationRequestsOpen = ref(false), activationRequests = ref<Row[]>([]), activationBusy = ref(false);
+async function loadActivationRequests() {
+  activationRequestsOpen.value = true; activationBusy.value = true; error.value = "";
+  try { activationRequests.value = (await request<Row[]>("/cards/activation-requests")).data; }
+  catch (e) { error.value = (e as Error).message; } finally { activationBusy.value = false; }
+}
+async function resolveActivationRequest(id: number, status: string) {
+  activationBusy.value = true; error.value = "";
+  try { await request(`/cards/activation-requests/${id}/resolve`, {method:"POST",body:JSON.stringify({status})}); await loadActivationRequests(); }
+  catch (e) { error.value = (e as Error).message; } finally { activationBusy.value = false; }
+}
 const columnsOpen = ref(false),
   details = ref<Row | null>(null);
 let generation = 0,
@@ -408,6 +422,21 @@ async function inspectHistory(id: number) {
   modalError.value = "";
   await pollAction();
 }
+watch(
+  () => [route.query.disconnect_state, route.query.reconnect_state, route.query.pre_cancelled_matured],
+  ([disconnect, reconnect, matured]) => {
+    const next: Row = {};
+    if (disconnect === "pending") next.disconnect_state = "pending";
+    if (reconnect === "pending") next.reconnect_state = "pending";
+    if (matured === "1") next.pre_cancelled_matured = "1";
+    filters.value = next;
+    applied.value = { ...next };
+    page.value = 1;
+    if (Object.keys(next).length) more.value = true;
+    if (initialized && allowed.value) void load();
+  },
+  { immediate: true },
+);
 onMounted(async () => {
   if (!allowed.value) return;
   try {
@@ -431,6 +460,7 @@ onMounted(async () => {
     );
     if (!visibleKeys.value.length)
       visibleKeys.value = columns.value.map((c) => c.key);
+    initialized = true;
     await load();
   } catch (e) {
     error.value = (e as Error).message;
@@ -445,6 +475,10 @@ onBeforeUnmount(() => {
 <template>
   <ClientCards v-if="session.actor === 'client'" />
   <section v-else-if="allowed" class="cards-page">
+    <Modal v-if="activationRequestsOpen" :open="true" title="客户激活申请" wide @close="activationRequestsOpen = false">
+      <p>请先在卡号列表对对应卡片执行“客户卡激活”，完成后再标记申请已处理；驳回不会改变卡片状态。</p><div v-if="error" class="alert error">{{ error }}</div>
+      <div class="table-wrap"><table><thead><tr><th>ICCID</th><th>申请单位</th><th>申请时间</th><th>卡片状态</th><th>申请状态</th><th>操作</th></tr></thead><tbody><tr v-for="item in activationRequests" :key="item.id"><td>{{ item.iccid }}</td><td>{{ item.agent_name }}</td><td>{{ date(item.requested_at) }}</td><td>{{ labels[String(item.card_status)] || item.card_status }}</td><td>{{ ({pending:"待处理",handled:"已处理",rejected:"已驳回"} as Row)[item.status] }}</td><td><template v-if="item.status === 'pending' && canOperate"><button class="text-button primary" :disabled="activationBusy" @click="resolveActivationRequest(item.id, 'handled')">标记已处理</button> <button class="text-button" :disabled="activationBusy" @click="resolveActivationRequest(item.id, 'rejected')">驳回</button></template></td></tr></tbody></table></div><p v-if="!activationRequests.length">暂无申请</p>
+    </Modal>
     <div class="page-heading">
       <div>
         <h1>卡号列表</h1>
@@ -500,6 +534,7 @@ onBeforeUnmount(() => {
           {{ more ? "收起条件 ▲" : "更多条件 ▼" }}
         </button>
         <div v-if="more" class="more-filters list-filters">
+          <label class="field">预销户满期<select v-model="filters.pre_cancelled_matured"><option value="">全部</option><option value="1">已满三个月</option></select></label>
           <label class="field"
             >客户名称<input v-model="filters.customer_name" /></label
           ><label class="field"
@@ -553,6 +588,7 @@ onBeforeUnmount(() => {
         </div>
       </form>
       <div class="action-line">
+        <button class="button" @click="loadActivationRequests">客户激活申请</button>
         <button class="button" :disabled="busy" @click="load">刷新</button
         ><template v-if="canEdit"
           ><button

@@ -111,17 +111,19 @@ public class PurchasingController {
 
   @PutMapping("/api/v1/client/orders/{id:[0-9]+}")
   Object cancel(@PathVariable long id, @RequestBody Map<String, Object> body) {
-    Values.only(body, Set.of("status"));
+    Values.only(body, Set.of("status", "refund_confirmed"));
     if (!"已取消".equals(body.get("status"))) throw Api.bad("仅允许取消订单");
-    return Api.ok(service.close(Actor.current(), id, "cancel", null));
+    return Api.ok(service.close(Actor.current(), id, "cancel", null, Boolean.TRUE.equals(body.get("refund_confirmed"))));
   }
 
   @PutMapping({
     "/api/v1/admin/orders/{id:[0-9]+}/cancel",
     "/api/v1/admin/purchase-orders/{id:[0-9]+}/cancel"
   })
-  Object adminCancel(@PathVariable long id) {
-    return Api.ok(service.close(Actor.current(), id, "cancel", null));
+  Object adminCancel(@PathVariable long id, @RequestBody(required = false) Map<String, Object> body) {
+    if (body == null) body = Map.of();
+    Values.only(body, Set.of("refund_confirmed"));
+    return Api.ok(service.close(Actor.current(), id, "cancel", null, Boolean.TRUE.equals(body.get("refund_confirmed"))));
   }
 
   @PutMapping({
@@ -129,9 +131,9 @@ public class PurchasingController {
     "/api/v1/admin/purchase-orders/{id:[0-9]+}/return"
   })
   Object adminReturn(@PathVariable long id, @RequestBody Map<String, Object> body) {
-    Values.only(body, Set.of("reason"));
+    Values.only(body, Set.of("reason", "refund_confirmed"));
     return Api.ok(
-        service.close(Actor.current(), id, "return", Values.text(body, "reason", 500, true)));
+        service.close(Actor.current(), id, "return", Values.text(body, "reason", 500, true), Boolean.TRUE.equals(body.get("refund_confirmed"))));
   }
 
   @PostMapping("/api/v1/client/orders/{id:[0-9]+}/to-cart")

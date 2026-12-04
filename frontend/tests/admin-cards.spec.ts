@@ -26,6 +26,29 @@ async function fixture(page: Page) {
     let data: any = [];
     if (path === "/auth/me")
       data = { user: { role_code: "SUPER_ADMIN" }, permissions: {} };
+    else if (path === "/cards/disconnect-manual/summary")
+      data = {
+        reminders: [
+          {
+            key: "disconnect",
+            title: "2 张卡关停待人工确认",
+            desc: "请核对实际处理结果",
+            target_route: "/admin/cards?disconnect_state=pending",
+          },
+          {
+            key: "reconnect",
+            title: "1 张卡复通待人工处理",
+            desc: "请核对实际处理结果",
+            target_route: "/admin/cards?reconnect_state=pending",
+          },
+          {
+            key: "pre_cancelled_matured",
+            title: "1 张卡预销户已满三个月",
+            desc: "请核对卡片并决定是否销户",
+            target_route: "/admin/cards?pre_cancelled_matured=1",
+          },
+        ],
+      };
     else if (path === "/cards/column-meta")
       data = keys.map((key, i) => ({
         key,
@@ -243,4 +266,52 @@ test("手机宽度页面不横向溢出，表格可独立滚动", async ({ page 
       .locator(".card-table")
       .evaluate((e) => e.scrollWidth > e.clientWidth),
   ).toBe(true);
+});
+
+test("人工处置提醒在同页切换时应用实际筛选", async ({ page }) => {
+  const calls = await fixture(page);
+  await page.getByRole("button", { name: "人工处置提醒" }).click();
+  await page.getByText("2 张卡关停待人工确认").click();
+  await expect
+    .poll(() =>
+      calls
+        .filter((c) => c.path === "/cards")
+        .at(-1)
+        ?.url.searchParams.get("disconnect_state"),
+    )
+    .toBe("pending");
+  await expect(
+    page
+      .locator(".more-filters label")
+      .filter({ hasText: "关停处置" })
+      .locator("select"),
+  ).toHaveValue("pending");
+  await page.getByRole("button", { name: "人工处置提醒" }).click();
+  await page.getByText("1 张卡复通待人工处理").click();
+  await expect
+    .poll(() =>
+      calls
+        .filter((c) => c.path === "/cards")
+        .at(-1)
+        ?.url.searchParams.get("reconnect_state"),
+    )
+    .toBe("pending");
+  expect(
+    calls
+      .filter((c) => c.path === "/cards")
+      .at(-1)
+      ?.url.searchParams.has("disconnect_state"),
+  ).toBe(false);
+  await expect(
+    page
+      .locator(".more-filters label")
+      .filter({ hasText: "复通处置" })
+      .locator("select"),
+  ).toHaveValue("pending");
+  await page.getByRole("button", { name: "人工处置提醒" }).click();
+  await page.getByText("1 张卡预销户已满三个月").click();
+  await expect
+    .poll(() => calls.filter((c) => c.path === "/cards").at(-1)?.url.searchParams.get("pre_cancelled_matured"))
+    .toBe("1");
+  await expect(page.getByLabel("预销户满期")).toHaveValue("1");
 });

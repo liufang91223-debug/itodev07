@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import PaymentConfirmation from "../components/PaymentConfirmation.vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import {
@@ -22,6 +21,7 @@ const key = String(route.params.resource),
   config = resources[key]!;
 const rows = ref<Row[]>([]),
   addresses = ref<Row[]>([]),
+  regions = ref<Row[]>([]),
   total = ref(0),
   page = ref(1),
   keyword = ref("");
@@ -30,6 +30,22 @@ const busy = ref(false),
   error = ref(""),
   notice = ref(""),
   formError = ref("");
+const regionError = ref(""), regionBusy = ref(false);
+async function loadRegions() {
+  if (regionBusy.value) return;
+  regionBusy.value = true;
+  regionError.value = "";
+  try {
+    const result = await request("/regions");
+    if (!Array.isArray(result.data?.items) || !result.data.items.length)
+      throw new Error("系统省市区字典为空，请联系管理员检查数据库初始化");
+    regions.value = result.data.items;
+  } catch (e) {
+    regionError.value = `省市区加载失败：${(e as Error).message}`;
+  } finally {
+    regionBusy.value = false;
+  }
+}
 const quote = ref<Row | null>(null),
   quoteError = ref("");
 const finance = computed(() => Number(session.user?.agent_level) === 1);
@@ -61,7 +77,7 @@ try {
     /^[a-zA-Z0-9_-]{16,64}$/.test(stored.idempotency_key) &&
     ["自提", "商家邮寄"].includes(stored.delivery_method) &&
     [0, 1].includes(stored.auto_deduct) &&
-    ["paid", "unpaid"].includes(stored.payment_status) &&
+    stored.payment_status === "unpaid" &&
     (stored.remark === null || typeof stored.remark === "string") &&
     (stored.delivery_address_id === null ||
       Number.isSafeInteger(stored.delivery_address_id))
@@ -75,7 +91,7 @@ const checkoutOpen = ref(false),
     delivery_method: "商家邮寄",
     delivery_address_id: null,
     auto_deduct: 0,
-    payment_status: "",
+    payment_status: "unpaid",
     payment_note: "",
     remark: "",
   });
@@ -91,9 +107,7 @@ async function load() {
       size: "12",
       keyword: keyword.value.trim(),
     });
-    const result = await request(
-      key === "products" ? `/products?${query}` : `/${key}`,
-    );
+    const result = await request(key === "products" ? `/products?${query}` : `/${key}`);
     if (current !== version) return;
     rows.value =
       key === "products" ? result.items : (result.data as unknown as Row[]);
@@ -142,7 +156,17 @@ async function chooseProduct(row: Row) {
     error.value = (e as Error).message;
   }
 }
+const cities = computed<Row[]>(
+  () =>
+    regions.value.find((p) => p.code === model.value.province_code)?.children ||
+    [],
+);
+const districts = computed<Row[]>(
+  () =>
+    cities.value.find((c) => c.code === model.value.city_code)?.children || [],
+);
 function editRow(row?: Row) {
+  if (key === "addresses" && !regions.value.length) void loadRegions();
   editId.value = row?.id || null;
   formError.value = "";
   model.value =
@@ -151,6 +175,9 @@ function editRow(row?: Row) {
           receiver_name: row?.receiver_name || "",
           phone: row?.phone || "",
           region: row?.region || "",
+          province_code: row?.province_code || "",
+          city_code: row?.city_code || "",
+          district_code: row?.district_code || "",
           zipcode: row?.zipcode || "",
           detail_address: row?.detail_address || "",
           is_default: row?.is_default ? 1 : 0,
@@ -223,7 +250,7 @@ function openCheckout() {
           addresses.value[0]?.id ||
           null,
         auto_deduct: 0,
-        payment_status: "",
+        payment_status: "unpaid",
         payment_note: "",
         remark: "",
       };
@@ -274,7 +301,10 @@ async function submitCheckout() {
     saving.value = false;
   }
 }
-onMounted(load);
+onMounted(() => {
+  void load();
+  if (key === "addresses") void loadRegions();
+});
 </script>
 
 <template>
@@ -594,20 +624,53 @@ onMounted(load);
                 required
                 maxlength="20"
                 :disabled="saving" /></label
-            ><label class="field"
-              ><span>所在地区 *</span
-              ><input
-                v-model="model.region"
-                required
-                maxlength="200"
-                placeholder="省 / 市 / 区"
-                :disabled="saving" /></label
-            ><label class="field"
-              ><span>邮政编码</span
-              ><input
-                v-model="model.zipcode"
-                maxlength="20"
-                :disabled="saving" /></label
+            ><label class="field full-width"
+              ><span>所在地区 *</span>
+              <div v-if="regionError" class="alert error" role="alert">{{ regionError }} <button type="button" class="text-button" :disabled="regionBusy" @click="loadRegions">重试</button></div>
+              <small v-if="regionBusy">正在加载省市区…</small>
+              <div class="contact-region-selects">
+                <select
+                  v-model="model.province_code"
+                  required
+                  :disabled="saving"
+                  aria-label="省份"
+                  @change="
+                    model.city_code = '';
+                    model.district_code = '';
+                  "
+                >
+                  <option value="" disabled>请选择省份</option>
+                  <option v-for="p in regions" :key="p.code" :value="p.code">
+                    {{ p.name }}
+                  </option>
+                </select>
+                <select
+                  v-model="model.city_code"
+                  required
+                  :disabled="saving || !model.province_code"
+                  aria-label="城市"
+                  @change="model.district_code = ''"
+                >
+                  <option value="" disabled>请选择城市</option>
+                  <option v-for="c in cities" :key="c.code" :value="c.code">
+                    {{ c.name }}
+                  </option>
+                </select>
+                <select
+                  v-model="model.district_code"
+                  required
+                  :disabled="saving || !model.city_code"
+                  aria-label="区县"
+                >
+                  <option value="" disabled>请选择区县</option>
+                  <option v-for="d in districts" :key="d.code" :value="d.code">
+                    {{ d.name }}
+                  </option>
+                </select>
+              </div>
+              <small v-if="editId && model.region && !model.province_code"
+                >原地区：{{ model.region }}，请重新选择省市区。</small
+              ></label
             ><label class="field full-width"
               ><span>详细地址 *</span
               ><textarea
@@ -617,6 +680,12 @@ onMounted(load);
                 rows="3"
                 :disabled="saving"
               /></label
+            ><label class="field"
+              ><span>邮政编码</span
+              ><input
+                v-model="model.zipcode"
+                maxlength="20"
+                :disabled="saving" /></label
             ><label class="field"
               ><span>默认地址</span
               ><select v-model="model.is_default" :disabled="saving">
@@ -771,12 +840,9 @@ onMounted(load);
             />
           </label>
         </div>
-        <PaymentConfirmation
-          v-model:status="checkout.payment_status"
-          v-model:note="checkout.payment_note"
-          :amount="quote?.total_amount"
-          :disabled="saving || !!pending"
-        />
+        <p class="field-help">
+          订单提交后可填写线下付款信息，由管理端核实确认。
+        </p>
         <div v-if="formError" class="alert error" role="alert">
           {{ formError }}
         </div>

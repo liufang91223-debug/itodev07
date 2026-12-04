@@ -311,7 +311,7 @@ const ring = computed(() => {
               <tr>
                 <th>订单编号</th>
                 <th>客户 / 套餐</th>
-                <th>采购数量</th>
+                <th>{{ session.actor === "admin" ? "数量" : "采购数量" }}</th>
                 <th>订单金额</th>
                 <th>状态</th>
                 <th>创建时间</th>

@@ -51,16 +51,14 @@ public class AdminOrders {
             "payment_status",
             "payment_note"));
     var payment = PaymentConfirmation.parse(body);
+    if (!"unpaid".equals(payment.status())) throw Api.bad("新订单请先登记为待支付，再通过付款记录确认收款");
     long agent = Values.integer(body.get("agent_id"), "客户", 1, Long.MAX_VALUE);
     db.one(
         "SELECT id FROM agents WHERE id=:id AND status=1 AND deleted_at IS NULL FOR SHARE",
         Map.of("id", agent));
-    String number = Values.text(body, "order_no", 100, false);
-    if (number == null || number.isBlank())
-      number =
-          "ADMIN"
-              + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"))
-              + UUID.randomUUID().toString().substring(0, 8);
+    if (body.get("order_no") != null && !body.get("order_no").toString().isBlank())
+      throw Api.bad("订单编号由系统自动生成");
+    String number = db.nextBusinessNumber("XS");
     String delivery = Values.text(body, "delivery_method", 100, true);
     if (!Set.of("商家邮寄", "自提").contains(delivery)) throw Api.bad("请选择配送方式");
     var data = new HashMap<String, Object>();
@@ -76,8 +74,6 @@ public class AdminOrders {
     data.put("reserved_amount", 0);
     data.put("auto_deduct", 0);
     long id = db.insert("purchase_orders", data);
-    payment.order(
-        db, audit, actor, db.one("SELECT * FROM purchase_orders WHERE id=:id", Map.of("id", id)));
     audit.record(actor, "manual_order_create", "purchase_orders", id);
     return Api.ok(Map.of("id", id, "order_no", number));
   }

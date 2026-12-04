@@ -18,6 +18,8 @@ import CarrierTrafficPools from "./pages/CarrierTrafficPools.vue";
 import Inventory from "./pages/Inventory.vue";
 import Orders from "./pages/Orders.vue";
 import Cards from "./pages/Cards.vue";
+import ClientPools from "./pages/ClientPools.vue";
+import ClientExpiry from "./pages/ClientExpiry.vue";
 import { resources } from "./resources";
 export const router = createRouter({
   history: createWebHistory(),
@@ -56,6 +58,15 @@ export const router = createRouter({
           beforeEnter: (to) => (to.params.area === "admin" ? true : "/client"),
         },
         { path: ":resource(cards)", component: Cards },
+        {
+          path: ":resource(agent-pools)",
+          component: ClientPools,
+          beforeEnter: (to) => (to.params.area === "client" ? true : "/admin"),
+        },
+        {
+          path: ":resource(expiry-management)", component: ClientExpiry,
+          beforeEnter: (to) => (to.params.area === "client" ? true : "/admin"),
+        },
         {
           path: ":resource(async-tasks)",
           component: TaskRecords,

@@ -188,7 +188,10 @@ public class OrderFulfillment {
       db.one(
           "SELECT id FROM order_items WHERE id=:item AND order_id=:id",
           Map.of("id", id, "item", itemId));
-    var line = purchasing.adminLine(actor, n(order, "agent_id"), body);
+    boolean refundConfirmed = Boolean.TRUE.equals(body.get("refund_confirmed"));
+    var lineBody = new HashMap<String, Object>(body);
+    lineBody.remove("refund_confirmed");
+    var line = purchasing.adminLine(actor, n(order, "agent_id"), lineBody);
     line.put("order_id", id);
     if (itemId == null) itemId = db.insert("order_items", line);
     else {
@@ -200,20 +203,25 @@ public class OrderFulfillment {
               + ",updated_at=NOW(6) WHERE id=:item",
           args);
     }
-    recalculate(actor, order);
+    recalculate(actor, order, refundConfirmed);
     audit.record(actor, "order_item_save", "purchase_orders", id);
     return Api.ok(Map.of("id", itemId));
   }
 
   @Transactional
   public Object deleteItem(Actor actor, long id, long item) {
+    return deleteItem(actor, id, item, false);
+  }
+
+  @Transactional
+  public Object deleteItem(Actor actor, long id, long item, boolean refundConfirmed) {
     var order = lock(actor, id);
     editable(order);
     if (db.update(
             "DELETE FROM order_items WHERE id=:item AND order_id=:id",
             Map.of("id", id, "item", item))
         != 1) throw Api.missing();
-    recalculate(actor, order);
+    recalculate(actor, order, refundConfirmed);
     audit.record(actor, "order_item_delete", "purchase_orders", id);
     return Api.ok(null);
   }
@@ -238,7 +246,7 @@ public class OrderFulfillment {
       throw Api.conflict("订单总额或总张数与商品明细不一致，请先维护明细并核对金额");
   }
 
-  private void recalculate(Actor actor, Map<String, Object> order) {
+  private void recalculate(Actor actor, Map<String, Object> order, boolean refundConfirmed) {
     var lines = items(n(order, "id"));
     boolean postpaid = postpaid(lines);
     BigDecimal total = BigDecimal.ZERO;
@@ -252,10 +260,25 @@ public class OrderFulfillment {
     boolean confirmed = !"unconfirmed".equals(order.get("settlement_status"));
     BigDecimal target = BigDecimal.ZERO;
     String state = confirmed ? "manual" : "unconfirmed";
-    if (money(order, "total_amount").compareTo(total) != 0
-        && "paid".equals(order.get("payment_status"))) {
-      new PaymentConfirmation("unpaid", "订单金额变更，原付款确认已保留在历史记录，请重新核对实付金额")
-          .order(db, audit, actor, order);
+    if (money(order, "total_amount").compareTo(total) != 0) {
+      long orderId = n(order, "id");
+      var payments = new PurchasePayments(db, audit, null);
+      if (payments.pending(orderId)) throw Api.conflict("请先确认或驳回待确认付款");
+      BigDecimal paid = payments.confirmed(orderId);
+      BigDecimal refund = paid.subtract(total).max(BigDecimal.ZERO);
+      if (refund.signum() > 0) {
+        if (!refundConfirmed) throw Api.conflict("需线下退款 " + refund + " 元并确认后继续");
+        db.insert("purchase_payment_refunds", Map.of("order_id", orderId, "amount", refund,
+            "reason", "订单改价", "actor_id", actor.id(), "actor_name", actor.name()));
+        paid = paid.subtract(refund);
+      }
+      String previous = Objects.toString(order.get("payment_status"), "");
+      String next = paid.signum() > 0 ? (paid.compareTo(total) == 0 ? "paid" : "partial") :
+          (previous.isEmpty() ? "" : ("deferred".equals(previous) ? "deferred" : "unpaid"));
+      var payArgs = Map.of("id", orderId, "amount", paid, "status", next);
+      db.update("UPDATE purchase_orders SET payment_status=:status,settled_amount=:amount,settled_at=IF(:status='paid',NOW(6),NULL) WHERE id=:id", payArgs);
+      db.update("UPDATE recharge_orders SET payment_status=:status,updated_at=NOW(6) WHERE purchase_order_id=:id", payArgs);
+      db.update("UPDATE monthly_bills SET payment_status=IF(:status='paid','已支付','待支付'),pay_time=IF(:status='paid',UNIX_TIMESTAMP(),NULL),updated_at=NOW(6) WHERE purchase_order_id=:id AND bill_type='prepaid'", payArgs);
     }
     var args = new HashMap<String, Object>();
     args.put("id", order.get("id"));
@@ -275,7 +298,7 @@ public class OrderFulfillment {
     var order = lock(actor, id);
     editable(order);
     Values.only(body, Set.of("payment_status", "payment_note"));
-    var payment = PaymentConfirmation.parse(body);
+    PaymentConfirmation.parse(body);
     var lines = items(id);
     if (lines.isEmpty()) throw Api.bad("请先添加商品明细");
     verifyTotals(order, lines);
@@ -285,9 +308,8 @@ public class OrderFulfillment {
             + " WHERE id=:id",
         Map.of("id", id));
     order.put("settlement_status", "manual");
-    payment.order(db, audit, actor, order);
     audit.record(actor, "order_confirm_manual", "purchase_orders", id);
-    return Api.ok(Map.of("reserved_amount", BigDecimal.ZERO, "payment_status", payment.status()));
+    return Api.ok(Map.of("reserved_amount", BigDecimal.ZERO, "payment_status", Objects.toString(order.get("payment_status"), "")));
   }
 
   // Internal callers explicitly choose the deferred-payment workflow.
@@ -305,7 +327,6 @@ public class OrderFulfillment {
     var lines = items(id);
     if (lines.isEmpty()) throw Api.bad("订单无明细，请先添加商品");
     var result = new ArrayList<Map<String, Object>>();
-    int seq = 0;
     for (var line : lines) {
       var group = new HashMap<String, Object>();
       for (String k :
@@ -321,11 +342,11 @@ public class OrderFulfillment {
               "quantity",
               "sharing_type",
               "agent_pool_id")) group.put(k, line.get(k));
-      String number = "PROJ-" + id + "-" + String.format("%03d", ++seq);
+      String number = db.nextBusinessNumber("XM");
       group.put("project_no", number);
       group.put("order_item_id", line.get("id"));
       var sub = new HashMap<String, Object>();
-      sub.put("sub_no", number + "-1");
+      sub.put("sub_no", db.nextBusinessNumber("ZX"));
       sub.put("quantity", line.get("quantity"));
       sub.put("allocated_count", 0);
       sub.put("project_status", "待审核");
@@ -874,7 +895,7 @@ public class OrderFulfillment {
     if (!(body.get("logistics") instanceof Map<?, ?> map)) throw Api.bad("请填写本批物流信息");
     @SuppressWarnings("unchecked")
     var shipment = logistics((Map<String, Object>) map, true);
-    String batch = "ALLOC-" + id + "-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+    String batch = db.nextBusinessNumber("GH");
     var record = new HashMap<String, Object>(shipment);
     record.put("batch_no", batch);
     record.put("order_id", id);
@@ -958,7 +979,7 @@ public class OrderFulfillment {
     long left = remaining - stock.size();
     if (left > 0) {
       var next = new HashMap<String, Object>();
-      next.put("sub_no", project + "-" + (subs(group).size() + 1));
+      next.put("sub_no", db.nextBusinessNumber("ZX"));
       next.put("source", "remaining");
       next.put("quantity", left);
       next.put("allocated_count", 0);

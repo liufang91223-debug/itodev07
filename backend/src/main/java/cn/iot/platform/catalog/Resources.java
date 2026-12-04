@@ -108,7 +108,7 @@ public class Resources {
               new Spec(
                   "purchase_orders",
                   "r.id,r.order_no,r.agent_id,a.name agent_name,bp.name"
-                      + " sales_person_name,r.project_no,r.status,r.total_quantity,r.total_amount,r.payment_status,r.payment_note,r.payment_confirmed_by,r.payment_confirmed_at,r.delivery_method,r.express_company,r.tracking_no,r.return_reason,r.remarks,r.created_at,r.updated_at",
+                      + " sales_person_name,r.project_no,r.status,r.total_quantity,r.total_amount,r.payment_status,r.payment_due_date,(SELECT COALESCE(SUM(i.amount),0) FROM purchase_payment_installments i WHERE i.order_id=r.id AND i.status='confirmed')-(SELECT COALESCE(SUM(f.amount),0) FROM purchase_payment_refunds f WHERE f.order_id=r.id) confirmed_amount,(SELECT i.id FROM purchase_payment_installments i WHERE i.order_id=r.id AND i.status='pending' LIMIT 1) pending_payment_id,(SELECT i.amount FROM purchase_payment_installments i WHERE i.order_id=r.id AND i.status='pending' LIMIT 1) pending_payment_amount,r.payment_note,r.payment_request_note,r.payment_requested_at,r.payment_confirmed_by,r.payment_confirmed_at,r.delivery_method,r.express_company,r.tracking_no,r.return_reason,r.remarks,r.created_at,r.updated_at",
                   "r.order_no",
                   true,
                   Map.of(),
@@ -117,7 +117,7 @@ public class Resources {
               "monthly-bills",
               new Spec(
                   "monthly_bills",
-                  "r.id,r.agent_id,a.name"
+                  "r.id,COALESCE(r.business_no,CAST(r.id AS CHAR)) business_no,r.agent_id,r.purchase_order_id,a.name"
                       + " agent_name,r.overdue_months,r.bill_month,r.bill_type,r.bill_status,r.payment_status,r.payment_note,r.payment_confirmed_by,r.payment_confirmed_at,r.auto_deduct,r.purchase_amount,r.renewal_amount,r.postpaid_package_fee,r.postpaid_function_fee,r.postpaid_excess_fee,r.postpaid_card_fee,r.postpaid_suspend_fee,r.total_amount,r.pay_time,r.created_at,r.updated_at",
                   "r.bill_month",
                   true,
@@ -137,7 +137,7 @@ public class Resources {
               "wallet-logs",
               new Spec(
                   "wallet_logs",
-                  "r.id,r.wallet_id,w.agent_id,r.amount,r.balance_before,r.balance_after,r.log_type,r.ref_id,r.remark,r.created_at,r.updated_at",
+                  "r.id,COALESCE(r.business_no,CAST(r.id AS CHAR)) business_no,r.wallet_id,w.agent_id,r.amount,r.balance_before,r.balance_after,r.log_type,r.ref_id,r.remark,r.created_at,r.updated_at",
                   "r.remark",
                   true,
                   Map.of(),
@@ -301,8 +301,10 @@ public class Resources {
             .like("order_no", "r.order_no")
             .like("tracking_no", "r.tracking_no")
             .like("project_no", "r.project_no")
-            .like("sales_person", "bp.name")
-            .equal("payment_status", "r.payment_status");
+            .like("sales_person", "bp.name");
+        if ("__empty__".equals(f.value("payment_status")))
+          from += " AND (r.payment_status IS NULL OR r.payment_status='')";
+        else f.equal("payment_status", "r.payment_status");
       }
       case "monthly-bills" ->
           f.equal("agent_id", "r.agent_id")

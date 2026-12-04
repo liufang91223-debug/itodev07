@@ -238,6 +238,19 @@ public class AdminCardList {
       reminder.put("target_route", "/admin/cards?" + type + "_state=pending");
       reminders.add(reminder);
     }
+    long matured = db.count("SELECT COUNT(*) FROM cards c WHERE c.deleted_at IS NULL"
+        + " AND c.status IN ('pre_cancelled','预销户')"
+        + " AND COALESCE(c.status_changed_at,c.expire_time) <= DATE_SUB(NOW(), INTERVAL 3 MONTH)", Map.of());
+    result.put("pre_cancelled_matured", matured);
+    if (matured > 0) {
+      var reminder = new LinkedHashMap<String, Object>();
+      reminder.put("key", "pre_cancelled_matured");
+      reminder.put("title", matured + " 张卡预销户已满三个月");
+      reminder.put("desc", "请核对卡片并决定是否销户；此提醒不会自动变更状态。");
+      reminder.put("count", matured);
+      reminder.put("target_route", "/admin/cards?pre_cancelled_matured=1");
+      reminders.add(reminder);
+    }
     result.put("reminders", reminders);
     return result;
   }
@@ -293,6 +306,11 @@ public class AdminCardList {
       if (!v.isEmpty() && !Set.of("pending", "confirmed", "rejected").contains(v))
         throw Api.bad("处置状态不正确");
       equal(sql, args, "c." + key.replace("_state", "_manual_state"), key, v);
+    }
+    String matured = value(f, "pre_cancelled_matured");
+    if (!matured.isEmpty()) {
+      if (!matured.equals("1")) throw Api.bad("预销户满期筛选不正确");
+      sql.append(" AND c.status IN ('pre_cancelled','预销户') AND COALESCE(c.status_changed_at,c.expire_time) <= DATE_SUB(NOW(), INTERVAL 3 MONTH)");
     }
     String frozen = value(f, "frozen_status");
     if (!frozen.isEmpty()) {

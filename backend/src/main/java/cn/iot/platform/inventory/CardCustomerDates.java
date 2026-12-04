@@ -18,6 +18,25 @@ public class CardCustomerDates {
     this.cards = cards;
   }
 
+  /** Client manual activation uses the click time, independently of carrier activation. */
+  public List<String> manualActivate(long id) {
+    var row = db.one("SELECT c.*,bp.service_cycle,bp.billing_mode FROM cards c LEFT JOIN agent_sim_cards sc ON sc.iccid=c.iccid LEFT JOIN base_products bp ON bp.id=COALESCE(sc.base_product_id,c.base_product_id) WHERE c.id=:id AND c.deleted_at IS NULL", Map.of("id", id));
+    var cfg = cards.configurations(List.of(row.get("iccid"))).getOrDefault(row.get("iccid"), Map.of());
+    long total = number(cfg.get("service_cycle"), number(row.get("service_cycle"), 0))
+        * number(cfg.get("purchase_period_count"), 1) * number(cfg.get("period_count"), 1);
+    var now = LocalDateTime.now(ZoneId.of("Asia/Shanghai"));
+    LocalDateTime expire = null;
+    if (total > 0) {
+      boolean postpaid = Set.of("after_pay", "后付", "后付费").contains(Objects.toString(cfg.getOrDefault("billing_mode", row.get("billing_mode")), ""));
+      expire = YearMonth.from(now).plusMonths(postpaid ? 1 : total + number(row.get("renewed_months"), 0)).atDay(1).atStartOfDay().minusSeconds(1);
+    }
+    var p = new HashMap<String,Object>(); p.put("id", id); p.put("now", now); p.put("expire", expire);
+    db.update("UPDATE cards SET status_before_change=status,status='active',status_changed_at=:now,customer_activate_time=:now,customer_activate_time_manual=1,expire_time=COALESCE(:expire,expire_time),updated_at=:now WHERE id=:id", p);
+    db.update("UPDATE agent_sim_cards sc JOIN cards c ON c.iccid=sc.iccid SET sc.lifecycle='已激活',sc.activation_time=:now,sc.updated_at=:now WHERE c.id=:id", p);
+    db.update("UPDATE sim_card_inventories SET status='已激活',updated_at=:now WHERE card_id=:id", p);
+    return total > 0 ? List.of() : List.of("缺少客户套餐服务周期，保留原到期时间");
+  }
+
   public List<String> recalculate(Collection<Long> ids, boolean importedOpening) {
     var warnings = new ArrayList<String>();
     var all = new ArrayList<>(ids);

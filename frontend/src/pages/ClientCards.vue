@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import DataPage from "./DataPage.vue";
+import ClientCardDetail from "./ClientCardDetail.vue";
+import StatusBadge from "../components/StatusBadge.vue";
+import { isStatusField } from "../status";
 import Modal from "../components/Modal.vue";
 import { request, type Row } from "../api/http";
 import { useSession } from "../stores/session";
@@ -9,8 +12,7 @@ const session = useSession(),
   error = ref(""),
   notice = ref(""),
   busy = ref(false);
-const editing = ref<Row | null>(null),
-  remark = ref("");
+const detailId = ref<number | null>(null);
 const importing = ref(false),
   file = ref<File | null>(null),
   report = ref<Row | null>(null);
@@ -21,23 +23,6 @@ const transfer = ref(false),
   targets = ref<Row[]>([]),
   transferRemark = ref(""),
   confirm = ref<Row | null>(null);
-async function saveRemark() {
-  busy.value = true;
-  error.value = "";
-  try {
-    await request(`/cards/${editing.value!.id}/remark`, {
-      method: "PUT",
-      body: JSON.stringify({ remark: remark.value }),
-    });
-    editing.value = null;
-    version.value++;
-    notice.value = "备注已保存";
-  } catch (e) {
-    error.value = (e as Error).message;
-  } finally {
-    busy.value = false;
-  }
-}
 function chooseFile(event: Event) {
   file.value = (event.target as HTMLInputElement).files?.[0] || null;
   report.value = null;
@@ -140,16 +125,44 @@ async function submitTransfer(deep = false) {
 <template>
   <div v-if="error" class="alert error" role="alert">{{ error }}</div>
   <div v-if="notice" class="alert success" role="status">{{ notice }}</div>
-  <DataPage :key="version" :selectable="() => true">
+  <ClientCardDetail
+    v-if="detailId !== null"
+    :id="detailId"
+    @back="detailId = null"
+  />
+  <DataPage v-else :key="version" :selectable="() => true">
+    <template #cell="{ row, column, value }"
+      ><button
+        v-if="column.key === 'iccid'"
+        class="record-link cell-text"
+        @click="detailId = Number(row.id)"
+      >
+        {{ value }}</button
+      ><StatusBadge
+        v-else-if="column.format === 'status' || isStatusField(column.key)"
+        :value="row[column.key]"
+        :label="value"
+      /><span
+        v-else
+        class="cell-text"
+        :class="{
+          'holder-tag':
+            column.key === 'current_holder_name' && value === '当前单位',
+          'pool-tag': column.key === 'customer_pool_name' && value !== '—',
+        }"
+        :title="value"
+        >{{ value }}</span
+      ></template
+    >
     <template #table-actions="{ selected }"
       ><div class="heading-actions" style="padding: 16px">
         <button
           v-if="Number(session.user?.agent_level) < 3"
-          class="button"
+          class="button primary"
           :disabled="busy"
           @click="openTransfer(selected)"
         >
-          划拨（已选 {{ selected.length }} 张）
+          划拨 ▾（已选 {{ selected.length }} 张）
         </button>
         <button
           class="button"
@@ -160,45 +173,15 @@ async function submitTransfer(deep = false) {
             error = '';
           "
         >
-          备注批量修改
+          批量修改备注
         </button>
       </div></template
-    >
-    <template #row-actions="{ row }"
-      ><button
-        class="text-button primary"
-        @click="
-          editing = row;
-          remark = row.remarks || '';
-          error = '';
-        "
-      >
-        修改备注
-      </button></template
     >
   </DataPage>
   <Modal
     :open="true"
-    v-if="editing"
-    title="修改卡片备注"
-    @close="!busy && (editing = null)"
-    ><form class="form-grid" @submit.prevent="saveRemark">
-      <p>{{ editing.iccid }}</p>
-      <label class="field wide"
-        >备注<textarea
-          v-model="remark"
-          maxlength="256"
-          aria-label="卡片备注"
-        /><span class="field-hint">留空将清除备注。</span></label
-      >
-      <div v-if="error" class="alert error">{{ error }}</div>
-      <button class="button primary" :disabled="busy">保存备注</button>
-    </form></Modal
-  >
-  <Modal
-    :open="true"
     v-if="importing"
-    title="备注批量修改"
+    title="批量修改备注"
     @close="!busy && (importing = false)"
   >
     <p>

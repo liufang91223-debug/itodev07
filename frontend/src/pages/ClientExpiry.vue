@@ -1,0 +1,48 @@
+<script setup lang="ts">
+import { onMounted, ref } from "vue";
+import { date, download, request, type Row } from "../api/http";
+
+const levels = ref<number[]>([0, 0, 0]), groups = ref<Row[]>([]), rows = ref<Row[]>([]);
+const level = ref(""), page = ref(1), total = ref(0), busy = ref(false), error = ref("");
+let version = 0;
+async function load() {
+  const current = ++version; busy.value = true; error.value = "";
+  try {
+    const params = new URLSearchParams({ page: String(page.value), size: "20" });
+    if (level.value) params.set("remaining_months", level.value);
+    const [summary, list] = await Promise.all([request("/expiry-management/summary"), request(`/expiry-management?${params}`)]);
+    if (current !== version) return;
+    levels.value = summary.data.levels; groups.value = summary.data.groups;
+    rows.value = list.items; total.value = list.total;
+  } catch (e) {
+    if (current === version) { rows.value = []; groups.value = []; levels.value = [0, 0, 0]; total.value = 0; error.value = (e as Error).message; }
+  } finally { if (current === version) busy.value = false; }
+}
+function selectLevel(value: string) { level.value = value; page.value = 1; void load(); }
+async function exportCards() {
+  try { await download(`/expiry-management/export${level.value ? `?remaining_months=${level.value}` : ''}`, "到期卡片.xlsx"); }
+  catch (e) { error.value = (e as Error).message; }
+}
+onMounted(load);
+</script>
+
+<template>
+  <section class="page-heading"><div><h1>到期管理</h1><p>按套餐到期自然月统计本单位已激活的预付费卡，后付费卡不参与提醒。</p></div></section>
+  <div v-if="error" class="alert error" role="alert">{{ error }}</div>
+  <div v-if="!error" class="list-filters">
+    <button class="button" :class="{ primary: !level }" :disabled="busy" @click="selectLevel('')">全部（{{ levels.reduce((a, b) => a + b, 0) }}）</button>
+    <button v-for="(count, index) in levels" :key="index" class="button" :class="{ primary: level === String(index + 1) }" :disabled="busy" @click="selectLevel(String(index + 1))">{{ ['本月到期', '剩余1个月', '剩余2个月'][index] }}（{{ count }}）</button>
+  </div>
+  <template v-if="!error"><h2>套餐统计</h2>
+  <div class="list-table table-scroll"><table class="data-table"><thead><tr><th>客户套餐</th><th>到期档位</th><th>卡数</th></tr></thead><tbody>
+    <tr v-for="(group, index) in groups.filter(g => !level || Number(g.remaining_months) === Number(level))" :key="index"><td>{{ group.base_product_name || '—' }}</td><td>{{ ['本月到期', '剩余1个月', '剩余2个月'][group.remaining_months - 1] }}</td><td>{{ group.count }}</td></tr>
+  </tbody></table></div>
+  <h2>到期卡片明细</h2>
+  <button class="button" :disabled="busy" @click="exportCards">导出明细</button>
+  <div class="list-table table-scroll"><table class="data-table"><thead><tr><th>ICCID</th><th>MSISDN</th><th>IMSI</th><th>客户套餐</th><th>客户激活时间</th><th>套餐到期时间</th><th>到期档位</th></tr></thead><tbody>
+    <tr v-for="row in rows" :key="row.id"><td>{{ row.iccid }}</td><td>{{ row.msisdn || '—' }}</td><td>{{ row.imsi || '—' }}</td><td>{{ row.base_product_name || '—' }}</td><td>{{ date(row.customer_activate_time) }}</td><td>{{ date(row.expire_time) }}</td><td>{{ ['本月到期', '剩余1个月', '剩余2个月'][row.remaining_months - 1] }}</td></tr>
+  </tbody></table></div>
+  <p v-if="!busy && !rows.length && !error">暂无到期卡片</p>
+  <div class="modal-footer"><span>共 {{ total }} 张，第 {{ page }} 页</span><button class="button" :disabled="busy || page <= 1" @click="page--; load()">上一页</button><button class="button" :disabled="busy || page * 20 >= total" @click="page++; load()">下一页</button></div></template>
+  <button v-if="error" class="button" @click="load">重试</button>
+</template>

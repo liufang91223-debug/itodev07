@@ -38,7 +38,7 @@ public class Purchasing {
           "工业级贴片卡", List.of("5mm*6mm", "2mm*2mm"),
           "车规级贴片卡", List.of("5mm*6mm", "2mm*2mm"));
   private static final String ORDER_COLUMNS =
-      "id,order_no,agent_id,status,return_reason,returned_at,delivery_method,express_company,tracking_no,auto_deduct,total_quantity,total_amount,payment_status,payment_note,payment_confirmed_by,payment_confirmed_at,reserved_amount,settlement_status,settled_amount,settled_at,postpaid_card_reserved,projects,project_no,project_status,delivery_address_id,receiver_name,receiver_phone,delivery_address,logistics_remarks,remarks,created_at,updated_at";
+      "id,order_no,agent_id,status,return_reason,returned_at,delivery_method,express_company,tracking_no,auto_deduct,total_quantity,total_amount,payment_status,payment_note,payment_request_note,payment_requested_at,payment_confirmed_by,payment_confirmed_at,reserved_amount,settlement_status,settled_amount,settled_at,postpaid_card_reserved,projects,project_no,project_status,delivery_address_id,receiver_name,receiver_phone,delivery_address,logistics_remarks,remarks,created_at,updated_at";
 
   public Purchasing(Db db, ClientPolicy policy, Audit audit, ObjectMapper json) {
     this.db = db;
@@ -335,7 +335,7 @@ public class Purchasing {
     policy.account(actor);
     return db.rows(
         "SELECT"
-            + " id,receiver_name,phone,region,zipcode,detail_address,is_default,created_at,updated_at"
+            + " id,receiver_name,phone,region,province_code,city_code,district_code,zipcode,detail_address,is_default,created_at,updated_at"
             + " FROM agent_addresses WHERE agent_id=:agent ORDER BY is_default DESC,id DESC",
         Map.of("agent", actor.id()));
   }
@@ -345,15 +345,24 @@ public class Purchasing {
     lockClient(actor);
     Values.only(
         body,
-        Set.of("receiver_name", "phone", "region", "zipcode", "detail_address", "is_default"));
-    if (id != null)
-      db.one(
-          "SELECT id FROM agent_addresses WHERE id=:id AND agent_id=:agent FOR UPDATE",
+        Set.of("receiver_name", "phone", "region", "province_code", "city_code", "district_code", "zipcode", "detail_address", "is_default"));
+    Map<String,Object> previous = id == null ? null : db.one(
+          "SELECT id,customer_contact_id FROM agent_addresses WHERE id=:id AND agent_id=:agent FOR UPDATE",
           Map.of("id", id, "agent", actor.id()));
     var values = new HashMap<String, Object>();
     values.put("receiver_name", Values.text(body, "receiver_name", 100, true));
     values.put("phone", Values.text(body, "phone", 20, true));
-    values.put("region", Values.text(body, "region", 200, true));
+    String parent=null;
+    var names=new ArrayList<String>();
+    for (String codeKey : List.of("province_code","city_code","district_code")) {
+      String code=Values.text(body,codeKey,20,false);
+      if(code==null || code.isBlank()) throw Api.bad("请选择完整的省市区");
+      var node=db.one("SELECT code,parent_code,name,level FROM administrative_regions WHERE code=:code",Map.of("code",code));
+      if(!Objects.equals(node.get("parent_code"),parent) || Values.id(node,"level")!=names.size()+1)
+        throw Api.bad("省市区关联不正确，请重新选择");
+      values.put(codeKey,code); names.add(node.get("name").toString()); parent=code;
+    }
+    values.put("region", String.join(" ",names));
     values.put("zipcode", Values.text(body, "zipcode", 20, false));
     values.put("detail_address", Values.text(body, "detail_address", 500, true));
     long def = Values.integer(body.getOrDefault("is_default", 0), "is_default", 0, 1);
@@ -363,12 +372,29 @@ public class Purchasing {
       db.update(
           "UPDATE agent_addresses SET is_default=0,updated_at=NOW(6) WHERE agent_id=:agent",
           Map.of("agent", actor.id()));
+    if (Objects.toString(values.get("receiver_name"),"").matches("(?s).*[\\r\\n].*")) throw Api.bad("联系人姓名必须为单行文本");
+    Object contact = previous == null ? null : previous.get("customer_contact_id");
+    var contactValues=new HashMap<String,Object>();
+    contactValues.put("customer_id",actor.id()); contactValues.put("name",values.get("receiver_name"));
+    contactValues.put("phone",values.get("phone")); contactValues.put("address",values.get("detail_address"));
+    for(String field:List.of("province_code","city_code","district_code"))contactValues.put(field,values.get(field));
+    if(contact==null) {
+      if(db.count("SELECT COUNT(*) FROM customer_contacts WHERE customer_id=:id",Map.of("id",actor.id()))>=100)
+        throw Api.bad("客户联系人已达100人上限");
+      contactValues.put("is_default",0);
+      contact=db.insert("customer_contacts",contactValues);
+    } else {
+      contactValues.put("id",contact);
+      if(db.update("UPDATE customer_contacts SET name=:name,phone=:phone,address=:address,province_code=:province_code,city_code=:city_code,district_code=:district_code,updated_at=NOW(6) WHERE id=:id AND customer_id=:customer_id",contactValues)!=1)
+        throw Api.conflict("收货地址关联的联系人已变化，请刷新后重试");
+    }
+    values.put("customer_contact_id",contact);
     if (id == null) id = db.insert("agent_addresses", values);
     else {
       values.put("id", id);
       db.update(
           "UPDATE agent_addresses SET"
-              + " receiver_name=:receiver_name,phone=:phone,region=:region,zipcode=:zipcode,detail_address=:detail_address,is_default=:is_default,updated_at=NOW(6)"
+              + " receiver_name=:receiver_name,phone=:phone,region=:region,province_code=:province_code,city_code=:city_code,district_code=:district_code,customer_contact_id=:customer_contact_id,zipcode=:zipcode,detail_address=:detail_address,is_default=:is_default,updated_at=NOW(6)"
               + " WHERE id=:id",
           values);
     }
@@ -444,6 +470,7 @@ public class Purchasing {
             : Values.integer(
                 body.get("delivery_address_id"), "delivery_address_id", 1, Long.MAX_VALUE);
     var payment = PaymentConfirmation.parse(body);
+    if (!"unpaid".equals(payment.status())) throw Api.denied();
     long auto = 0;
     var request = new TreeMap<String, Object>();
     request.put("delivery_method", delivery);
@@ -486,10 +513,7 @@ public class Purchasing {
     boolean postpaid = quote.postpaid();
     var groups = new ArrayList<Map<String, Object>>();
     var order = new HashMap<String, Object>();
-    String orderNo =
-        "CART"
-            + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"))
-            + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+    String orderNo = db.nextBusinessNumber("XS");
     order.put("order_no", orderNo);
     order.put("agent_id", actor.id());
     order.put("status", "待审核");
@@ -509,9 +533,9 @@ public class Purchasing {
       line.remove("cart_id");
       line.put("order_id", orderId);
       db.insert("order_items", line);
-      String number = "PROJ-" + orderId + "-" + String.format("%03d", i + 1);
+      String number = db.nextBusinessNumber("XM");
       var sub = new HashMap<String, Object>();
-      sub.put("sub_no", number + "-1");
+      sub.put("sub_no", db.nextBusinessNumber("ZX"));
       sub.put("source", "original");
       sub.put("project_status", "待审核");
       sub.put("project_config", null);
@@ -544,11 +568,6 @@ public class Purchasing {
     db.update(
         "UPDATE purchase_orders SET projects=:projects WHERE id=:id",
         Map.of("projects", write(groups), "id", orderId));
-    payment.order(
-        db,
-        audit,
-        actor,
-        db.one("SELECT * FROM purchase_orders WHERE id=:id", Map.of("id", orderId)));
     db.update("DELETE FROM shopping_cart_items WHERE agent_id=:agent", Map.of("agent", actor.id()));
     audit.record(actor, "checkout", "purchase_orders", orderId);
     var result = new HashMap<>(detail(actor, orderId));
@@ -558,31 +577,14 @@ public class Purchasing {
 
   @Transactional
   public Map<String, Object> confirmPayment(Actor actor, long id, Map<String, Object> body) {
-    if (actor.admin()) {
-      actor.require("orders", "view");
-      actor.require("orders", "operate");
-    } else {
-      policy.requireFinance(actor);
-    }
-    Values.only(body, Set.of("payment_status", "payment_note"));
-    var payment = PaymentConfirmation.parse(body);
-    var order =
-        db.one(
-            "SELECT * FROM purchase_orders WHERE id=:id"
-                + (actor.admin() ? "" : " AND agent_id=:agent")
-                + " FOR UPDATE",
-            Map.of("id", id, "agent", actor.id()));
-    payment.order(db, audit, actor, order);
-    return detail(actor, id);
+    throw Api.conflict("请通过订单付款记录提交并确认分笔付款");
   }
 
   public Object paymentHistory(Actor actor, long id) {
     if (!actor.admin()) policy.requireFinance(actor);
     detail(actor, id); // Ownership and view permission are mandatory for history, too.
     return db.rows(
-        "SELECT id,amount,payment_status,payment_note,actor_name,actor_type,created_at FROM"
-            + " payment_confirmations WHERE target_type='purchase_orders' AND target_id=:id ORDER"
-            + " BY id DESC",
+        "SELECT id,amount,CASE status WHEN 'confirmed' THEN 'paid' WHEN 'pending' THEN 'pending_confirm' ELSE 'rejected' END payment_status, note payment_note, submitted_by_name actor_name, submitted_by_type actor_type, created_at FROM purchase_payment_installments WHERE order_id=:id ORDER BY id DESC",
         Map.of("id", id));
   }
 
@@ -702,6 +704,9 @@ public class Purchasing {
                     + " FROM purchase_orders WHERE id=:id"
                     + (actor.admin() ? "" : " AND agent_id=:agent"),
                 args));
+    var payments = new PurchasePayments(db, audit, policy);
+    result.put("confirmed_amount", payments.confirmed(id));
+    result.put("pending_payment", payments.pending(id));
     result.put(
         "items",
         db.rows(
@@ -715,6 +720,11 @@ public class Purchasing {
   @Transactional
   @SuppressWarnings("unchecked")
   public Map<String, Object> close(Actor actor, long id, String action, String reason) {
+    return close(actor, id, action, reason, false);
+  }
+
+  @Transactional
+  public Map<String, Object> close(Actor actor, long id, String action, String reason, boolean refundConfirmed) {
     boolean admin = actor.admin();
     if (admin) actor.require("orders", "operate");
     else lockClient(actor);
@@ -734,6 +744,17 @@ public class Purchasing {
           "id", id, "status", target, "released_amount", BigDecimal.ZERO, "idempotent", true);
     if (!Set.of("待审核", "处理中", "待划拨", "审核无效").contains(Objects.toString(order.get("status"), ""))
         || !admin && !"待审核".equals(order.get("status"))) throw Api.conflict("订单当前状态不允许此操作");
+    var payments = new PurchasePayments(db, audit, policy);
+    if (payments.pending(id)) throw Api.conflict("请先确认或驳回待确认付款");
+    BigDecimal refund = payments.confirmed(id);
+    if (refund.signum() > 0) {
+      if (!refundConfirmed) throw Api.conflict("需线下退款 " + refund + " 元并确认后继续");
+      db.insert("purchase_payment_refunds", Map.of("order_id", id, "amount", refund,
+          "reason", "return".equals(action) ? "订单退回" : "订单取消", "actor_id", actor.id(), "actor_name", actor.name()));
+      db.update("UPDATE purchase_orders SET payment_status='unpaid',settled_amount=0,settled_at=NULL WHERE id=:id", Map.of("id", id));
+      db.update("UPDATE recharge_orders SET payment_status='unpaid',updated_at=NOW(6) WHERE purchase_order_id=:id", Map.of("id", id));
+      db.update("UPDATE monthly_bills SET payment_status='待支付',pay_time=NULL,updated_at=NOW(6) WHERE purchase_order_id=:id AND bill_type='prepaid'", Map.of("id", id));
+    }
     var groups = projects(order);
     for (var g : groups)
       for (var s : (List<Map<String, Object>>) g.getOrDefault("sub_projects", List.of())) {
