@@ -254,7 +254,7 @@ onBeforeUnmount(() => {
         <table>
           <thead>
             <tr>
-              <th>供应商编号</th>
+              <th class="field-business">供应商编号</th>
               <th>名称</th>
               <th>类型</th>
               <th>容量（MB）</th>
@@ -305,10 +305,10 @@ onBeforeUnmount(() => {
               <th>ICCID</th>
               <th>手机号码</th>
               <th>IMSI</th>
-              <th>运营商状态</th>
+              <th class="field-state">运营商状态</th>
               <th>用量（MB）</th>
-              <th>供应商套餐</th>
-              <th>供应商到期时间</th>
+              <th class="field-business">供应商套餐</th>
+              <th class="field-state">供应商到期时间</th>
             </tr>
           </thead>
           <tbody>
@@ -415,9 +415,9 @@ onBeforeUnmount(() => {
           <tr>
             <th>任务</th>
             <th>查询</th>
-            <th>状态</th>
+            <th class="field-state">状态</th>
             <th>进度</th>
-            <th>提交时间</th>
+            <th class="field-state">提交时间</th>
             <th class="table-actions-heading">操作</th>
           </tr>
         </thead>

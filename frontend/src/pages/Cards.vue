@@ -478,7 +478,7 @@ onBeforeUnmount(() => {
   <section v-else-if="allowed" class="cards-page">
     <Modal v-if="activationRequestsOpen" :open="true" title="客户激活申请" wide @close="activationRequestsOpen = false">
       <p>请先在卡号列表对对应卡片执行“客户卡激活”，完成后再标记申请已处理；驳回不会改变卡片状态。</p><div v-if="error" class="alert error">{{ error }}</div>
-      <div class="table-wrap"><table><thead><tr><th>ICCID</th><th>申请单位</th><th>申请时间</th><th>卡片状态</th><th>申请状态</th><th>操作</th></tr></thead><tbody><tr v-for="item in activationRequests" :key="item.id"><td>{{ item.iccid }}</td><td>{{ item.agent_name }}</td><td>{{ date(item.requested_at) }}</td><td>{{ labels[String(item.card_status)] || item.card_status }}</td><td>{{ ({pending:"待处理",handled:"已处理",rejected:"已驳回"} as Row)[item.status] }}</td><td><template v-if="item.status === 'pending' && canOperate"><button class="text-button primary" :disabled="activationBusy" @click="resolveActivationRequest(item.id, 'handled')">标记已处理</button> <button class="text-button" :disabled="activationBusy" @click="resolveActivationRequest(item.id, 'rejected')">驳回</button></template></td></tr></tbody></table></div><p v-if="!activationRequests.length">暂无申请</p>
+      <div class="table-wrap"><table><thead><tr><th>ICCID</th><th class="field-business">申请单位</th><th class="field-state">申请时间</th><th class="field-state">卡片状态</th><th class="field-state">申请状态</th><th>操作</th></tr></thead><tbody><tr v-for="item in activationRequests" :key="item.id"><td>{{ item.iccid }}</td><td>{{ item.agent_name }}</td><td>{{ date(item.requested_at) }}</td><td>{{ labels[String(item.card_status)] || item.card_status }}</td><td>{{ ({pending:"待处理",handled:"已处理",rejected:"已驳回"} as Row)[item.status] }}</td><td><template v-if="item.status === 'pending' && canOperate"><button class="text-button primary" :disabled="activationBusy" @click="resolveActivationRequest(item.id, 'handled')">标记已处理</button> <button class="text-button" :disabled="activationBusy" @click="resolveActivationRequest(item.id, 'rejected')">驳回</button></template></td></tr></tbody></table></div><p v-if="!activationRequests.length">暂无申请</p>
     </Modal>
     <div class="page-heading">
       <div>
@@ -1337,7 +1337,10 @@ onBeforeUnmount(() => {
 .card-more-actions-menu .button { justify-content: flex-start; width: 100%; }
 .card-table { max-height: none; overflow-x: auto; overflow-y: visible; }
 .card-table th, .card-table td { height: 28px; padding: 2px 10px; line-height: 1.25; }
-.card-table th, .card-table th.sticky, .card-table th.selection { background: #f1f2f4; color: #303133; font-weight: 600; text-align: center; }
+.card-table th, .card-table th.sticky, .card-table th.selection { background: var(--table-header-background, #e8f4ff); color: #303133; font-weight: 600; text-align: center; }
+.card-table th.g1 { --table-header-background: #e8f4ff; }
+.card-table th.g2 { --table-header-background: #f1fbe6; }
+.card-table th.g3 { --table-header-background: #fff6e5; }
 .card-table .selection { padding: 1px 10px; }
 .success {
   color: #1d7b50;

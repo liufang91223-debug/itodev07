@@ -34,6 +34,11 @@ public class ClientPortal {
         Map.of("id", actor.id()));
   }
 
+  public Map<String, Object> branding(Actor actor) {
+    policy.account(actor);
+    return db.one("SELECT short_name,logo_data FROM agents WHERE id=:id AND deleted_at IS NULL", Map.of("id", actor.id()));
+  }
+
   @Transactional
   public void updateProfile(Actor actor, Map<String, Object> body) {
     policy.account(actor);

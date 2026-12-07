@@ -769,6 +769,7 @@ async function openEdit(row?: Row) {
     }
   }
   if (key === "agents") {
+    model.value.logo_data = row?.logo_data || "";
     model.value.contacts = (row?.contacts || []).map((c: Row) =>
       Object.fromEntries(
         [
@@ -845,6 +846,7 @@ async function save() {
     const body: Row = {};
     if (key === "agents") {
       body.account_enabled = !!model.value.account_enabled;
+      body.logo_data = model.value.logo_data || null;
       body.contacts = model.value.contacts;
       if (accountDisableConfirmed.value) body.confirm_account_disable = true;
     }
@@ -1629,11 +1631,11 @@ onMounted(load);
           <table>
             <thead>
               <tr>
-                <th>金额</th>
-                <th>支付状态</th>
+                <th class="field-finance">金额</th>
+                <th class="field-finance">支付状态</th>
                 <th>备注</th>
                 <th>确认人</th>
-                <th>确认时间</th>
+                <th class="field-state">确认时间</th>
               </tr>
             </thead>
             <tbody>
@@ -1705,11 +1707,11 @@ onMounted(load);
             <tr>
               <th>套餐 / 卡片规格</th>
               <th>数量</th>
-              <th>周期</th>
-              <th>套餐费</th>
-              <th>卡板费</th>
-              <th>功能费</th>
-              <th>小计</th>
+              <th class="field-state">周期</th>
+              <th class="field-finance">套餐费</th>
+              <th class="field-finance">卡板费</th>
+              <th class="field-finance">功能费</th>
+              <th class="field-finance">小计</th>
             </tr>
           </thead>
           <tbody>

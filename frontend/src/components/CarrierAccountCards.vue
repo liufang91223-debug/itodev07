@@ -131,12 +131,12 @@ const stateName = (value: string) =>
           <th>ICCID</th>
           <th>IMSI</th>
           <th>手机号码</th>
-          <th>库存状态</th>
-          <th>卡片业务状态</th>
-          <th>运营商状态</th>
-          <th>运营商套餐</th>
-          <th>运营商激活时间</th>
-          <th>入库记录时间</th>
+          <th class="field-state">库存状态</th>
+          <th class="field-state">卡片业务状态</th>
+          <th class="field-state">运营商状态</th>
+          <th class="field-business">运营商套餐</th>
+          <th class="field-state">运营商激活时间</th>
+          <th class="field-state">入库记录时间</th>
         </tr>
       </thead>
       <tbody>

@@ -154,7 +154,7 @@ onMounted(async () => {
             <th>分类名称</th>
             <th>协议处理器</th>
             <th>账户类型</th>
-            <th>状态</th>
+            <th class="field-state">状态</th>
             <th>引用账户</th>
             <th class="table-actions-heading">操作</th>
           </tr>

@@ -235,14 +235,18 @@ small {
   position: fixed;
   inset: 0 auto 0 0;
   width: 232px;
-  background: #fff;
-  border-right: 1px solid #eaf0f2;
+  background: #276b89;
+  border-right: 1px solid #276b89;
   display: flex;
   flex-direction: column;
   z-index: 30;
 }
 .sidebar .brand {
   padding: 29px 23px 23px;
+  color: rgba(255, 255, 255, 0.88);
+}
+.sidebar .brand small {
+  color: rgba(255, 255, 255, 0.65);
 }
 .workspace-tag {
   margin: 0 22px 18px;
@@ -250,18 +254,19 @@ small {
   display: flex;
   gap: 9px;
   align-items: center;
-  background: #f4f9f8;
-  border: 1px solid #edf4f2;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 8px;
-  color: #678782;
+  color: rgba(255, 255, 255, 0.75);
   font-size: 11px;
 }
 .navigation {
   overflow: auto;
   flex: 1;
-  padding: 0 14px 24px;
+  margin: 0 10px;
+  padding: 10px 4px 24px;
   scrollbar-width: thin;
-  scrollbar-color: #e3efec transparent;
+  scrollbar-color: #79918f transparent;
 }
 .nav-item {
   display: flex;
@@ -270,22 +275,22 @@ small {
   padding: 10px 14px;
   margin: 2px 0;
   border-radius: 8px;
-  color: #000;
+  color: rgba(255, 255, 255, 0.82);
   font-size: 13px;
-  font-weight: 400;
+  font-weight: 600;
 }
 .nav-item > svg {
   opacity: 0.82;
   flex-shrink: 0;
 }
 .nav-item:hover {
-  background: #f6faf9;
-  color: #000;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
 }
 .nav-item.selected {
-  background: #e8f8f3;
-  color: #000;
-  font-weight: 400;
+  background: #0b9988;
+  color: #fff;
+  font-weight: 600;
 }
 .nav-item.selected svg {
   opacity: 1;
@@ -309,15 +314,16 @@ small {
   padding: 10px 14px;
   border: 0;
   border-radius: 8px;
-  background: #f5f8f9;
-  color: #000;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.82);
   font-size: 14px;
-  font-weight: 400;
+  font-weight: 600;
   text-align: left;
 }
 .nav-group-toggle:hover,
 .nav-group-toggle[aria-expanded="true"] {
-  background: #e8f8f3;
+  background: rgba(255, 255, 255, 0.15);
+  color: #fff;
 }
 .nav-group-arrow {
   flex-shrink: 0;
@@ -330,22 +336,22 @@ small {
 .nav-group-items {
   margin: 4px 0 8px 7px;
   padding-left: 5px;
-  border-left: 2px solid #e5efec;
+  border-left: 2px solid rgba(255, 255, 255, 0.2);
 }
 .sidebar-footer {
-  border-top: 1px solid #eef3f4;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
   padding: 20px 22px;
   display: flex;
   align-items: center;
   gap: 9px;
-  color: #7a9796;
+  color: rgba(255, 255, 255, 0.75);
   font-size: 11px;
 }
 .sidebar-footer small {
   display: block;
   font-size: 6px;
   letter-spacing: 1.1px;
-  color: #b0c0be;
+  color: rgba(255, 255, 255, 0.55);
 }
 .sidebar-footer > svg {
   margin-left: auto;
@@ -999,7 +1005,7 @@ table {
 }
 th {
   padding: 16px 22px;
-  background: #f8fafb;
+  background: var(--table-header-background, #e8f4ff);
   color: #000;
   font-weight: 400;
   border-bottom: 1px solid #eff3f4;
@@ -2786,14 +2792,21 @@ td.table-actions {
 .list-controls .unified-list-filters .filter-actions { align-items: center; padding: 0; }
 .list-controls .unified-list-filters .filter-actions .button.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
 
-/* Consistent neutral headers and soft status labels across list tables. */
+/* List headers retain distinct, subtle backgrounds for related fields. */
+table > tbody > tr > td:has(> .status-badge) {
+  text-align: center;
+}
 :is(.list-table, .table-wrap, .card-table) > table > thead > tr > th {
-  background: #f1f2f4;
+  background: var(--table-header-background, #e8f4ff);
   color: #303133;
   font-size: 14px;
   font-weight: 600;
   text-align: center;
 }
+table > thead > tr > th.field-basic { --table-header-background: #e8f4ff; }
+table > thead > tr > th.field-business { --table-header-background: #f1fbe6; }
+table > thead > tr > th.field-state,
+table > thead > tr > th.field-finance { --table-header-background: #fff6e5; }
 :is(.list-table, .table-wrap, .card-table) > table > tbody .status-badge {
   border: 0;
   border-radius: 999px;

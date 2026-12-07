@@ -576,11 +576,11 @@ onMounted(load);
           <thead>
             <tr>
               <th>商品 / 规格</th>
-              <th>数量 / 周期</th>
-              <th>套餐费</th>
-              <th>卡板费</th>
-              <th>功能费</th>
-              <th>小计</th>
+              <th class="field-state">数量 / 周期</th>
+              <th class="field-finance">套餐费</th>
+              <th class="field-finance">卡板费</th>
+              <th class="field-finance">功能费</th>
+              <th class="field-finance">小计</th>
               <th class="table-actions-heading" v-if="editable">操作</th>
             </tr>
           </thead>
@@ -717,7 +717,7 @@ onMounted(load);
         <table>
           <thead>
             <tr>
-              <th>批次 / 时间</th>
+              <th class="field-state">批次 / 时间</th>
               <th>项目</th>
               <th>交付数量</th>
               <th>物流</th>
@@ -1365,8 +1365,8 @@ onMounted(load);
           <thead>
             <tr>
               <th>ICCID</th>
-              <th>交付状态</th>
-              <th>交付时间</th>
+              <th class="field-state">交付状态</th>
+              <th class="field-state">交付时间</th>
             </tr>
           </thead>
           <tbody>

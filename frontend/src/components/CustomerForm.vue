@@ -15,6 +15,7 @@ const props = defineProps<{
 defineEmits<{ toggleAccount: [] }>();
 const basic = [
   "name",
+  "short_name",
   "manager_id",
   "phone",
   "legal_representative",
@@ -22,6 +23,25 @@ const basic = [
   "registered_address",
   "registered_capital",
 ];
+const logoError = ref("");
+let logoReadVersion = 0;
+function selectLogo(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  const version = ++logoReadVersion;
+  logoError.value = "";
+  if (!['image/png', 'image/jpeg'].includes(file.type) || file.size > 1024 * 1024) {
+    logoError.value = "请选择不超过 1 MB 的 PNG 或 JPEG 图片。";
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => { if (version === logoReadVersion) props.model.logo_data = String(reader.result); };
+  reader.onerror = () => { if (version === logoReadVersion) logoError.value = "图片读取失败，请重新选择。"; };
+  reader.readAsDataURL(file);
+}
+function removeLogo() { logoReadVersion++; props.model.logo_data = ""; logoError.value = ""; }
 const account = ["login_account", "login_password", "status"];
 const pick = (keys: string[]) =>
   keys.flatMap((key) => props.fields.filter((f) => f.key === key));
@@ -85,6 +105,14 @@ function provinceChanged(row: Row) {
         >中维护在职人员，再重新打开本弹窗。
       </p>
       <CustomerFields :fields="pick(basic)" :model="model" :busy="busy" />
+      <div class="customer-logo-field">
+        <span>客户 Logo</span>
+        <img v-if="model.logo_data" :src="model.logo_data" alt="客户 Logo 预览" />
+        <label class="button">{{ model.logo_data ? '更换图片' : '上传图片' }}<input type="file" accept="image/png,image/jpeg" :disabled="busy" @change="selectLogo" /></label>
+        <button v-if="model.logo_data" type="button" class="button" :disabled="busy" @click="removeLogo">移除</button>
+        <small>选填，仅一张 PNG 或 JPEG 图片，最大 1 MB；未上传时显示平台 Logo。</small>
+        <small v-if="logoError" role="alert" class="customer-logo-error">{{ logoError }}</small>
+      </div>
     </section>
     <section class="customer-section">
       <div class="section-heading">
@@ -334,3 +362,11 @@ function provinceChanged(row: Row) {
     />
   </div>
 </template>
+
+<style scoped>
+.customer-logo-field { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+.customer-logo-field img { width: 48px; height: 48px; object-fit: contain; border: 1px solid #e1e8eb; border-radius: 6px; }
+.customer-logo-field label input { display: none; }
+.customer-logo-field small { color: #74848b; }
+.customer-logo-field .customer-logo-error { color: #c83737; }
+</style>

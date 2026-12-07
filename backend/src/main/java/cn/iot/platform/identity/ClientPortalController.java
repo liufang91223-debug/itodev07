@@ -22,6 +22,11 @@ public class ClientPortalController {
     return Api.ok(portal.profile(Actor.current()));
   }
 
+  @GetMapping("/branding")
+  Object branding() {
+    return Api.ok(portal.branding(Actor.current()));
+  }
+
   @PutMapping("/profile")
   Object updateProfile(@RequestBody Map<String, Object> body) {
     portal.updateProfile(Actor.current(), body);

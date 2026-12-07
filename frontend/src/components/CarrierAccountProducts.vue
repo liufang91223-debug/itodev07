@@ -269,12 +269,12 @@ function switchTab(value: string) {
           <tr>
             <th v-if="editable">选择</th>
             <th>套餐名称</th>
-            <th>运营商套餐ID</th>
+            <th class="field-business">运营商套餐ID</th>
             <th>容量(MB)</th>
             <th>计费模式</th>
             <th>流量属性</th>
-            <th>停机保号费</th>
-            <th>状态</th>
+            <th class="field-finance">停机保号费</th>
+            <th class="field-state">状态</th>
             <th class="table-actions-heading">操作</th>
           </tr>
         </thead>
@@ -327,7 +327,7 @@ function switchTab(value: string) {
             <th>操作人</th>
             <th>操作</th>
             <th>详情</th>
-            <th>时间</th>
+            <th class="field-state">时间</th>
           </tr>
         </thead>
         <tbody>

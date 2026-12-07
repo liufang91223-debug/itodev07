@@ -20,6 +20,17 @@ const session = useSession(),
   route = useRoute(),
   router = useRouter(),
   mobileOpen = ref(false);
+const branding = ref<Row>({});
+watch(() => [session.actor, session.user?.id], async ([actor], _previous, onCleanup) => {
+  branding.value = {};
+  if (actor !== "client") return;
+  let active = true;
+  onCleanup(() => { active = false; });
+  try {
+    const result = await request("/branding");
+    if (active) branding.value = result.data;
+  } catch { /* Keep the platform branding when customer branding is unavailable. */ }
+}, { immediate: true });
 const clientGroups: Record<string, string> = {
   products: "订单管理", "shopping-cart": "订单管理", orders: "订单管理",
   cards: "卡号管理", "agent-pools": "卡号管理", "expiry-management": "卡号管理",
@@ -107,8 +118,8 @@ function logout() {
     ></button>
     <aside class="sidebar" :class="{ open: mobileOpen }">
       <RouterLink class="brand" :to="`/${session.actor}`"
-        ><BrandLogo />
-        <span>砚云物联<small>YANYUN CONNECT</small></span></RouterLink
+        ><BrandLogo :src="session.actor === 'client' ? branding.logo_data : null" />
+        <span>{{ (session.actor === 'client' && branding.short_name) || '砚云物联' }}<small v-if="session.actor !== 'client' || !branding.short_name">YANYUN CONNECT</small></span></RouterLink
       ><button
         class="icon-button mobile-close"
         aria-label="关闭导航"
@@ -163,7 +174,7 @@ function logout() {
               class="nav-item"
               active-class="selected"
               @click="mobileOpen = false"
-              ><component :is="item.icon" :size="18" />{{ item.title
+              ><component :is="item.icon" :size="18" />{{ key === "base-carrier-products" ? "通用套餐" : item.title
               }}<ChevronRight class="nav-chevron" :size="14"
             /></RouterLink>
           </div>

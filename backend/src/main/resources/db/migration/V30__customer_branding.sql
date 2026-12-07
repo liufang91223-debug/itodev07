@@ -1,0 +1,3 @@
+ALTER TABLE agents
+  ADD COLUMN short_name VARCHAR(4) NULL COMMENT '客户简称',
+  ADD COLUMN logo_data MEDIUMTEXT NULL COMMENT '客户Logo图片';

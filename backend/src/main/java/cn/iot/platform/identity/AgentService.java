@@ -26,6 +26,7 @@ public class AgentService {
   private static final Map<String, Integer> TEXT =
       Map.ofEntries(
           Map.entry("name", 64),
+          Map.entry("short_name", 4),
           Map.entry("phone", 20),
           Map.entry("remark", 256),
           Map.entry("city", 50),
@@ -46,6 +47,7 @@ public class AgentService {
     f.addAll(
         List.of(
             "login_password",
+            "logo_data",
             "account_enabled",
             "confirm_account_disable",
             "manager_id",
@@ -123,7 +125,7 @@ public class AgentService {
         new LinkedHashMap<String, Object>(
             db.one(
                 "SELECT "
-                    + COLUMNS
+                    + COLUMNS + ",a.short_name,a.logo_data"
                     + " FROM agents a LEFT JOIN wallets w ON w.agent_id=a.id LEFT JOIN agents p ON"
                     + " p.id=a.parent_id WHERE a.id=:id AND a.deleted_at IS NULL",
                 Map.of("id", id)));
@@ -211,6 +213,7 @@ public class AgentService {
 
   private Map<String, Object> profile(Map<String, Object> body, boolean create) {
     var data = new LinkedHashMap<String, Object>();
+    if (body.containsKey("logo_data")) data.put("logo_data", CustomerLogo.validate(body.get("logo_data")));
     for (var entry : TEXT.entrySet())
       if (body.containsKey(entry.getKey()) || create && entry.getKey().equals("name")) {
         String value =

@@ -322,6 +322,7 @@ export const resources: Record<string, Resource> = {
     ],
     fields: [
       { key: "name", label: "客户名称", required: true, max: 64 },
+      { key: "short_name", label: "客户简称", max: 4, hint: "最多 4 个字符，未填写时显示平台名称" },
       { key: "login_account", label: "登录账号", max: 100 },
       {
         key: "login_password",

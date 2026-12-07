@@ -212,7 +212,7 @@ async function importProducts() {
             <tr>
               <th class="list-selection-heading">选择</th>
               <th>套餐名称</th>
-              <th>运营商</th>
+              <th class="field-business">运营商</th>
             </tr>
           </thead>
           <tbody>

@@ -250,7 +250,7 @@ onMounted(async () => {
           <thead>
             <tr>
               <th>调度规则</th>
-              <th>下次执行（北京时间）</th>
+              <th class="field-state">下次执行（北京时间）</th>
               <th>最近任务</th>
               <th>异常</th>
             </tr>
