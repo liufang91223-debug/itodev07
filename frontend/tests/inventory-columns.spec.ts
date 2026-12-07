@@ -10,6 +10,7 @@ test("库存列表展示完整入库和运营商字段，手机号与 IMSI 分�
     imsi: "460130478058669",
     supplier_name: "测试供应商",
     carrier_type: "移动",
+    current_holder_name: "平台库存",
     carrier_account_name: "测试移动账户",
     vpdn_group_id: "VPDN-002",
     billing_mode: "预付",
@@ -63,6 +64,10 @@ test("库存列表展示完整入库和运营商字段，手机号与 IMSI 分�
   const table = page.locator(".data-panel table");
   await expect(table).toBeVisible();
   const headers = await table.locator("thead th").allTextContents();
+  expect(headers).toContain("当前持有单位");
+  await expect(
+    table.locator("tbody tr").first().locator(".holder-tag"),
+  ).toHaveText("平台库存");
   const required = [
     "ICCID",
     "手机号码",
@@ -86,6 +91,8 @@ test("库存列表展示完整入库和运营商字段，手机号与 IMSI 分�
   ];
   expect(headers.map((text) => text.trim()).slice(1, 20)).toEqual(required);
   const cells = table.locator("tbody tr").first().locator("td");
+  await expect(table.getByText("库存", { exact: true }).first()).toHaveClass(/positive/);
+  await expect(table.getByText("在库", { exact: true })).toHaveCount(0);
   const values = [
     stock.iccid,
     stock.msisdn,
@@ -188,6 +195,7 @@ test("当前库存与收发历史切换，并按批次保留已交付记录", as
   expect(queries.at(-1)?.searchParams.get("batch_id")).toBe("114");
   await expect(table.getByText("89860000000000000007")).toBeAttached();
   await expect(table.getByText("已分配", { exact: true })).toBeAttached();
+  await expect(table.getByText("已分配", { exact: true })).toHaveClass(/negative/);
   await expect(table.getByText("ORDER-59", { exact: true })).toBeAttached();
   await expect(table.getByText("历史收货客户", { exact: true })).toBeAttached();
   await expect(table.getByRole("checkbox")).toHaveCount(0);

@@ -21,8 +21,7 @@ public class Tokens {
   public record Subject(long id, String type, String version) {}
 
   public Tokens(@Value("${app.jwt-secret}") String secret, ObjectMapper json) {
-    if (secret.getBytes(StandardCharsets.UTF_8).length < 32)
-      throw new IllegalStateException("JWT_SECRET must contain at least 32 bytes");
+    cn.iot.platform.config.SecretPolicy.require("JWT_SECRET", secret, 32);
     this.secret = secret.getBytes(StandardCharsets.UTF_8);
     this.json = json;
   }

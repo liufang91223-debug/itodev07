@@ -240,7 +240,7 @@ const configs: Record<string, ListFilter[]> = {
   ],
   "sim-card-inventories": [
     input("iccid", "ICCID"), input("msisdn", "手机号码"), input("imsi", "IMSI"),
-    choices("status", "库存状态", ["在库", "已分配"]),
+    select("status", "库存状态", [["在库", "库存"], ["已分配", "已分配"]]),
     named("supplier_name", "供应商名称", "supplier_id"),
     named("carrier_account_name", "运营商账户名称", "carrier_account_id"),
     named("batch_no", "入库批次号", "batch_id"),

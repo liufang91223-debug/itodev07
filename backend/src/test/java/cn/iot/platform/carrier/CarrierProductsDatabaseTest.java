@@ -22,6 +22,7 @@ class CarrierProductsDatabaseTest {
     try(var connection=DriverManager.getConnection(url,System.getenv("DB_USERNAME"),System.getenv("DB_PASSWORD"))) {
       connection.setAutoCommit(false);
       try {
+        org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(true);
         var db=new Db(new NamedParameterJdbcTemplate(new SingleConnectionDataSource(connection,true)));
         var actor=new Actor(1,"admin","test","Test","SUPER_ADMIN",Map.of());
         var service=new CarrierProducts(db,new Audit(db)); var inbound=new Inbound(db,new Audit(db));
@@ -84,10 +85,12 @@ class CarrierProductsDatabaseTest {
           var sheet=workbook.getSheetAt(0);
           assertEquals(1,sheet.getLastRowNum());
           assertEquals(marker,sheet.getRow(1).getCell(0).getStringCellValue());
-          assertEquals(1d,sheet.getRow(1).getCell(8).getNumericCellValue());
-          assertEquals("有效",sheet.getRow(1).getCell(7).getStringCellValue());
-          assertEquals("1个自然月",sheet.getRow(1).getCell(6).getStringCellValue());
-          assertTrue(sheet.getRow(1).getCell(9).getStringCellValue().matches("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}"));
+          assertEquals(1d,sheet.getRow(1).getCell(9).getNumericCellValue());
+          assertEquals("有效",sheet.getRow(1).getCell(8).getStringCellValue());
+          assertEquals(11,sheet.getRow(0).getLastCellNum());
+          assertEquals("自然月",sheet.getRow(1).getCell(6).getStringCellValue());
+          assertEquals(1d,sheet.getRow(1).getCell(7).getNumericCellValue());
+          assertTrue(sheet.getRow(1).getCell(10).getStringCellValue().matches("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}"));
         }
         service.save(actor,product,Map.of("service_cycle_value",0,"service_cycle_type","按天"));
         try(var workbook=new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(service.export(actor,Map.of("ids",List.of(product)))))) {
@@ -102,7 +105,10 @@ class CarrierProductsDatabaseTest {
         assertEquals(0L,db.count("SELECT COUNT(*) FROM carrier_account_product_bindings WHERE id=:id",Map.of("id",unused)));
         assertTrue(db.count("SELECT COUNT(*) FROM carrier_account_logs WHERE carrier_account_id=:a",Map.of("a",a))>=4);
         assertEquals(1L,db.count("SELECT COUNT(*) FROM carrier_products WHERE id=:p",Map.of("p",product)));
-      } finally { connection.rollback(); }
+      } finally {
+        org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(false);
+        connection.rollback();
+      }
     }
   }
 }

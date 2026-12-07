@@ -137,15 +137,10 @@ async function batch(status: number) {
   busy.value = true;
   error.value = "";
   try {
-    await request(
-      `${base.value}/products/batch-toggle-status`,
-      {
-        method: "POST",
-        body: JSON.stringify(
-          { ids: batchSelected.value, status },
-        ),
-      },
-    );
+    await request(`${base.value}/products/batch-toggle-status`, {
+      method: "POST",
+      body: JSON.stringify({ ids: batchSelected.value, status }),
+    });
     notice.value = `已${status === 1 ? "生效" : "失效"} ${batchSelected.value.length} 个账户套餐。`;
     deletingBatch.value = false;
     batchSelected.value = [];
@@ -259,12 +254,12 @@ function switchTab(value: string) {
         :disabled="busy || loading || !batchSelected.length"
         @click="batch(0)"
       >
-        批量失效</button
+        批量失效
       </button>
     </div>
     <p v-if="loading" role="status">正在加载…</p>
     <div v-if="tab !== 'cards'" class="list-table table-scroll">
-      <table v-if="tab === 'products'">
+      <ColumnTable list-key="CarrierAccountProducts-1" v-if="tab === 'products'">
         <thead>
           <tr>
             <th v-if="editable">选择</th>
@@ -320,8 +315,8 @@ function switchTab(value: string) {
             </td>
           </tr>
         </tbody>
-      </table>
-      <table v-else>
+      </ColumnTable>
+      <ColumnTable list-key="CarrierAccountProducts-2" v-else>
         <thead>
           <tr>
             <th>操作人</th>
@@ -338,7 +333,7 @@ function switchTab(value: string) {
             <td>{{ date(r.created_at) }}</td>
           </tr>
         </tbody>
-      </table>
+      </ColumnTable>
     </div>
     <p v-if="tab !== 'cards' && !loading && !rows.length">
       暂无{{ tab === "products" ? "账户套餐" : "操作历史" }}。
@@ -373,86 +368,91 @@ function switchTab(value: string) {
     wide
     @close="closeImport"
   >
-    <div v-if="error" class="alert error" role="alert">{{ error }}</div>
-    <p>
-      套餐由“通用套餐（运营商）”维护；导入后只建立账户绑定，可单独维护账户资费。
-    </p>
-    <form
-      class="form-actions"
-      @submit.prevent="
-        importPage = 1;
-        options();
-      "
-    >
-      <label class="field"
-        >搜索通用套餐<input v-model="importKeyword" maxlength="200" /></label
-      ><button class="button" :disabled="loading || busy">查询</button>
-    </form>
-    <div class="list-table table-scroll">
-      <table>
-        <thead>
-          <tr>
-            <th class="list-selection-heading">选择</th>
-            <th>套餐名称</th>
-            <th>共享属性</th>
-            <th>计费模式</th>
-            <th>容量(MB)</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="p in available" :key="p.id">
-            <td>
-              <label
-                ><input
-                  v-model="selected"
-                  type="checkbox"
-                  class="row-selection"
-                  :value="Number(p.id)"
-                  :disabled="!!Number(p.already_bound) || busy || loading"
-                  :aria-label="`选择 ${p.name}`"
-              /></label>
-            </td>
-            <td>
-              {{ p.name
-              }}<span v-if="Number(p.already_bound)" class="cell-sub"
-                >已绑定</span
-              >
-            </td>
-            <td>{{ p.share_type }}</td>
-            <td>{{ p.billing_mode }}</td>
-            <td>{{ p.capacity }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <div class="form-actions">
-      <span>共 {{ availableTotal }} 条，已选 {{ selected.length }} 个</span
-      ><button
-        class="button"
-        :disabled="busy || loading || importPage <= 1"
-        @click="
-          importPage--;
-          options();
-        "
-      >
-        上一页</button
-      ><button
-        class="button"
-        :disabled="busy || loading || importPage * 20 >= availableTotal"
-        @click="
-          importPage++;
-          options();
-        "
-      >
-        下一页</button
-      ><button
+    <template #actions>
+      <button
         class="button primary"
         :disabled="busy || loading || !selected.length"
         @click="bind"
       >
         {{ busy ? "导入中…" : "确认导入" }}
       </button>
-    </div>
+    </template>
+    <template #default>
+      <div v-if="error" class="alert error" role="alert">{{ error }}</div>
+      <p>
+        套餐由“通用套餐（运营商）”维护；导入后只建立账户绑定，可单独维护账户资费。
+      </p>
+      <form
+        class="form-actions"
+        @submit.prevent="
+          importPage = 1;
+          options();
+        "
+      >
+        <label class="field"
+          >搜索通用套餐<input v-model="importKeyword" maxlength="200" /></label
+        ><button class="button" :disabled="loading || busy">查询</button>
+      </form>
+      <div class="list-table table-scroll">
+        <ColumnTable list-key="CarrierAccountProducts-3">
+          <thead>
+            <tr>
+              <th class="list-selection-heading">选择</th>
+              <th>套餐名称</th>
+              <th>共享属性</th>
+              <th>计费模式</th>
+              <th>容量(MB)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="p in available" :key="p.id">
+              <td>
+                <label
+                  ><input
+                    v-model="selected"
+                    type="checkbox"
+                    class="row-selection"
+                    :value="Number(p.id)"
+                    :disabled="!!Number(p.already_bound) || busy || loading"
+                    :aria-label="`选择 ${p.name}`"
+                /></label>
+              </td>
+              <td>
+                {{ p.name
+                }}<span v-if="Number(p.already_bound)" class="cell-sub"
+                  >已绑定</span
+                >
+              </td>
+              <td>{{ p.share_type }}</td>
+              <td>{{ p.billing_mode }}</td>
+              <td>{{ p.capacity }}</td>
+            </tr>
+          </tbody>
+        </ColumnTable>
+      </div>
+      <div class="form-actions">
+        <span>共 {{ availableTotal }} 条，已选 {{ selected.length }} 个</span
+        ><button
+          class="button"
+          :disabled="busy || loading || importPage <= 1"
+          @click="
+            importPage--;
+            options();
+          "
+        >
+          上一页</button
+        ><button
+          class="button"
+          :disabled="busy || loading || importPage * 20 >= availableTotal"
+          @click="
+            importPage++;
+            options();
+          "
+        >
+          下一页
+        </button>
+      </div>
+    </template>
   </Modal>
   <CarrierProductPricing
     v-if="pricing"

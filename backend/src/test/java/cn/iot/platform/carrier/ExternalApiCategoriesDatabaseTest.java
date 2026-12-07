@@ -39,6 +39,7 @@ class ExternalApiCategoriesDatabaseTest {
         var ct = mock(CtClient.class);
         var suppliers = mock(LegacySupplierClient.class);
         var service = new CarrierAccountService(db, audit, cmcc, categories);
+        service.endpointPolicy(new SupplierEndpointPolicy("https://supplier.invalid"));
         var gateway =
             new CarrierGateway(
                 db,

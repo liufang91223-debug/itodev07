@@ -43,12 +43,12 @@ async function signIn(page: Page, area: "admin" | "client", remember = false) {
   await page
     .getByLabel("登录密码", { exact: true })
     .fill(`${area}-fixture-password`);
-  await page.getByRole("checkbox", { name: "保存密码" }).setChecked(remember);
+  await page.getByRole("checkbox", { name: "记住账号" }).setChecked(remember);
   await page.getByRole("button", { name: "登录工作台" }).click();
   await expect(page).toHaveURL(new RegExp(`/${area}$`));
 }
 
-test("登录身份仅由 URL 决定，失败时不缓存密码", async ({ page }) => {
+test("登录身份仅由 URL 决定，失败时不缓存账号", async ({ page }) => {
   const logins = await mockApi(page, true);
   await page.addInitScript(() => sessionStorage.setItem("iot_area", "client"));
   for (const area of ["admin", "client"] as const) {
@@ -62,11 +62,11 @@ test("登录身份仅由 URL 决定，失败时不缓存密码", async ({ page }
       page.getByRole("button", { name: /^(管理端|客户端)$/ }),
     ).toHaveCount(0);
     await expect(
-      page.getByRole("checkbox", { name: "保存密码" }),
+      page.getByRole("checkbox", { name: "记住账号" }),
     ).not.toBeChecked();
     await page.getByLabel("登录账号", { exact: true }).fill("fixture");
     await page.getByLabel("登录密码", { exact: true }).fill("wrong-password");
-    await page.getByRole("checkbox", { name: "保存密码" }).check();
+    await page.getByRole("checkbox", { name: "记住账号" }).check();
     await page.getByRole("button", { name: "登录工作台" }).click();
     await expect(page.getByRole("alert")).toHaveText("账号或密码错误");
     expect(logins.at(-1)).toEqual({
@@ -87,41 +87,49 @@ test("登录身份仅由 URL 决定，失败时不缓存密码", async ({ page }
   await expect(page).toHaveURL(/\/admin\/login$/);
 });
 
-test("保存密码在刷新后回填，两端隔离，取消勾选立即清除", async ({ page }) => {
+test("记住账号在刷新后回填，两端隔离且不存储密码，取消立即清除", async ({
+  page,
+}) => {
   await mockApi(page);
   await signIn(page, "admin", true);
   await page.goto("/client");
   await expect(page).toHaveURL(/\/client\/login$/);
   await expect(page.getByLabel("登录密码", { exact: true })).toHaveValue("");
   await expect(
-    page.getByRole("checkbox", { name: "保存密码" }),
+    page.getByRole("checkbox", { name: "记住账号" }),
   ).not.toBeChecked();
   await signIn(page, "client", true);
+  expect(
+    await page.evaluate(() =>
+      JSON.parse(localStorage.getItem("iot_saved_login_admin")!),
+    ),
+  ).toEqual({ account: "admin-test" });
+  expect(
+    await page.evaluate(() =>
+      JSON.parse(localStorage.getItem("iot_saved_login_client")!),
+    ),
+  ).toEqual({ account: "client-test" });
   await page.goto("/admin/login");
   await page.reload();
   await expect(page.getByLabel("登录账号", { exact: true })).toHaveValue(
     "admin-test",
   );
-  await expect(page.getByLabel("登录密码", { exact: true })).toHaveValue(
-    "admin-fixture-password",
-  );
-  await expect(page.getByRole("checkbox", { name: "保存密码" })).toBeChecked();
+  await expect(page.getByLabel("登录密码", { exact: true })).toHaveValue("");
+  await expect(page.getByRole("checkbox", { name: "记住账号" })).toBeChecked();
   await page.screenshot({
     path: "test-artifacts/login-admin-saved.png",
     fullPage: true,
   });
-  await page.getByRole("checkbox", { name: "保存密码" }).uncheck();
+  await page.getByRole("checkbox", { name: "记住账号" }).uncheck();
   expect(
     await page.evaluate(() => localStorage.getItem("iot_saved_login_admin")),
   ).toBeNull();
   await page.reload();
   await expect(page.getByLabel("登录密码", { exact: true })).toHaveValue("");
   await page.goto("/client/login");
-  await expect(page.getByLabel("登录密码", { exact: true })).toHaveValue(
-    "client-fixture-password",
-  );
+  await expect(page.getByLabel("登录密码", { exact: true })).toHaveValue("");
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByRole("checkbox", { name: "保存密码" })).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "记住账号" })).toBeVisible();
   await page.screenshot({
     path: "test-artifacts/login-client-mobile.png",
     fullPage: true,
@@ -177,9 +185,37 @@ test("修改密码成功后清除当前端保存的旧密码", async ({ page }) 
   await expect(page).toHaveURL(/\/admin\/login\?passwordChanged=1$/);
   await expect(page.getByLabel("登录密码", { exact: true })).toHaveValue("");
   await expect(
-    page.getByRole("checkbox", { name: "保存密码" }),
+    page.getByRole("checkbox", { name: "记住账号" }),
   ).not.toBeChecked();
   expect(
     await page.evaluate(() => localStorage.getItem("iot_saved_login_admin")),
   ).toBeNull();
+});
+
+test("旧版两个入口保存的明文密码在应用启动时清除", async ({ page }) => {
+  await mockApi(page);
+  await page.addInitScript(() => {
+    for (const area of ["admin", "client"]) {
+      localStorage.setItem(
+        `iot_saved_login_${area}`,
+        JSON.stringify({
+          account: `${area}-legacy`,
+          password: "old-plaintext-password",
+        }),
+      );
+    }
+  });
+  await page.goto("/admin/login");
+  await expect(page.getByLabel("登录账号", { exact: true })).toHaveValue(
+    "admin-legacy",
+  );
+  await expect(page.getByLabel("登录密码", { exact: true })).toHaveValue("");
+  for (const area of ["admin", "client"]) {
+    expect(
+      await page.evaluate(
+        (area) => JSON.parse(localStorage.getItem(`iot_saved_login_${area}`)!),
+        area,
+      ),
+    ).toEqual({ account: `${area}-legacy` });
+  }
 });

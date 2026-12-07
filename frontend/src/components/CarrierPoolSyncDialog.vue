@@ -142,109 +142,116 @@ onBeforeUnmount(() => {
 
 <template>
   <Modal :open="true" title="同步运营商流量池" wide @close="emit('close')">
-    <p class="sync-note">
-      选择运营商账户，系统按该账户的外部分类调用对应
-      API。任务在后台执行，关闭弹窗后仍会继续。
-    </p>
-    <div v-if="error" class="alert error" role="alert">{{ error }}</div>
-    <label class="field"
-      >运营商账户
-      <select
-        v-model="account"
-        aria-label="运营商账户"
-        :disabled="loading || submitting"
-        @change="loadJobs"
-      >
-        <option value="">请选择账户</option>
-        <option v-for="a in accounts" :key="a.id" :value="String(a.id)">
-          {{ a.name }} ·
+    <template #actions>
+      <div class="sync-actions">
+        <button
+          v-if="editable"
+          class="button primary"
+          :disabled="loading || submitting || !selected?.supported || active"
+          @click="submit"
+        >
           {{
-            a.external_api_category_name ||
-            a.external_api_category ||
-            "未配置分类"
+            submitting ? "正在提交…" : active ? "同步任务进行中" : "开始同步"
           }}
-        </option>
-      </select>
-    </label>
-    <dl v-if="selected" class="detail-grid">
-      <div>
-        <dt>API 类型</dt>
-        <dd>{{ selected.account_type }}</dd>
-      </div>
-      <div>
-        <dt>外部分类</dt>
-        <dd>
-          {{ selected.external_api_category_name || "未配置" }}（{{
-            selected.external_api_category || "—"
-          }}）
-        </dd>
-      </div>
-      <div>
-        <dt>同步支持</dt>
-        <dd>{{ selected.reason }}</dd>
-      </div>
-    </dl>
-    <p class="sync-note">
-      同步名称、额度及上游入池卡数和用量，保留本地计费、超卖和状态设置。上游未返回的历史池仍保留；接口失败保留对应历史读数并标记，运营商明确未提供的读数显示为空。本操作不调整卡片归属。
-    </p>
-    <div class="sync-actions">
-      <button
-        v-if="editable"
-        class="button primary"
-        :disabled="loading || submitting || !selected?.supported || active"
-        @click="submit"
-      >
-        {{ submitting ? "正在提交…" : active ? "同步任务进行中" : "开始同步" }}
-      </button>
-      <button
-        class="button"
-        :disabled="loading || submitting || !account"
-        @click="loadJobs"
-      >
-        刷新任务
-      </button>
-    </div>
-    <label v-if="jobs.length" class="field"
-      >同步记录
-      <select
-        :value="detail?.id || jobs[0]?.id"
-        :disabled="submitting"
-        @change="readJob(Number(($event.target as HTMLSelectElement).value))"
-      >
-        <option v-for="j in jobs" :key="j.id" :value="j.id">
-          {{ date(j.created_at) }} · {{ states[j.state] || j.state }}
-        </option>
-      </select>
-    </label>
-    <div v-if="detail" class="sync-result" role="status">
-      <strong>任务状态：{{ states[detail.state] || detail.state }}</strong>
-      <p v-for="(item, index) in detail.items" :key="index">
-        <template v-if="item.reading?.received != null"
-          >获取 {{ item.reading.received }} 个流量池，新增
-          {{ item.reading.created }} 个，更新
-          {{ item.reading.updated }} 个。运营商缺少读数
-          {{ item.reading.missing || 0 }} 个，部分查询失败
-          {{ item.reading.partial || 0 }} 个。</template
+        </button>
+        <button
+          class="button"
+          :disabled="loading || submitting || !account"
+          @click="loadJobs"
         >
-        <template v-else
-          >{{ states[item.state] || item.state }}，已尝试
-          {{ item.attempts }} 次。<span v-if="item.state === 'retry'"
-            >下次重试：{{ date(item.next_run_at) }}</span
-          ></template
-        >
-        <span
-          v-for="(reason, key) in item.errors"
-          :key="key"
-          class="sync-error"
-          >{{ reason }}</span
-        >
+          刷新任务
+        </button>
+      </div>
+    </template>
+    <template #default>
+      <p class="sync-note">
+        选择运营商账户，系统按该账户的外部分类调用对应
+        API。任务在后台执行，关闭弹窗后仍会继续。
       </p>
-      <span>更新时间：{{ date(detail.updated_at) }}</span>
-    </div>
-    <p v-else-if="!loading && account" class="sync-note">
-      该账户暂无同步记录。
-    </p>
-    <p v-if="loading" role="status">正在读取…</p>
+      <div v-if="error" class="alert error" role="alert">{{ error }}</div>
+      <label class="field"
+        >运营商账户
+        <select
+          v-model="account"
+          aria-label="运营商账户"
+          :disabled="loading || submitting"
+          @change="loadJobs"
+        >
+          <option value="">请选择账户</option>
+          <option v-for="a in accounts" :key="a.id" :value="String(a.id)">
+            {{ a.name }} ·
+            {{
+              a.external_api_category_name ||
+              a.external_api_category ||
+              "未配置分类"
+            }}
+          </option>
+        </select>
+      </label>
+      <dl v-if="selected" class="detail-grid">
+        <div>
+          <dt>API 类型</dt>
+          <dd>{{ selected.account_type }}</dd>
+        </div>
+        <div>
+          <dt>外部分类</dt>
+          <dd>
+            {{ selected.external_api_category_name || "未配置" }}（{{
+              selected.external_api_category || "—"
+            }}）
+          </dd>
+        </div>
+        <div>
+          <dt>同步支持</dt>
+          <dd>{{ selected.reason }}</dd>
+        </div>
+      </dl>
+      <p class="sync-note">
+        同步名称、额度及上游入池卡数和用量，保留本地计费、超卖和状态设置。上游未返回的历史池仍保留；接口失败保留对应历史读数并标记，运营商明确未提供的读数显示为空。本操作不调整卡片归属。
+      </p>
+
+      <label v-if="jobs.length" class="field"
+        >同步记录
+        <select
+          :value="detail?.id || jobs[0]?.id"
+          :disabled="submitting"
+          @change="readJob(Number(($event.target as HTMLSelectElement).value))"
+        >
+          <option v-for="j in jobs" :key="j.id" :value="j.id">
+            {{ date(j.created_at) }} · {{ states[j.state] || j.state }}
+          </option>
+        </select>
+      </label>
+      <div v-if="detail" class="sync-result" role="status">
+        <strong>任务状态：{{ states[detail.state] || detail.state }}</strong>
+        <p v-for="(item, index) in detail.items" :key="index">
+          <template v-if="item.reading?.received != null"
+            >获取 {{ item.reading.received }} 个流量池，新增
+            {{ item.reading.created }} 个，更新
+            {{ item.reading.updated }} 个。运营商缺少读数
+            {{ item.reading.missing || 0 }} 个，部分查询失败
+            {{ item.reading.partial || 0 }} 个。</template
+          >
+          <template v-else
+            >{{ states[item.state] || item.state }}，已尝试
+            {{ item.attempts }} 次。<span v-if="item.state === 'retry'"
+              >下次重试：{{ date(item.next_run_at) }}</span
+            ></template
+          >
+          <span
+            v-for="(reason, key) in item.errors"
+            :key="key"
+            class="sync-error"
+            >{{ reason }}</span
+          >
+        </p>
+        <span>更新时间：{{ date(detail.updated_at) }}</span>
+      </div>
+      <p v-else-if="!loading && account" class="sync-note">
+        该账户暂无同步记录。
+      </p>
+      <p v-if="loading" role="status">正在读取…</p>
+    </template>
   </Modal>
 </template>
 

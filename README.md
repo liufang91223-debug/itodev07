@@ -55,7 +55,7 @@ deploy/web.conf          新版Nginx配置
 
    管理端：<http://127.0.0.1:5173/admin/login>；客户端：<http://127.0.0.1:5173/client/login>；后端健康检查：<http://127.0.0.1:8080/actuator/health>。前端通过开发代理访问后端。两端登录身份由 URL 固定，页面没有身份切换按钮；访问另一端的业务 URL 时需登录对应身份。
 
-   登录页可勾选“保存密码”：登录成功后，将账号、密码保存在当前浏览器的本地存储中，下次打开自动回填；管理端与客户端分开保存。默认不勾选，取消勾选立即删除对应端缓存，修改密码成功后也会清除旧缓存。不同浏览器或不同访问地址（如 localhost 和局域网 IP）不共享此缓存。
+   登录页可勾选“记住账号”：登录成功后，只保存账号；密码交给浏览器密码管理器。应用启动时会清除旧版本在管理端、客户端缓存的明文密码。默认不勾选，取消勾选立即删除对应端缓存，修改密码成功后也会清除缓存。不同浏览器或不同访问地址不共享此缓存。
 
    管理账号使用 `.env` 中的 `BOOTSTRAP_ACCOUNT` 和 `BOOTSTRAP_PASSWORD`。客户账号在“客户管理 → 新增”中打开“开启账号”后配置；新增默认关闭，关闭时无需填写账号密码。编辑已开启账号时，关闭需要二次确认并保存；保存后禁止登录、注销已有会话，客户业务数据及凭据保留。重新开启可沿用原密码，编辑留空不修改密码。新设密码至少12位、最多72个UTF-8字节。首次登录后可在“账户设置”修改密码，之后关闭 `BOOTSTRAP_ENABLED`。
 
@@ -130,7 +130,7 @@ deploy/web.conf          新版Nginx配置
 字典接口为 `GET/POST /api/v1/admin/carrier-accounts/external-categories`、`PUT/DELETE /{id}`，`GET /{code}/catalog` 查看该分类已有接口。复用运营商账户的查看/新增/编辑/删除权限。内置分类不能删除，内置或已被账户引用的分类不能更换编码和协议；仍可改名称、排序或停用。新增分类可复用现有处理器；全新供应商的鉴权、请求及响应协议须增加处理器后才可配置使用。字典不执行自定义代码或任意 HTTP 模板，接口调试继续使用现有参数校验及写操作限制。
 
 
-自动轮询与持久化后台任务默认启用，可用 CARRIER_WORKER_ENABLED / CARRIER_SCHEDULER_ENABLED 关闭。完整目录包含54个只读查询、1个认证，8个运营商写操作禁用。已验证移动7张卡三码/基本信息/状态真实调用；流量上游13000/14008尚未通过。其他查询、电信及供应商通过本地协议测试，仍需用有效凭据和所属卡真实验收；若运营商要求出口IP白名单，需登记本机公网出口IP。
+Java直接启动时自动轮询与持久化后台任务默认启用，可用 CARRIER_WORKER_ENABLED / CARRIER_SCHEDULER_ENABLED 关闭。新生成的环境文件和Compose默认关闭自动轮询，导入数据并核对规则后再显式启用。完整目录包含54个只读查询、1个认证，8个运营商写操作禁用。已验证移动7张卡三码/基本信息/状态真实调用；流量上游13000/14008尚未通过。其他查询、电信及供应商通过本地协议测试，仍需用有效凭据和所属卡真实验收；若运营商要求出口IP白名单，需登记本机公网出口IP。
 
 ```bash
 # 无需数据库或真实运营商凭据
@@ -207,6 +207,55 @@ npm run paths:check
 
 上述结构统计与核对清单目前停留在V11。新增V12运营商任务、V13订单交付、V14独立物流备注及V15外部API分类已由Flyway迁移执行；在结构清单升级前，`db:check`不能作为V15通过凭据。
 
+### 按账号保存列表列设置（V33）
+
+管理端、客户端的业务列表及弹窗业务列表统一提供“列设置”，支持显示/隐藏、拖动排序、上移/下移、全部显示和恢复默认；取消不会保存。默认显示全部字段，后续新增字段默认显示，选择框和操作列固定保留。客户联系人编辑表格、权限勾选矩阵属于表单控件，不提供列设置。
+
+`V33__user_list_column_preferences.sql` 随后端启动自动创建 `user_list_preferences`，按登录账号类型、账号ID和列表标识唯一保存有序列配置。`GET/PUT /api/v1/{admin|client}/list-preferences?list_key=...` 自动从登录会话取得账号，不接受请求指定其他账号；配置保存在服务器数据库，刷新页面或更换浏览器登录同一账号后继续生效。上线需同时发布前后端并允许Flyway执行V33，无需手工导入本地用户配置。
+
+专项数据库验证：在独立的 `_verify_` 数据库中设置 `IOT_LIST_PREF_DB_TESTS=true`，运行 `mvn -f backend/pom.xml test -Dtest=ListPreferencesDatabaseTest`，验证迁移、跨连接持久化、更新及账号/端/列表隔离；测试结束清理自身配置数据。
+
+### 联网状态兼容迁移（V32）
+
+`V32__normalize_customer_network_status.sql` 随后端启动自动执行，将旧客户联网状态中已识别的生命周期值和停机原因统一为“正常 / 停机”。旧激活、测试状态优先参考已有通信读数，未知供应商值保留原始记录，页面显示“—”；SIM卡生命周期和关停原因字段保持各自含义。新停复机、停机保号和划拨写入同样只使用这两种联网状态。
+
+库存字典的显示名称统一为“库存 / 已分配”，分别使用绿色和红色标签；筛选仍兼容现有“在库”存储值，无需改动库存账本。卡号列表、详情及池内卡用量显示“本月已用流量”，进度按实际交付套餐容量和当月加油包计算，统一换算为MB；缺少总量时不显示百分比。
+
+### 部署字典初始化（V31）
+
+`backend/src/main/resources/db/migration/V31__deployment_dictionary_seeds.sql` 将本地已关联字典和代码使用的基础选项纳入部署。后端启动时由Flyway自动执行，脚本随JAR和Docker镜像打包；空库按V1～V31顺序初始化，已执行到V30的库只追加V31，无需在服务器逐条手工录入。
+
+| 数据表 | 部署基线 |
+| --- | --- |
+| `card_types` | 6项：本地已有“插拔卡”，以及普通插拔卡、工业级插拔卡、普通贴片卡、工业级贴片卡、车规级贴片卡 |
+| `user_business_types` | 2项：自然月、自定义，与套餐表单业务模式一致 |
+| `operator_configs` | 3项：CMCC中国移动、CUCC中国联通、CTCC中国电信；配置为空JSON，不含供应商凭据 |
+| `external_api_categories` | 11项：沿用V15/V16内置分类，V31补回缺失编码 |
+| `administrative_regions` | 沿用V11的3,222条省市区及联动分组，无需重新下载 |
+
+按名称或编码查缺插入，不固定本地自增ID，不覆盖现有记录、自定义名称、排序、停用状态和运营商配置，不删除历史项或重建价格关联。运营商基础编码 `CTCC` 和外部API分类编码 `CMTE` 分属两张表，保持各自用途。已有业务数据迁移时须一并保留或映射字典外键；本脚本不复制本地客户、供应商、套餐价格、账号或密钥。
+
+服务器更新前备份数据库，正常启动新版后端后确认 `flyway_schema_history` 中版本 `31` 的 `success=1`。可用以下只读SQL检查基线；已有自定义项的表允许多于基线数量：
+
+```sql
+SELECT version,description,success FROM flyway_schema_history WHERE version='31';
+SELECT id,name FROM card_types ORDER BY id;
+SELECT id,name FROM user_business_types ORDER BY id;
+SELECT id,code,name,status FROM operator_configs ORDER BY id;
+SELECT code,name,status FROM external_api_categories ORDER BY sort_order,id;
+SELECT COUNT(*) AS region_count FROM administrative_regions;
+```
+
+字典迁移专项使用另建的**空**验证库，配置 `.env.dictionary-verify` 中的 `DB_URL`、`DB_USERNAME`、`DB_PASSWORD` 后运行（库名必须含 `_verify_`；发现非空库即拒绝执行）：
+
+```bash
+IOT_ENV_FILE=.env.dictionary-verify npm run test:dictionary
+```
+
+专项验证完整迁移、字典初始化、缺失分类补齐、保留旧ID/价格引用/自定义配置及重复执行。不要对已承载其他集成测试数据的验证库运行该专项。
+
+2026-12-07已在单独创建的MySQL 8.4空库实测通过该专项，验证库随后清理；本地业务库的字典、运营商配置和Flyway记录经只读前后核对保持不变。
+
 `paths:check`扫描项目源码、配置和文档，检查宿主机绝对路径与软链接，排除私有环境配置、依赖和构建产物。源码引用、构建上下文与业务参考位置使用相对路径；浏览器截图保存在 `frontend/test-artifacts/`。Docker内部工作目录和Nginx站点根目录由容器定义，不依赖本机用户目录。前端业务请求统一访问同源 `/api`，服务器通过Nginx代理到后端；开发代理地址通过环境变量配置。
 
 ## 验收与迁移门槛
@@ -238,8 +287,45 @@ npm run release:check
 
 ```bash
 IOT_ENV_FILE=.env.compose npm run env:init
+npm run deploy:check -- --env-file .env.compose --bootstrap
 docker compose --env-file .env.compose -f deploy/compose.yml up -d --build
 docker compose --env-file .env.compose -f deploy/compose.yml logs -f backend
 ```
 
 默认页面为 <http://127.0.0.1:8088>。Compose自行创建空MySQL及用户，使用 `MYSQL_*` 配置，后端不使用本机的 `DB_URL`。数据库卷会保留，修改环境密码不会自动重置已创建数据库的密码。需要停止时用相同参数执行 `down`，不要附加 `-v`。该配置用于本机开发验收；正式上线仍需完成迁移门槛、备份恢复演练以及HTTPS入口配置。
+
+## 2026-12-07 部署与安全检查
+
+已遍历源码、脚本、部署配置与文档，修正本机绝对路径引用，并扩大 `paths:check` 的文件类型覆盖。项目按域名根路径部署；`/api`、`/assets`、前端路由是同源URL，容器内的工作目录、Nginx根目录和MySQL数据目录是容器配置，均不依赖开发机目录。外部旧业务参考副本只参与迁移核验，不是运行时依赖。
+
+本轮修复包括：登录缓存去掉明文密码并迁移旧缓存；JWT和首次管理员密码拒绝示例占位符；BCrypt验证拒绝超出72字节的输入，避免截断匹配；第三方供应商请求增加服务器控制的来源白名单；Nginx增加内容安全策略和隐藏文件拦截；Docker构建排除私有配置、截图、备份和私钥；修正套餐按钮标签和任务详情模板解析问题。
+
+第三方API地址必须匹配 `CARRIER_ALLOWED_ORIGINS`，格式为逗号分隔的协议、主机、端口，例如 `https://supplier.example:8443`，不能填写路径或凭据；空值表示全部拒绝。默认保留当前伊息接口来源。此限制同时用于账户启用和每次请求，HTTP重定向仍被禁止。已有其他供应商需先由服务器管理员补齐授权来源。白名单中保留的旧HTTP接口尚无传输加密，应向供应商确认HTTPS支持，并用服务器出口规则限制可访问网络，防止获准域名被错误解析到内部服务。
+
+依赖修补保持现有主版本：Jackson BOM `2.21.4 → 2.21.7`、Tomcat `10.1.55 → 10.1.62`、Commons Lang `3.17.0 → 3.18.0`、Log4j BOM `2.24.3 → 2.25.6`。OSV扫描71个后端运行时依赖，命中公告由23条降为3条；前端npm审计为0项。报告保存在 [依赖审计结果](deploy/dependency-audit.json)。剩余项如下，尚未宣告消除：
+
+| 组件 | 公告 | 代码检查与待办 |
+| --- | --- | --- |
+| Spring Web 6.2.19 | [CVE-2026-59281](https://github.com/advisories/GHSA-549f-4rpc-3rw9) | 未发现使用EscapedErrors输出HTML；需要迁移到修复版本并回归 |
+| Spring MVC 6.2.19 | [CVE-2026-47890](https://github.com/advisories/GHSA-j9f9-w8pj-32f8) | 未发现SSE视图片段；仍保留严重级别的依赖告警 |
+| Spring MVC 6.2.19 | [CVE-2026-47884](https://github.com/advisories/GHSA-pc63-qcmh-9cmg) | 未发现XsltView或视图解析配置；仍保留严重级别的依赖告警 |
+
+公告公开修复版本涉及Spring 7.0.9；6.2.20修补包的获取受企业支持限制，当前公开仓库的6.2分支止于6.2.19。不能仅覆盖一个Spring模块的主版本；应整体迁移到兼容的Spring Boot版本，并完成隔离数据库和浏览器回归，或使用有授权的企业修补包。本次没有在缺少隔离数据库验收的情况下替换整个框架主版本。
+
+部署前从项目根目录执行：
+
+```bash
+# Compose部署环境；首次建空库时才额外加 --bootstrap
+npm run deploy:check -- --env-file .env.compose
+# 直接运行Java后端时改用：npm run deploy:check -- --env-file .env.server --backend
+npm run security:deps
+npm run release:check
+```
+
+`deploy:check`只读取配置，检查密钥、数据库账号密码、环境文件权限、初始化开关、调试日志和路径，不打印密钥、不连接数据库。环境文件权限应为600；独立随机JWT密钥至少32字节，数据库密码至少12字节，业务账号不能使用root，MySQL业务密码与root密码必须不同。首次创建管理员后，将该环境的 `BOOTSTRAP_ENABLED` 改为false再重建后端。修改数据库密码时还需在数据库中同步修改账号密码，单改环境文件不会生效。
+
+`security:deps`联网查询OSV和npm审计，刷新JSON报告；有公告返回1，查询未完成返回2。该扫描不覆盖容器镜像、操作系统，也不证明公告在业务中可利用或不可利用。供应商授权、服务端HTTPS入口、持久化数据备份恢复和隔离环境验收仍需在服务器落实。Compose仅将Web端口绑定到服务器回环地址，MySQL和Java端口没有向宿主机发布；HTTPS反向代理应转发到该Web入口。
+
+本轮验证：后端 `mvn verify` 打包成功，180项中101项通过、79项隔离数据库测试跳过；前端类型检查与生产构建通过；登录及套餐浏览器测试共9项通过（接口模拟）；部署配置策略测试3项通过。修改的前端文件通过格式检查；全仓格式检查仍有其他31个文件的既有格式警告。当前机器无Docker，未验证容器启动、Nginx配置加载或HTTPS入口。
+
+当前私有环境的数据库密码未通过新增的生产配置检查，已保留原值；上线时应单独生成服务器配置。`release:check`仍失败：旧接口契约核验0/626、历史数据对账和运营商验收标记未完成，且部分旧参考文件缺失或哈希不匹配。**本轮检查不能作为直接替换生产系统的放行依据。**

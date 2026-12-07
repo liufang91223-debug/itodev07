@@ -1,7 +1,6 @@
 type LoginArea = "admin" | "client";
 interface SavedLogin {
   account: string;
-  password: string;
 }
 const key = (area: LoginArea) => `iot_saved_login_${area}`;
 
@@ -21,12 +20,13 @@ export function readSavedLogin(area: LoginArea): SavedLogin | null {
     if (
       typeof saved?.account === "string" &&
       saved.account.length > 0 &&
-      saved.account.length <= 100 &&
-      typeof saved?.password === "string" &&
-      saved.password.length > 0 &&
-      saved.password.length <= 1024
-    )
-      return { account: saved.account, password: saved.password };
+      saved.account.length <= 100
+    ) {
+      const login = { account: saved.account };
+      // Remove plaintext passwords saved by older versions as soon as they are read.
+      saveLogin(area, login);
+      return login;
+    }
   } catch {
     // Ignore corrupt data or unavailable storage.
   }
@@ -36,8 +36,14 @@ export function readSavedLogin(area: LoginArea): SavedLogin | null {
 
 export function saveLogin(area: LoginArea, saved: SavedLogin) {
   try {
-    localStorage.setItem(key(area), JSON.stringify(saved));
+    localStorage.setItem(key(area), JSON.stringify({ account: saved.account }));
   } catch {
     // Caching is optional and must not turn a successful login into a failure.
   }
+}
+
+// Migrate both login areas even if the user only visits one of them.
+export function migrateSavedLogins() {
+  readSavedLogin("admin");
+  readSavedLogin("client");
 }

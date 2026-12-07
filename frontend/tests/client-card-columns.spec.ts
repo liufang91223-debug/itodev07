@@ -70,27 +70,31 @@ test("客户端卡号展示指定字段及客户套餐数据，保留零值、�
     } else await route.fulfill({ json: { code: 0, data: [] } });
   });
   await page.goto("/client/cards");
-  await expect(page.getByRole("button", { name: "批量修改备注" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "修改备注", exact: true })).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "批量修改备注" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "修改备注", exact: true }),
+  ).toHaveCount(0);
   const table = page.locator(".data-panel table");
   const headers = [
     "ICCID",
-    "MSISDN",
+    "手机号码",
     "IMSI",
     "运营商",
     "当前持有单位",
-    "客户套餐",
-    "客户流量池",
+    "套餐名称",
+    "流量池",
     "套餐流量",
     "加油包",
-    "客户开卡时间",
+    "开卡时间",
     "SIM卡状态",
     "联网状态",
     "激活时间",
     "业务模式",
     "套餐到期时间",
     "剩余周期",
-    "客户已用数据",
+    "本月已用流量",
     "当月剩余流量",
     "设备名称",
     "备注",
@@ -127,9 +131,16 @@ test("客户端卡号展示指定字段及客户套餐数据，保留零值、�
     "在用",
     "停机",
   ]);
+  await expect(rows.first().locator(".holder-tag")).toHaveText(
+    card.current_holder_name,
+  );
+  await expect(rows.nth(1).locator(".holder-tag")).toHaveCount(0);
   await table.getByRole("button", { name: card.iccid, exact: true }).click();
   const detail = page.locator(".client-card-detail");
   await expect(detail).toContainText("客户共享池");
+  await expect(detail.locator(".holder-tag")).toHaveText(
+    card.current_holder_name,
+  );
   await expect(detail).toContainText("PO261204001");
   await expect(detail).not.toContainText("上游原始套餐");
   await detail.getByRole("button", { name: "返回卡片列表" }).click();
@@ -140,14 +151,15 @@ test("客户端卡号展示指定字段及客户套餐数据，保留零值、�
   });
 });
 
-test("待激活卡确认后立即激活", async ({ page }) => {
+test("仅可测试卡显示右上角激活按钮且不会重复激活", async ({ page }) => {
   let active = false;
+  let status = "库存";
   const card = {
     id: 31,
     agent_id: 7,
     current_holder_agent_id: 7,
     iccid: "89860000000000000031",
-    status: "pending",
+    status: "可测试",
     current_holder_name: "当前单位",
   };
   await page.addInitScript(() => {
@@ -168,11 +180,16 @@ test("待激活卡确认后立即激活", async ({ page }) => {
       });
     if (path.endsWith("/activate")) {
       active = true;
-      return route.fulfill({ json: { code: 0, data: { id: 1, warnings: [] } } });
+      return route.fulfill({
+        json: { code: 0, data: { id: 1, warnings: [] } },
+      });
     }
     if (path.endsWith("/cards/31"))
       return route.fulfill({
-        json: { code: 0, data: { ...card, status: active ? "active" : "pending" } },
+        json: {
+          code: 0,
+          data: { ...card, status, manually_activated: active ? 1 : 0 },
+        },
       });
     if (path.endsWith("/cards"))
       return route.fulfill({ json: { code: 0, items: [card], total: 1 } });
@@ -185,8 +202,16 @@ test("待激活卡确认后立即激活", async ({ page }) => {
   });
   await page.goto("/client/cards");
   await page.getByRole("button", { name: card.iccid }).click();
-  await page.getByRole("button", { name: "激活此卡片" }).click();
-  await expect(page.getByRole("dialog")).toContainText("立即激活平台内的客户卡");
+  const hero = page.locator(".detail-hero");
+  await expect(hero).toContainText("库存");
+  const activation = hero.getByRole("button", { name: "激活此卡片" });
+  await expect(activation).toHaveCount(0);
+  status = "可测试";
+  await page.getByRole("button", { name: "刷新" }).click();
+  await activation.click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "立即激活平台内的客户卡",
+  );
   await page.getByRole("button", { name: "确认激活" }).click();
   await expect(page.getByRole("button", { name: "激活此卡片" })).toHaveCount(0);
   await expect(page.getByRole("status")).toContainText("卡片已激活");

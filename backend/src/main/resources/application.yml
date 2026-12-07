@@ -43,5 +43,6 @@ logging:
     root: INFO
 
 carrier:
+  allowed-origins: ${CARRIER_ALLOWED_ORIGINS:http://global.anhuiyk.cn:8006}
   worker-enabled: ${CARRIER_WORKER_ENABLED:true}
   scheduler-enabled: ${CARRIER_SCHEDULER_ENABLED:true}

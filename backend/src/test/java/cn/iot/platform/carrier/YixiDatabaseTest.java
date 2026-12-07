@@ -88,6 +88,7 @@ class YixiDatabaseTest {
         new CmccClient(
             json, new JdbcCmccTokens(db), base, base, Clock.system(CmccClient.ZONE), logs);
     var client = new YixiClient(json, logs);
+    client.endpointPolicy(new SupplierEndpointPolicy(base));
     client.sharedQuota(new CarrierSharedQuota(db, manager));
     var gateway =
         new CarrierGateway(
@@ -108,6 +109,7 @@ class YixiDatabaseTest {
               "operator_configs",
               Map.of("name", marker, "code", marker, "adapter_class", "yixi", "config", "{}"));
       var service = new CarrierAccountService(db, audit, cmcc);
+      service.endpointPolicy(new SupplierEndpointPolicy(base));
       var body = new LinkedHashMap<String, Object>();
       body.putAll(
           Map.of(

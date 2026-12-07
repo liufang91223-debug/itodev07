@@ -572,7 +572,7 @@ onMounted(load);
         暂无商品明细，请从该客户已维护的套餐中添加。保存明细后自动重算订单张数和金额。
       </p>
       <div v-else class="list-table table-wrap">
-        <table>
+        <ColumnTable list-key="OrderWorkbench-1">
           <thead>
             <tr>
               <th>商品 / 规格</th>
@@ -619,7 +619,7 @@ onMounted(load);
               </td>
             </tr>
           </tbody>
-        </table>
+        </ColumnTable>
       </div>
       <p v-if="editable && groups.length" class="field-help">
         修改明细会重算订单金额并清除项目审批；金额变更后需要重新确认实付情况。
@@ -714,7 +714,7 @@ onMounted(load);
       </p>
       <p v-if="!batches.length" class="field-help">尚未交付库存卡。</p>
       <div v-else class="list-table table-wrap">
-        <table>
+        <ColumnTable list-key="OrderWorkbench-2">
           <thead>
             <tr>
               <th class="field-state">批次 / 时间</th>
@@ -768,7 +768,7 @@ onMounted(load);
               </td>
             </tr>
           </tbody>
-        </table>
+        </ColumnTable>
       </div>
     </template>
   </Modal>
@@ -780,564 +780,70 @@ onMounted(load);
     :busy="busy"
     @close="panel = null"
   >
-    <p v-if="error" class="form-error" role="alert">{{ error }}</p>
-    <form
-      v-if="panel === 'item'"
-      class="fulfillment-form"
-      @submit.prevent="saveItem"
-    >
-      <p class="order-form-intro">
-        选择客户已开通的套餐，设置卡片规格与交付数量。
-      </p>
-      <fieldset class="order-form-content" :disabled="busy">
-        <section class="order-form-section">
-          <div class="order-form-heading">
-            <h3>套餐与卡片</h3>
-            <span>使用已维护的客户套餐与价格</span>
-          </div>
-          <div class="form-grid">
-            <label class="field span-2"
-              ><span>客户套餐</span
-              ><select
-                v-model="form.agent_product_id"
-                required
-                @change="changeProduct"
-              >
-                <option value="" disabled>请选择已维护的客户套餐</option>
-                <option v-for="p in options.products" :key="p.id" :value="p.id">
-                  {{ p.name }} ·
-                  {{ p.billing_mode === "after_pay" ? "后付费" : "预付费" }}
-                </option>
-              </select></label
-            >
-            <p v-if="!options.products?.length" class="field-help span-2">
-              该客户尚无有效套餐，请先在“客户套餐”中维护。
-            </p>
-            <label class="field"
-              ><span>卡片材质</span
-              ><select
-                v-model="form.card_material"
-                required
-                @change="form.card_size = sizes[0]"
-              >
-                <option v-for="m in materials" :key="m">{{ m }}</option>
-              </select></label
-            >
-            <label class="field"
-              ><span>卡片尺寸</span
-              ><select v-model="form.card_size" required>
-                <option v-for="s in sizes" :key="s">{{ s }}</option>
-              </select></label
-            >
-          </div>
-        </section>
-        <section class="order-form-section">
-          <div class="order-form-heading">
-            <h3>数量与共享</h3>
-            <span>共享卡片需关联客户流量池</span>
-          </div>
-          <div class="form-grid">
-            <label class="field"
-              ><span>数量</span
-              ><input
-                v-model.number="form.quantity"
-                type="number"
-                min="1"
-                max="999999"
-                required
-            /></label>
-            <label class="field"
-              ><span>周期数</span
-              ><input
-                v-model.number="form.period_count"
-                type="number"
-                min="1"
-                max="999"
-                :disabled="lineProduct?.billing_mode === 'after_pay'"
-                required
-            /></label>
-            <label class="field"
-              ><span>共享类型</span
-              ><select
-                v-model="form.sharing_type"
-                :disabled="lineProduct?.sharing_type === 'shared'"
-                @change="changeSharing"
-              >
-                <option value="non_shared">非共享</option>
-                <option value="shared">共享</option>
-              </select></label
-            >
-            <div v-if="form.sharing_type === 'shared'" class="field">
-              <div class="pool-field-heading">
-                <label for="order-customer-pool">客户流量池</label
-                ><button
-                  class="text-button"
-                  type="button"
-                  :disabled="!lineProduct || showPoolCreate"
-                  @click="showPoolCreate = true"
-                >
-                  新建流量池
-                </button>
-              </div>
-              <select
-                id="order-customer-pool"
-                v-model="form.agent_pool_id"
-                required
-                :disabled="!lineProduct"
-                aria-describedby="order-pool-help"
-              >
-                <option value="" disabled>
-                  {{
-                    !lineProduct
-                      ? "请先选择客户套餐"
-                      : pools.length
-                        ? "请选择客户流量池"
-                        : "暂无可用流量池，请先新建"
-                  }}
-                </option>
-                <option v-for="p in pools" :key="p.id" :value="p.id">
-                  {{ p.name }}
-                </option>
-              </select>
-            </div>
-            <p
-              v-if="form.sharing_type === 'shared'"
-              id="order-pool-help"
-              class="field-help span-2 pool-explanation"
-            >
-              仅显示本订单客户、同一通用套餐下的正常流量池。新建时自动关联客户和套餐，交付后卡片加入所选池；此处维护的是客户池，与运营商流量池分开。
-            </p>
-            <div
-              v-if="showPoolCreate && form.sharing_type === 'shared'"
-              class="pool-create span-2"
-            >
-              <div class="order-form-heading">
-                <h4>新建客户流量池</h4>
-                <span>保存后自动选中，可供该客户后续订单复用</span>
-              </div>
-              <label class="field"
-                ><span>流量池名称</span
-                ><input
-                  v-model="poolName"
-                  maxlength="50"
-                  placeholder="例如：项目一共享池"
-                  @keydown.enter.prevent="createPool"
-              /></label>
-              <p class="field-help">
-                关联套餐：{{
-                  lineProduct?.name
-                }}。创建流量池会单独保存，取消商品明细不会删除已创建的池。
-              </p>
-              <p v-if="poolError" class="form-error" role="alert">
-                {{ poolError }}
-              </p>
-              <div class="pool-create-actions">
-                <button class="button" type="button" @click="resetPoolCreate">
-                  取消新建</button
-                ><button
-                  class="button primary"
-                  type="button"
-                  @click="createPool"
-                >
-                  创建并选用
-                </button>
-              </div>
-            </div>
-          </div>
-        </section>
-        <section class="order-form-section">
-          <label class="field"
-            ><span>备注</span
-            ><textarea
-              v-model="form.remark"
-              maxlength="500"
-              rows="3"
-              placeholder="填写本条商品的交付要求或其他说明（选填）"
-            />
-          </label>
-        </section>
-      </fieldset>
-      <p class="order-form-note">
-        保存时按客户套餐价格计算套餐费、卡板费、功能费与总额。修改会清除已有审批；已交付订单不能改明细。
-      </p>
-      <footer class="form-actions order-form-actions">
-        <button
-          class="button"
-          type="button"
-          :disabled="busy"
-          @click="panel = null"
-        >
-          取消
-        </button>
-        <button
-          class="button primary"
-          :disabled="
-            busy ||
-            showPoolCreate ||
-            !lineProduct ||
-            (form.sharing_type === 'shared' && !form.agent_pool_id)
-          "
-        >
-          保存明细并重算
-        </button>
-      </footer>
-    </form>
-    <form
-      v-else-if="panel === 'approve'"
-      class="form-grid"
-      @submit.prevent="saveConfig(currentSub.project_status === '待审核')"
-    >
-      <label class="field"
-        >供应商<select
-          v-model="form.supplier_id"
-          required
-          @change="
-            form.carrier_account_id = '';
-            form.carrier_product_id = '';
-          "
-        >
-          <option value="" disabled>请选择供应商</option>
-          <option v-for="s in options.suppliers" :key="s.id" :value="s.id">
-            {{ s.name }}
-          </option>
-        </select></label
-      >
-      <label class="field"
-        >运营商账户<select
-          v-model="form.carrier_account_id"
-          required
-          @change="form.carrier_product_id = ''"
-        >
-          <option value="" disabled>请选择该供应商的账户</option>
-          <option v-for="a in accounts" :key="a.id" :value="a.id">
-            {{ a.name }}
-          </option>
-        </select></label
-      >
-      <label class="field span-2"
-        >运营商套餐<select v-model="form.carrier_product_id" required>
-          <option value="" disabled>请选择该账户的运营商套餐</option>
-          <option v-for="p in carrierProducts" :key="p.id" :value="p.id">
-            {{ p.name }}
-          </option>
-        </select></label
-      >
-      <label class="field"
-        >实名认证<select v-model="form.real_name_auth">
-          <option>否</option>
-          <option>是</option>
-        </select></label
-      ><label class="field"
-        >允许续期<select v-model="form.can_renew">
-          <option>是</option>
-          <option>否</option>
-        </select></label
-      >
-      <label class="field"
-        >沉默期（月）<input
-          v-model.number="form.silence_months"
-          type="number"
-          min="0"
-          max="12"
-          required /></label
-      ><label class="field"
-        >测试期（月）<input
-          v-model.number="form.test_period"
-          type="number"
-          min="0"
-          max="3"
-          required
-      /></label>
-      <label class="field"
-        >客户开卡日期<input
-          v-model="form.customer_open_card_date"
-          type="date" /></label
-      ><label class="field"
-        >不计入营收成本<select v-model="form.exclude_revenue">
-          <option>否</option>
-          <option>是</option>
-        </select></label
-      >
-      <label class="field"
-        >是否限额<select v-model="form.is_limit">
-          <option>否</option>
-          <option>是</option>
-        </select></label
-      ><label class="field" v-if="form.is_limit === '是'"
-        >流量限额<input
-          v-model.number="form.limit_value"
-          type="number"
-          min="0.01"
-          step="0.01"
-          required
-        /><select v-model="form.limit_unit">
-          <option>MB</option>
-          <option>GB</option>
-        </select></label
-      >
-      <p class="field-help span-2">
-        审批后仅能选择匹配供应商、账户、运营商套餐及卡片规格的在库卡。交付会建立客户归属；运营商网络状态以实际查询结果为准。
-      </p>
-      <footer class="form-actions span-2">
-        <button
-          class="button"
-          type="button"
-          :disabled="busy"
-          @click="panel = null"
-        >
-          取消</button
-        ><button
-          v-if="currentSub.project_status === '待审核'"
-          class="button"
-          type="button"
-          :disabled="busy"
-          @click="saveConfig(false)"
-        >
-          仅保存配置</button
-        ><button
-          class="button primary"
-          :disabled="busy || order?.settlement_status === 'unconfirmed'"
-        >
-          {{ currentSub.project_status === "待审核" ? "审核通过" : "保存配置" }}
-        </button>
-      </footer>
-      <p
-        v-if="order?.settlement_status === 'unconfirmed'"
-        class="form-error span-2"
-      >
-        请先核对订单金额并确认支付状态，未支付也可继续。
-      </p>
-    </form>
-    <template v-else-if="panel === 'ship' || panel === 'logistics'">
-      <form
-        class="fulfillment-form"
-        @submit.prevent="
-          panel === 'ship'
-            ? deliver()
-            : mutate(
-                `${base}${batchId ? `/deliveries/${batchId}` : ''}/logistics`,
-                'PUT',
-                form,
-              )
-        "
-      >
-        <template v-if="panel === 'ship'">
-          <p>
-            项目 {{ currentSub.sub_no }} · 剩余
-            {{
-              Number(currentSub.quantity) -
-              Number(currentSub.allocated_count || 0)
-            }}
-            张。本次最多 1000 张。
-          </p>
-          <label class="field"
-            >选卡方式<select v-model="selectionMode" :disabled="busy">
-              <option value="select">勾选库存卡</option>
-              <option value="paste">粘贴 ICCID / 手机号 / IMSI</option>
-              <option value="excel">导入 ICCID Excel 文件</option>
-            </select></label
-          >
-          <template v-if="selectionMode === 'select'">
-            <div class="order-section-title">
-              <input
-                v-model="keyword"
-                placeholder="搜索卡号、手机号或 IMSI"
-                aria-label="搜索库存卡"
-                :disabled="busy"
-                @keydown.enter.prevent="
-                  stockPage = 1;
-                  loadStock();
-                "
-              /><button
-                class="button"
-                type="button"
-                :disabled="busy || loading"
-                @click="
-                  stockPage = 1;
-                  loadStock();
-                "
-              >
-                查询库存
-              </button>
-            </div>
-            <p class="field-help">
-              匹配库存 {{ stockTotal }} 张，已选
-              {{ selected.length }} 张（跨页保留）。
-            </p>
-            <div class="list-table table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th class="list-selection-heading">选择</th>
-                    <th>ICCID</th>
-                    <th>手机号</th>
-                    <th>IMSI</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="c in stock" :key="c.id">
-                    <td>
-                      <input
-                        type="checkbox"
-                        class="row-selection"
-                        :aria-label="`选择 ${c.iccid}`"
-                        :checked="selected.includes(Number(c.id))"
-                        :disabled="busy"
-                        @change="
-                          choose(
-                            Number(c.id),
-                            ($event.target as HTMLInputElement).checked,
-                          )
-                        "
-                      />
-                    </td>
-                    <td>{{ c.iccid }}</td>
-                    <td>{{ c.msisdn || "—" }}</td>
-                    <td>{{ c.imsi || "—" }}</td>
-                  </tr>
-                  <tr v-if="!stock.length">
-                    <td colspan="4">
-                      暂无匹配库存，请核对入库套餐和卡片规格。
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            <div class="order-pagination">
-              <button
-                class="button"
-                type="button"
-                :disabled="stockPage <= 1 || loading || busy"
-                @click="
-                  stockPage--;
-                  loadStock();
-                "
-              >
-                上一页</button
-              ><span
-                >{{ stockPage }} /
-                {{ Math.max(1, Math.ceil(stockTotal / 20)) }}</span
-              ><button
-                class="button"
-                type="button"
-                :disabled="stockPage * 20 >= stockTotal || loading || busy"
-                @click="
-                  stockPage++;
-                  loadStock();
-                "
-              >
-                下一页
-              </button>
-            </div> </template
-          ><label class="field" v-else-if="selectionMode === 'paste'"
-            >待交付卡号<textarea
-              v-model="identifiers"
-              rows="6"
-              placeholder="每行一个，可用逗号或空格分隔"
-              :disabled="busy"
-              required
-            />
-          </label>
-          <section v-else aria-label="Excel导入选卡">
-            <label class="field"
-              >导入ICCID文件<input
-                type="file"
-                accept=".xlsx,.xls"
-                :disabled="busy"
-                @change="readIccidFile"
-            /></label>
-            <p class="field-help">
-              仅识别首个工作表中名为“ICCID”的列，其他列不参与匹配。请使用文本格式保存卡号；支持2MB以内的
-              .xlsx /
-              .xls，最多10000行。本批最多交付1000张，超出项目余量或批次上限的行会标记失败。
-            </p>
-            <p v-if="importFile" class="field-help">
-              当前文件：{{
-                importFile.name
-              }}。导入仅核对库存，确认交付时重新校验，通过的卡才会划拨；失败行跳过并可下载。
-            </p>
-            <OrderIccidImportResult
-              v-if="importPreview"
-              :report="importPreview"
-              title="Excel库存核对结果"
-              :busy="busy"
-            />
-          </section>
-        </template>
-        <p v-if="panel === 'logistics'" class="order-form-intro">
-          {{
-            batchId
-              ? "维护当前交付批次的配送与收货信息。"
-              : "维护整单配送信息，具体发货以各交付批次为准。"
-          }}
-        </p>
-        <fieldset class="form-grid order-logistics" :disabled="busy">
-          <legend>
-            本{{ panel === "ship" || batchId ? "批" : "单" }}配送信息
-          </legend>
-          <label class="field span-2"
-            >配送方式<select v-model="form.delivery_method">
-              <option>自提</option>
-              <option>商家邮寄</option>
-            </select></label
-          >
-          <template v-if="form.delivery_method === '商家邮寄'"
-            ><label class="field span-2"
-              >已维护收货地址<select @change="useAddress">
-                <option value="">选择地址以填充</option>
-                <option
-                  v-for="a in options.addresses"
-                  :key="a.id"
-                  :value="a.id"
-                >
-                  {{ a.receiver_name }} · {{ a.region }} {{ a.detail_address }}
-                </option>
-              </select></label
-            ><label class="field"
-              >快递公司<input
-                v-model="form.express_company"
-                maxlength="100"
-                placeholder="例如：顺丰速运"
-                :required="panel === 'ship' || !!batchId" /></label
-            ><label class="field"
-              >快递单号<input
-                v-model="form.tracking_no"
-                maxlength="100"
-                :required="panel === 'ship' || !!batchId" /></label
-            ><label class="field"
-              >收货人<input
-                v-model="form.receiver_name"
-                maxlength="100"
-                :required="panel === 'ship' || !!batchId" /></label
-            ><label class="field"
-              >联系电话<input
-                v-model="form.receiver_phone"
-                maxlength="20"
-                :required="panel === 'ship' || !!batchId" /></label
-            ><label class="field span-2"
-              >收货地址<textarea
-                v-model="form.delivery_address"
-                maxlength="700"
-                :required="panel === 'ship' || !!batchId"
-              /></label></template
-          ><label class="field span-2"
-            >物流备注<textarea
-              v-model="form.remarks"
-              maxlength="500"
-              rows="3"
-              placeholder="填写配送说明或自提安排（选填）"
-            />
-          </label>
-        </fieldset>
-        <p v-if="panel === 'ship'" class="field-help">
-          提交后建立客户卡片归属并扣减库存，部分交付自动保留下一批项目。整单完成时同步处理资金；资金校验失败时本批全部回滚。
-        </p>
+    <template #actions="{ formId }">
+      <template v-if="panel === 'item'">
         <footer class="form-actions order-form-actions">
           <button
             class="button"
             type="button"
             :disabled="busy"
             @click="panel = null"
+            :form="`${formId}-1`"
+          >
+            取消
+          </button>
+          <button
+            class="button primary"
+            :disabled="
+              busy ||
+              showPoolCreate ||
+              !lineProduct ||
+              (form.sharing_type === 'shared' && !form.agent_pool_id)
+            "
+            :form="`${formId}-1`"
+          >
+            保存明细并重算
+          </button>
+        </footer>
+      </template>
+      <template v-if="panel === 'approve'">
+        <footer class="form-actions span-2">
+          <button
+            class="button"
+            type="button"
+            :disabled="busy"
+            @click="panel = null"
+            :form="`${formId}-2`"
+          >
+            取消</button
+          ><button
+            v-if="currentSub.project_status === '待审核'"
+            class="button"
+            type="button"
+            :disabled="busy"
+            @click="saveConfig(false)"
+            :form="`${formId}-2`"
+          >
+            仅保存配置</button
+          ><button
+            class="button primary"
+            :disabled="busy || order?.settlement_status === 'unconfirmed'"
+            :form="`${formId}-2`"
+          >
+            {{
+              currentSub.project_status === "待审核" ? "审核通过" : "保存配置"
+            }}
+          </button>
+        </footer>
+      </template>
+      <template v-if="panel === 'ship' || panel === 'logistics'">
+        <footer class="form-actions order-form-actions">
+          <button
+            class="button"
+            type="button"
+            :disabled="busy"
+            @click="panel = null"
+            :form="`${formId}-3`"
           >
             取消</button
           ><button
@@ -1352,105 +858,691 @@ onMounted(load);
                     ? !importPreview?.matched_count
                     : !identifiers.trim()))
             "
+            :form="`${formId}-3`"
           >
             {{ panel === "ship" ? "确认交付本批" : "保存物流" }}
           </button>
         </footer>
+      </template>
+      <template v-if="panel === 'funds'">
+        <footer class="form-actions">
+          <button class="button" :disabled="busy" @click="panel = null">
+            取消
+          </button>
+          <button
+            class="button primary"
+            :disabled="busy"
+            @click="
+              mutate(`${base}/confirm-funds`, 'POST', {
+                payment_status: 'unpaid',
+                payment_note: paymentNote || null,
+              })
+            "
+          >
+            确认并继续
+          </button>
+        </footer>
+      </template>
+      <template v-if="panel === 'item-detail'">
+        <div class="form-actions">
+          <button
+            class="button danger"
+            :disabled="busy"
+            @click="panel = 'delete'"
+          >
+            删除</button
+          ><button class="button" @click="panel = null">关闭</button>
+        </div>
+      </template>
+      <template v-if="panel === 'delete'">
+        <footer class="form-actions">
+          <button class="button" :disabled="busy" @click="panel = null">
+            取消</button
+          ><button
+            class="button danger"
+            :disabled="busy"
+            @click="mutate(`${base}/items/${itemId}`, 'DELETE')"
+          >
+            确认删除
+          </button>
+        </footer>
+      </template>
+    </template>
+    <template #default="{ formId }">
+      <p v-if="error" class="form-error" role="alert">{{ error }}</p>
+      <form
+        v-if="panel === 'item'"
+        class="fulfillment-form"
+        @submit.prevent="saveItem"
+        :id="`${formId}-1`"
+      >
+        <p class="order-form-intro">
+          选择客户已开通的套餐，设置卡片规格与交付数量。
+        </p>
+        <fieldset class="order-form-content" :disabled="busy">
+          <section class="order-form-section">
+            <div class="order-form-heading">
+              <h3>套餐与卡片</h3>
+              <span>使用已维护的客户套餐与价格</span>
+            </div>
+            <div class="form-grid">
+              <label class="field span-2"
+                ><span>客户套餐</span
+                ><select
+                  v-model="form.agent_product_id"
+                  required
+                  @change="changeProduct"
+                >
+                  <option value="" disabled>请选择已维护的客户套餐</option>
+                  <option
+                    v-for="p in options.products"
+                    :key="p.id"
+                    :value="p.id"
+                  >
+                    {{ p.name }} ·
+                    {{ p.billing_mode === "after_pay" ? "后付费" : "预付费" }}
+                  </option>
+                </select></label
+              >
+              <p v-if="!options.products?.length" class="field-help span-2">
+                该客户尚无有效套餐，请先在“客户套餐”中维护。
+              </p>
+              <label class="field"
+                ><span>卡片材质</span
+                ><select
+                  v-model="form.card_material"
+                  required
+                  @change="form.card_size = sizes[0]"
+                >
+                  <option v-for="m in materials" :key="m">{{ m }}</option>
+                </select></label
+              >
+              <label class="field"
+                ><span>卡片尺寸</span
+                ><select v-model="form.card_size" required>
+                  <option v-for="s in sizes" :key="s">{{ s }}</option>
+                </select></label
+              >
+            </div>
+          </section>
+          <section class="order-form-section">
+            <div class="order-form-heading">
+              <h3>数量与共享</h3>
+              <span>共享卡片需关联客户流量池</span>
+            </div>
+            <div class="form-grid">
+              <label class="field"
+                ><span>数量</span
+                ><input
+                  v-model.number="form.quantity"
+                  type="number"
+                  min="1"
+                  max="999999"
+                  required
+              /></label>
+              <label class="field"
+                ><span>周期数</span
+                ><input
+                  v-model.number="form.period_count"
+                  type="number"
+                  min="1"
+                  max="999"
+                  :disabled="lineProduct?.billing_mode === 'after_pay'"
+                  required
+              /></label>
+              <label class="field"
+                ><span>共享类型</span
+                ><select
+                  v-model="form.sharing_type"
+                  :disabled="lineProduct?.sharing_type === 'shared'"
+                  @change="changeSharing"
+                >
+                  <option value="non_shared">非共享</option>
+                  <option value="shared">共享</option>
+                </select></label
+              >
+              <div v-if="form.sharing_type === 'shared'" class="field">
+                <div class="pool-field-heading">
+                  <label for="order-customer-pool">客户流量池</label
+                  ><button
+                    class="text-button"
+                    type="button"
+                    :disabled="!lineProduct || showPoolCreate"
+                    @click="showPoolCreate = true"
+                  >
+                    新建流量池
+                  </button>
+                </div>
+                <select
+                  id="order-customer-pool"
+                  v-model="form.agent_pool_id"
+                  required
+                  :disabled="!lineProduct"
+                  aria-describedby="order-pool-help"
+                >
+                  <option value="" disabled>
+                    {{
+                      !lineProduct
+                        ? "请先选择客户套餐"
+                        : pools.length
+                          ? "请选择客户流量池"
+                          : "暂无可用流量池，请先新建"
+                    }}
+                  </option>
+                  <option v-for="p in pools" :key="p.id" :value="p.id">
+                    {{ p.name }}
+                  </option>
+                </select>
+              </div>
+              <p
+                v-if="form.sharing_type === 'shared'"
+                id="order-pool-help"
+                class="field-help span-2 pool-explanation"
+              >
+                仅显示本订单客户、同一通用套餐下的正常流量池。新建时自动关联客户和套餐，交付后卡片加入所选池；此处维护的是客户池，与运营商流量池分开。
+              </p>
+              <div
+                v-if="showPoolCreate && form.sharing_type === 'shared'"
+                class="pool-create span-2"
+              >
+                <div class="order-form-heading">
+                  <h4>新建客户流量池</h4>
+                  <span>保存后自动选中，可供该客户后续订单复用</span>
+                </div>
+                <label class="field"
+                  ><span>流量池名称</span
+                  ><input
+                    v-model="poolName"
+                    maxlength="50"
+                    placeholder="例如：项目一共享池"
+                    @keydown.enter.prevent="createPool"
+                /></label>
+                <p class="field-help">
+                  关联套餐：{{
+                    lineProduct?.name
+                  }}。创建流量池会单独保存，取消商品明细不会删除已创建的池。
+                </p>
+                <p v-if="poolError" class="form-error" role="alert">
+                  {{ poolError }}
+                </p>
+                <div class="pool-create-actions">
+                  <button class="button" type="button" @click="resetPoolCreate">
+                    取消新建</button
+                  ><button
+                    class="button primary"
+                    type="button"
+                    @click="createPool"
+                  >
+                    创建并选用
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+          <section class="order-form-section">
+            <label class="field"
+              ><span>备注</span
+              ><textarea
+                v-model="form.remark"
+                maxlength="500"
+                rows="3"
+                placeholder="填写本条商品的交付要求或其他说明（选填）"
+              />
+            </label>
+          </section>
+        </fieldset>
+        <p class="order-form-note">
+          保存时按客户套餐价格计算套餐费、卡板费、功能费与总额。修改会清除已有审批；已交付订单不能改明细。
+        </p>
       </form>
-    </template>
-    <template v-else-if="panel === 'cards'"
-      ><p>共 {{ cardsTotal }} 张</p>
-      <div class="list-table table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>ICCID</th>
-              <th class="field-state">交付状态</th>
-              <th class="field-state">交付时间</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="c in cards" :key="c.id">
-              <td>{{ c.iccid }}</td>
-              <td><StatusBadge :value="c.status" /></td>
-              <td>{{ date(c.created_at) }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div class="order-pagination">
-        <button
-          class="button"
-          :disabled="cardsPage <= 1 || loading"
-          @click="
-            cardsPage--;
-            loadCards();
+      <form
+        v-else-if="panel === 'approve'"
+        class="form-grid"
+        @submit.prevent="saveConfig(currentSub.project_status === '待审核')"
+        :id="`${formId}-2`"
+      >
+        <label class="field"
+          >供应商<select
+            v-model="form.supplier_id"
+            required
+            @change="
+              form.carrier_account_id = '';
+              form.carrier_product_id = '';
+            "
+          >
+            <option value="" disabled>请选择供应商</option>
+            <option v-for="s in options.suppliers" :key="s.id" :value="s.id">
+              {{ s.name }}
+            </option>
+          </select></label
+        >
+        <label class="field"
+          >运营商账户<select
+            v-model="form.carrier_account_id"
+            required
+            @change="form.carrier_product_id = ''"
+          >
+            <option value="" disabled>请选择该供应商的账户</option>
+            <option v-for="a in accounts" :key="a.id" :value="a.id">
+              {{ a.name }}
+            </option>
+          </select></label
+        >
+        <label class="field span-2"
+          >运营商套餐<select v-model="form.carrier_product_id" required>
+            <option value="" disabled>请选择该账户的运营商套餐</option>
+            <option v-for="p in carrierProducts" :key="p.id" :value="p.id">
+              {{ p.name }}
+            </option>
+          </select></label
+        >
+        <label class="field"
+          >实名认证<select v-model="form.real_name_auth">
+            <option>否</option>
+            <option>是</option>
+          </select></label
+        ><label class="field"
+          >允许续期<select v-model="form.can_renew">
+            <option>是</option>
+            <option>否</option>
+          </select></label
+        >
+        <label class="field"
+          >沉默期（月）<input
+            v-model.number="form.silence_months"
+            type="number"
+            min="0"
+            max="12"
+            required /></label
+        ><label class="field"
+          >测试期（月）<input
+            v-model.number="form.test_period"
+            type="number"
+            min="0"
+            max="3"
+            required
+        /></label>
+        <label class="field"
+          >客户开卡日期<input
+            v-model="form.customer_open_card_date"
+            type="date" /></label
+        ><label class="field"
+          >不计入营收成本<select v-model="form.exclude_revenue">
+            <option>否</option>
+            <option>是</option>
+          </select></label
+        >
+        <label class="field"
+          >是否限额<select v-model="form.is_limit">
+            <option>否</option>
+            <option>是</option>
+          </select></label
+        ><label class="field" v-if="form.is_limit === '是'"
+          >流量限额<input
+            v-model.number="form.limit_value"
+            type="number"
+            min="0.01"
+            step="0.01"
+            required
+          /><select v-model="form.limit_unit">
+            <option>MB</option>
+            <option>GB</option>
+          </select></label
+        >
+        <p class="field-help span-2">
+          审批后仅能选择匹配供应商、账户、运营商套餐及卡片规格的在库卡。交付会建立客户归属；运营商网络状态以实际查询结果为准。
+        </p>
+
+        <p
+          v-if="order?.settlement_status === 'unconfirmed'"
+          class="form-error span-2"
+        >
+          请先核对订单金额并确认支付状态，未支付也可继续。
+        </p>
+      </form>
+      <template v-else-if="panel === 'ship' || panel === 'logistics'">
+        <form
+          class="fulfillment-form"
+          @submit.prevent="
+            panel === 'ship'
+              ? deliver()
+              : mutate(
+                  `${base}${batchId ? `/deliveries/${batchId}` : ''}/logistics`,
+                  'PUT',
+                  form,
+                )
           "
+          :id="`${formId}-3`"
         >
-          上一页</button
-        ><span
-          >{{ cardsPage }} / {{ Math.max(1, Math.ceil(cardsTotal / 20)) }}</span
-        ><button
-          class="button"
-          :disabled="cardsPage * 20 >= cardsTotal || loading"
-          @click="
-            cardsPage++;
-            loadCards();
-          "
+          <template v-if="panel === 'ship'">
+            <p>
+              项目 {{ currentSub.sub_no }} · 剩余
+              {{
+                Number(currentSub.quantity) -
+                Number(currentSub.allocated_count || 0)
+              }}
+              张。本次最多 1000 张。
+            </p>
+            <label class="field"
+              >选卡方式<select v-model="selectionMode" :disabled="busy">
+                <option value="select">勾选库存卡</option>
+                <option value="paste">粘贴 ICCID / 手机号 / IMSI</option>
+                <option value="excel">导入 ICCID Excel 文件</option>
+              </select></label
+            >
+            <template v-if="selectionMode === 'select'">
+              <div class="order-section-title">
+                <input
+                  v-model="keyword"
+                  placeholder="搜索卡号、手机号或 IMSI"
+                  aria-label="搜索库存卡"
+                  :disabled="busy"
+                  @keydown.enter.prevent="
+                    stockPage = 1;
+                    loadStock();
+                  "
+                /><button
+                  class="button"
+                  type="button"
+                  :disabled="busy || loading"
+                  @click="
+                    stockPage = 1;
+                    loadStock();
+                  "
+                >
+                  查询库存
+                </button>
+              </div>
+              <p class="field-help">
+                匹配库存 {{ stockTotal }} 张，已选
+                {{ selected.length }} 张（跨页保留）。
+              </p>
+              <div class="list-table table-wrap">
+                <ColumnTable list-key="OrderWorkbench-3">
+                  <thead>
+                    <tr>
+                      <th class="list-selection-heading">选择</th>
+                      <th>ICCID</th>
+                      <th>手机号</th>
+                      <th>IMSI</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="c in stock" :key="c.id">
+                      <td>
+                        <input
+                          type="checkbox"
+                          class="row-selection"
+                          :aria-label="`选择 ${c.iccid}`"
+                          :checked="selected.includes(Number(c.id))"
+                          :disabled="busy"
+                          @change="
+                          choose(
+                            Number(c.id),
+                            ($event.target as HTMLInputElement).checked,
+                          )
+                        "
+                        />
+                      </td>
+                      <td>{{ c.iccid }}</td>
+                      <td>{{ c.msisdn || "—" }}</td>
+                      <td>{{ c.imsi || "—" }}</td>
+                    </tr>
+                    <tr v-if="!stock.length">
+                      <td colspan="4">
+                        暂无匹配库存，请核对入库套餐和卡片规格。
+                      </td>
+                    </tr>
+                  </tbody>
+                </ColumnTable>
+              </div>
+              <div class="order-pagination">
+                <button
+                  class="button"
+                  type="button"
+                  :disabled="stockPage <= 1 || loading || busy"
+                  @click="
+                    stockPage--;
+                    loadStock();
+                  "
+                >
+                  上一页</button
+                ><span
+                  >{{ stockPage }} /
+                  {{ Math.max(1, Math.ceil(stockTotal / 20)) }}</span
+                ><button
+                  class="button"
+                  type="button"
+                  :disabled="stockPage * 20 >= stockTotal || loading || busy"
+                  @click="
+                    stockPage++;
+                    loadStock();
+                  "
+                >
+                  下一页
+                </button>
+              </div> </template
+            ><label class="field" v-else-if="selectionMode === 'paste'"
+              >待交付卡号<textarea
+                v-model="identifiers"
+                rows="6"
+                placeholder="每行一个，可用逗号或空格分隔"
+                :disabled="busy"
+                required
+              />
+            </label>
+            <section v-else aria-label="Excel导入选卡">
+              <label class="field"
+                >导入ICCID文件<input
+                  type="file"
+                  accept=".xlsx,.xls"
+                  :disabled="busy"
+                  @change="readIccidFile"
+              /></label>
+              <p class="field-help">
+                仅识别首个工作表中名为“ICCID”的列，其他列不参与匹配。请使用文本格式保存卡号；支持2MB以内的
+                .xlsx /
+                .xls，最多10000行。本批最多交付1000张，超出项目余量或批次上限的行会标记失败。
+              </p>
+              <p v-if="importFile" class="field-help">
+                当前文件：{{
+                  importFile.name
+                }}。导入仅核对库存，确认交付时重新校验，通过的卡才会划拨；失败行跳过并可下载。
+              </p>
+              <OrderIccidImportResult
+                v-if="importPreview"
+                :report="importPreview"
+                title="Excel库存核对结果"
+                :busy="busy"
+              />
+            </section>
+          </template>
+          <p v-if="panel === 'logistics'" class="order-form-intro">
+            {{
+              batchId
+                ? "维护当前交付批次的配送与收货信息。"
+                : "维护整单配送信息，具体发货以各交付批次为准。"
+            }}
+          </p>
+          <fieldset class="form-grid order-logistics" :disabled="busy">
+            <legend>
+              本{{ panel === "ship" || batchId ? "批" : "单" }}配送信息
+            </legend>
+            <label class="field span-2"
+              >配送方式<select v-model="form.delivery_method">
+                <option>自提</option>
+                <option>商家邮寄</option>
+              </select></label
+            >
+            <template v-if="form.delivery_method === '商家邮寄'"
+              ><label class="field span-2"
+                >已维护收货地址<select @change="useAddress">
+                  <option value="">选择地址以填充</option>
+                  <option
+                    v-for="a in options.addresses"
+                    :key="a.id"
+                    :value="a.id"
+                  >
+                    {{ a.receiver_name }} · {{ a.region }}
+                    {{ a.detail_address }}
+                  </option>
+                </select></label
+              ><label class="field"
+                >快递公司<input
+                  v-model="form.express_company"
+                  maxlength="100"
+                  placeholder="例如：顺丰速运"
+                  :required="panel === 'ship' || !!batchId" /></label
+              ><label class="field"
+                >快递单号<input
+                  v-model="form.tracking_no"
+                  maxlength="100"
+                  :required="panel === 'ship' || !!batchId" /></label
+              ><label class="field"
+                >收货人<input
+                  v-model="form.receiver_name"
+                  maxlength="100"
+                  :required="panel === 'ship' || !!batchId" /></label
+              ><label class="field"
+                >联系电话<input
+                  v-model="form.receiver_phone"
+                  maxlength="20"
+                  :required="panel === 'ship' || !!batchId" /></label
+              ><label class="field span-2"
+                >收货地址<textarea
+                  v-model="form.delivery_address"
+                  maxlength="700"
+                  :required="panel === 'ship' || !!batchId"
+                /></label></template
+            ><label class="field span-2"
+              >物流备注<textarea
+                v-model="form.remarks"
+                maxlength="500"
+                rows="3"
+                placeholder="填写配送说明或自提安排（选填）"
+              />
+            </label>
+          </fieldset>
+          <p v-if="panel === 'ship'" class="field-help">
+            提交后建立客户卡片归属并扣减库存，部分交付自动保留下一批项目。整单完成时同步处理资金；资金校验失败时本批全部回滚。
+          </p>
+        </form>
+      </template>
+      <template v-else-if="panel === 'cards'"
+        ><p>共 {{ cardsTotal }} 张</p>
+        <div class="list-table table-wrap">
+          <ColumnTable list-key="OrderWorkbench-4">
+            <thead>
+              <tr>
+                <th>ICCID</th>
+                <th class="field-state">交付状态</th>
+                <th class="field-state">交付时间</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="c in cards" :key="c.id">
+                <td>{{ c.iccid }}</td>
+                <td><StatusBadge :value="c.status" /></td>
+                <td>{{ date(c.created_at) }}</td>
+              </tr>
+            </tbody>
+          </ColumnTable>
+        </div>
+        <div class="order-pagination">
+          <button
+            class="button"
+            :disabled="cardsPage <= 1 || loading"
+            @click="
+              cardsPage--;
+              loadCards();
+            "
+          >
+            上一页</button
+          ><span
+            >{{ cardsPage }} /
+            {{ Math.max(1, Math.ceil(cardsTotal / 20)) }}</span
+          ><button
+            class="button"
+            :disabled="cardsPage * 20 >= cardsTotal || loading"
+            @click="
+              cardsPage++;
+              loadCards();
+            "
+          >
+            下一页
+          </button>
+        </div></template
+      >
+      <template v-else-if="panel === 'funds'">
+        <p>
+          确认订单金额 ¥{{
+            money(order?.total_amount)
+          }}，付款请在销售订单列表操作。
+        </p>
+      </template>
+      <template v-else-if="panel === 'item-detail'">
+        <dl
+          v-if="order?.items?.find((item: Row) => Number(item.id) === itemId)"
+          class="detail-grid"
         >
-          下一页
-        </button>
-      </div></template
-    >
-    <template v-else-if="panel === 'funds'">
-      <p>确认订单金额 ¥{{ money(order?.total_amount) }}，付款请在销售订单列表操作。</p>
-      <footer class="form-actions">
-        <button class="button" :disabled="busy" @click="panel = null">
-          取消
-        </button>
-        <button
-          class="button primary"
-          :disabled="busy"
-          @click="
-            mutate(`${base}/confirm-funds`, 'POST', {
-              payment_status: 'unpaid',
-              payment_note: paymentNote || null,
-            })
-          "
-        >
-          确认并继续
-        </button>
-      </footer>
+          <div>
+            <dt>商品名称</dt>
+            <dd>
+              {{ order.items.find((item: Row) => Number(item.id) === itemId)?.product_name }}
+            </dd>
+          </div>
+          <div>
+            <dt>数量</dt>
+            <dd>
+              {{ order.items.find((item: Row) => Number(item.id) === itemId)?.quantity }}
+            </dd>
+          </div>
+        </dl>
+      </template>
+      <template v-else-if="panel === 'delete'"
+        ><p>
+          删除这条商品明细后会重算订单金额，并清除项目审批。金额变更后需要重新核对付款情况。
+        </p>
+      </template>
     </template>
-    <template v-else-if="panel === 'item-detail'">
-      <dl v-if="order?.items?.find((item: Row) => Number(item.id) === itemId)" class="detail-grid">
-        <div><dt>商品名称</dt><dd>{{ order.items.find((item: Row) => Number(item.id) === itemId)?.product_name }}</dd></div>
-        <div><dt>数量</dt><dd>{{ order.items.find((item: Row) => Number(item.id) === itemId)?.quantity }}</dd></div>
-      </dl>
-      <div class="form-actions"><button class="button danger" :disabled="busy" @click="panel = 'delete'">删除</button><button class="button" @click="panel = null">关闭</button></div>
-    </template>
-    <template v-else-if="panel === 'delete'"
-      ><p>
-        删除这条商品明细后会重算订单金额，并清除项目审批。金额变更后需要重新核对付款情况。
-      </p>
-      <footer class="form-actions">
-        <button class="button" :disabled="busy" @click="panel = null">
-          取消</button
-        ><button
-          class="button danger"
-          :disabled="busy"
-          @click="mutate(`${base}/items/${itemId}`, 'DELETE')"
-        >
-          确认删除
-        </button>
-      </footer></template
-    >
   </Modal>
-  <Modal :open="!!refundAction" title="确认线下退款" :busy="busy" @close="refundAction = null">
-    <template v-if="refundAction">
-      <p>已确认收款：¥{{ money(order?.confirmed_amount || 0) }}；应退金额：¥{{ refundAction.amount }}。</p>
-      <label><input type="checkbox" v-model="refundChecked" /> 已线下退款</label>
-      <div class="form-actions"><button class="button" @click="refundAction = null">取消</button><button class="button primary" :disabled="!refundChecked || busy" @click="mutate(refundAction.path, refundAction.method, {...refundAction.body, refund_confirmed: true}); refundAction = null">确认并继续</button></div>
+  <Modal
+    :open="!!refundAction"
+    title="确认线下退款"
+    :busy="busy"
+    @close="refundAction = null"
+  >
+    <template #actions>
+      <template v-if="refundAction">
+        <div class="form-actions">
+          <button class="button" @click="refundAction = null">取消</button
+          ><button
+            class="button primary"
+            :disabled="!refundChecked || busy"
+            @click="
+              mutate(refundAction.path, refundAction.method, {
+                ...refundAction.body,
+                refund_confirmed: true,
+              });
+              refundAction = null;
+            "
+          >
+            确认并继续
+          </button>
+        </div>
+      </template>
+    </template>
+    <template #default>
+      <template v-if="refundAction">
+        <p>
+          已确认收款：¥{{ money(order?.confirmed_amount || 0) }}；应退金额：¥{{
+            refundAction.amount
+          }}。
+        </p>
+        <label
+          ><input type="checkbox" v-model="refundChecked" /> 已线下退款</label
+        >
+      </template>
     </template>
   </Modal>
 </template>

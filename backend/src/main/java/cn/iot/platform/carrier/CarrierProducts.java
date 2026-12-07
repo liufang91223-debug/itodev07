@@ -66,19 +66,23 @@ public class CarrierProducts {
     String from=selected.from();
     if(body.containsKey("ids") && !(body.get("ids") instanceof List<?> list && list.isEmpty())) { var ids=ids(body.get("ids")); from+=" AND p.id IN (:ids)"; selected.args().put("ids",ids); }
     // Never silently truncate an export to the first list page.
-    var rows=db.rows("SELECT "+PRODUCT_COLUMNS+" "+from+" ORDER BY p.id LIMIT 5001",selected.args());
-    if(rows.size()>5000) throw Api.bad("单次导出最多5000条，请缩小筛选范围");
-    try(var workbook=new org.apache.poi.xssf.usermodel.XSSFWorkbook(); var out=new java.io.ByteArrayOutputStream()) {
-      var sheet=workbook.createSheet("通用套餐");
-      String[] headers={"通用套餐名称","标签","共享属性","计费模式","计费规则","套餐容量(MB)","服务周期","有效性","关联卡数(不含销卡)","创建时间"};
-      var header=sheet.createRow(0); for(int i=0;i<headers.length;i++) { header.createCell(i).setCellValue(headers[i]); sheet.setColumnWidth(i,24*256); }
-      int index=1;
+    var rows=db.rows("SELECT "+PRODUCT_COLUMNS+" "+from+" ORDER BY p.id DESC",selected.args());
+    try(var workbook=new org.apache.poi.xssf.streaming.SXSSFWorkbook(100); var out=new java.io.ByteArrayOutputStream()) {
+      String[] headers={"套餐名称","标签","共享属性","计费模式","计费规则","容量(MB)","服务周期类型","服务周期数量","状态","关联卡数(不含销卡)","创建时间"};
+      var export = new ExportSheet(workbook, "通用套餐", sheet -> {
+        var header = sheet.createRow(0);
+        for (int i = 0; i < headers.length; i++) {
+          header.createCell(i).setCellValue(headers[i]);
+          sheet.setColumnWidth(i, 24 * 256);
+        }
+        sheet.createFreezePane(0, 1);
+      });
       for(var row:rows) {
-        var line=sheet.createRow(index++);
-        Object[] values={row.get("name"),row.get("tags"),row.get("share_type"),row.get("billing_mode"),row.get("billing_rule"),row.get("capacity"),cycle(row),Values.id(row,"status")==1?"有效":"无效",row.get("card_count"),exportedTime(row.get("created_at"))};
+        var line=export.addRow();
+        Object[] values={row.get("name"),row.get("tags"),row.get("share_type"),row.get("billing_mode"),row.get("billing_rule"),row.get("capacity"),row.get("service_cycle_type"),row.get("service_cycle_value"),Values.id(row,"status")==1?"有效":"无效",row.get("card_count"),exportedTime(row.get("created_at"))};
         for(int i=0;i<values.length;i++) { var cell=line.createCell(i); if(values[i] instanceof Number number) cell.setCellValue(number.doubleValue()); else cell.setCellValue(Objects.toString(values[i],"")); }
       }
-      sheet.createFreezePane(0,1); workbook.write(out); return out.toByteArray();
+      workbook.write(out); return out.toByteArray();
     } catch(java.io.IOException e) { throw new IllegalStateException("导出套餐失败",e); }
   }
 

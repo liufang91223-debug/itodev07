@@ -95,6 +95,10 @@ test("运营商原件筛选、资费ID保留、按当前条件导出Excel", asyn
   expect(writes[0].tiers[0]).toMatchObject({ id: 81, price: 12.5 });
   await page.getByRole("button", { name: "更多查询", exact: true }).click();
   await page.getByRole("combobox", { name: "状态筛选" }).selectOption("1");
+  await page
+    .getByRole("dialog", { name: "更多查询", exact: true })
+    .getByRole("button", { name: "查询", exact: true })
+    .click();
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: /导出/ }).click();
   expect((await download).suggestedFilename()).toMatch(/\.xlsx$/);
@@ -165,7 +169,8 @@ test("账户绑定、独立资费、批量状态与删除确认、历史", async
         };
       else if (path.endsWith("/batch-toggle-status"))
         binding.status = body.status;
-      else if (path.endsWith("/batch-delete")) binding = null;
+      else if (req.method() === "DELETE" && path.endsWith("/products/21"))
+        binding = null;
       else binding = { ...binding, ...body };
       return route.fulfill({
         json: { code: 0, data: { imported: 1, skipped: 0 } },
@@ -256,17 +261,18 @@ test("账户绑定、独立资费、批量状态与删除确认、历史", async
   await parent
     .getByRole("checkbox", { name: "选择账户套餐 待导入原件", exact: true })
     .check();
-  await parent.getByRole("button", { name: "批量移除", exact: true }).click();
+  await parent.getByRole("button", { name: "移除绑定", exact: true }).click();
   const confirmation = page.getByRole("dialog", {
     name: "确认删除",
     exact: true,
   });
   await confirmation.getByRole("button", { name: "取消", exact: true }).click();
   expect(writes).toHaveLength(3);
-  await parent.getByRole("button", { name: "批量移除", exact: true }).click();
+  await parent.getByRole("button", { name: "移除绑定", exact: true }).click();
   await confirmation.getByRole("button", { name: /确认删除/ }).click();
   await expect(parent).toContainText("暂无账户套餐");
-  expect(writes[3].body).toEqual({ binding_ids: [21] });
+  expect(writes[3].path).toMatch(/\/products\/21$/);
+  expect(writes[3].body).toBeNull();
   await parent.getByRole("button", { name: "操作历史", exact: true }).click();
   await expect(parent).toContainText("已维护独立资费");
 });

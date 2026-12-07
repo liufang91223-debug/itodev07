@@ -18,9 +18,10 @@ public class ClientActivationController {
   Object create(@PathVariable long id) {
     var actor = Actor.current(); actor.requireClient();
     var args = new HashMap<String,Object>(); args.put("id", id);
-    var card = db.one("SELECT c.id,c.status,COALESCE(c.current_holder_agent_id,c.agent_id) holder FROM cards c WHERE " + CardScope.visible(actor,args) + " AND c.id=:id FOR UPDATE",args);
+    var card = db.one("SELECT c.id," + AdminCardList.SIM_STATUS + " sim_status,CASE WHEN c.customer_activate_time_manual=1 THEN 1 ELSE 0 END manually_activated,COALESCE(c.current_holder_agent_id,c.agent_id) holder FROM cards c WHERE " + CardScope.visible(actor,args) + " AND c.id=:id FOR UPDATE",args);
     if (!Objects.equals(Objects.toString(card.get("holder")),Long.toString(actor.id()))) throw Api.denied();
-    if (!Set.of("inventory","pending","paused","testable","库存","待激活","停机","可测试").contains(Objects.toString(card.get("status"),""))) throw Api.bad("当前卡片状态不支持激活");
+    if (!"可测试".equals(card.get("sim_status")) || "1".equals(Objects.toString(card.get("manually_activated"))))
+      throw Api.bad("当前卡片状态不支持激活");
     var warnings = dates.manualActivate(id);
     db.update("UPDATE client_activation_requests SET status='handled',handled_at=NOW(6),note='客户端直接激活，自动完成历史申请' WHERE card_id=:id AND status='pending'", Map.of("id",id));
     audit.record(actor,"client_activate","cards",id);

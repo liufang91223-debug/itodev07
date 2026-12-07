@@ -116,41 +116,14 @@ function value(key: string) {
     wide
     @close="emit('close')"
   >
-    <p v-if="loading" role="status">正在读取批次详情…</p>
-    <div v-if="error && !deleting" class="alert error" role="alert">
-      {{ error
-      }}<button v-if="!row" class="text-button" @click="load">重试</button>
-    </div>
-    <p v-if="notice" role="status">{{ notice }}</p>
-    <template v-if="row">
-      <div class="form-grid">
-        <div v-for="[key, label] in fields" :key="key" class="field">
-          <span>{{ label }}</span
-          ><StatusBadge
-            v-if="isStatusField(key)"
-            :value="row[key]"
-            :label="value(key)"
-          /><strong v-else>{{ value(key) }}</strong>
-        </div>
-        <div class="field">
-          <span>测试功能</span
-          ><strong>{{ Number(row.test_enabled) === 1 ? "是" : "否" }}</strong>
-        </div>
-      </div>
-      <form @submit.prevent="save">
-        <label class="field"
-          >批次备注<textarea
-            v-model="remarks"
-            maxlength="5000"
-            rows="3"
-            :disabled="busy || !session.can('sim-card-inventories', 'edit')"
-          />
-        </label>
+    <template #actions="{ formId }">
+      <template v-if="row">
         <div class="form-actions">
           <button
             v-if="session.can('sim-card-inventories', 'edit')"
             class="button primary"
             :disabled="busy"
+            :form="`${formId}-1`"
           >
             保存批次备注</button
           ><button
@@ -158,6 +131,7 @@ function value(key: string) {
             type="button"
             :disabled="busy"
             @click="emit('cards', row)"
+            :form="`${formId}-1`"
           >
             查看本批次收发记录</button
           ><button
@@ -169,12 +143,47 @@ function value(key: string) {
             class="button danger"
             :disabled="busy"
             @click="deleting = true"
+            :form="`${formId}-1`"
           >
             删除空批次
           </button>
         </div>
-      </form>
-      <p class="muted">批次备注不修改卡片属性；有关联库存的批次不能删除。</p>
+      </template>
+    </template>
+    <template #default="{ formId }">
+      <p v-if="loading" role="status">正在读取批次详情…</p>
+      <div v-if="error && !deleting" class="alert error" role="alert">
+        {{ error
+        }}<button v-if="!row" class="text-button" @click="load">重试</button>
+      </div>
+      <p v-if="notice" role="status">{{ notice }}</p>
+      <template v-if="row">
+        <div class="form-grid">
+          <div v-for="[key, label] in fields" :key="key" class="field">
+            <span>{{ label }}</span
+            ><StatusBadge
+              v-if="isStatusField(key)"
+              :value="row[key]"
+              :label="value(key)"
+            /><strong v-else>{{ value(key) }}</strong>
+          </div>
+          <div class="field">
+            <span>测试功能</span
+            ><strong>{{ Number(row.test_enabled) === 1 ? "是" : "否" }}</strong>
+          </div>
+        </div>
+        <form @submit.prevent="save" :id="`${formId}-1`">
+          <label class="field"
+            >批次备注<textarea
+              v-model="remarks"
+              maxlength="5000"
+              rows="3"
+              :disabled="busy || !session.can('sim-card-inventories', 'edit')"
+            />
+          </label>
+        </form>
+        <p class="muted">批次备注不修改卡片属性；有关联库存的批次不能删除。</p>
+      </template>
     </template>
   </Modal>
   <DeleteConfirmation

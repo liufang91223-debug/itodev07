@@ -15,6 +15,7 @@ const loading = ref(false),
   exporting = ref(false),
   error = ref("");
 let version = 0;
+const appliedQuery = ref("");
 function query() {
   return new URLSearchParams({
     keyword: keyword.value,
@@ -34,6 +35,7 @@ async function load() {
       `/carrier-accounts/${props.accountId}/sim-cards?${q}`,
     );
     if (current === version) {
+      appliedQuery.value = q.toString();
       rows.value = result.items;
       total.value = result.total;
     }
@@ -49,7 +51,7 @@ async function exportCards() {
   error.value = "";
   try {
     await download(
-      `/carrier-accounts/${props.accountId}/sim-cards/export?${query()}`,
+      `/carrier-accounts/${props.accountId}/sim-cards/export?${appliedQuery.value}`,
       `sim_cards_${props.accountId}.csv`,
     );
   } catch (e) {
@@ -75,7 +77,12 @@ const stateName = (value: string) =>
     inventory: "库存",
     active: "已激活",
     pending: "待激活",
-    pre_cancelled: "预销卡",
+    pre_cancelled: "预销户",
+    paused: "停机",
+    expired: "已过期",
+    testable: "可测试",
+    suspend_keep: "停机保号",
+    cancelled: "已销户",
   })[value] ||
   value ||
   "—";
@@ -98,7 +105,7 @@ const stateName = (value: string) =>
     <label class="field"
       >库存状态<select v-model="status">
         <option value="">全部</option>
-        <option>在库</option>
+        <option value="在库">库存</option>
         <option>已分配</option>
       </select></label
     >
@@ -125,7 +132,7 @@ const stateName = (value: string) =>
   </form>
   <p v-if="loading" role="status">正在加载卡片…</p>
   <div class="list-table table-scroll">
-    <table>
+    <ColumnTable list-key="CarrierAccountCards-1">
       <thead>
         <tr>
           <th>ICCID</th>
@@ -157,7 +164,7 @@ const stateName = (value: string) =>
           <td>{{ date(r.created_at) }}</td>
         </tr>
       </tbody>
-    </table>
+    </ColumnTable>
   </div>
   <p v-if="!loading && !rows.length">当前筛选下暂无账户卡片。</p>
   <div class="form-actions">

@@ -215,301 +215,320 @@ onBeforeUnmount(() => {
     :busy="busy"
     @close="emit('close')"
   >
-    <p v-if="account.external_api_category">
-      外部分类：{{
-        account.external_api_category_name || account.external_api_category
-      }}（{{ account.external_api_category }}）
-    </p>
-    <p>
-      成功的字段会独立写入；暂时性失败最多重试 3
-      次。套餐查询保存运营商原始信息，资费价格仍需维护。仅查询预览不会更新本地卡片。
-    </p>
-    <div v-if="error" class="alert error" role="alert">{{ error }}</div>
-    <p v-if="message" role="status">{{ message }}</p>
-    <section v-if="isYixi && canEdit" class="supplier-catalog">
-      <h3>上海伊息供应商数据</h3>
-      <div class="toolbar">
-        <button
-          type="button"
-          class="button"
-          :disabled="busy"
-          @click="loadSupplier('packages')"
-        >
-          查询供应商套餐
-        </button>
-        <button
-          type="button"
-          class="button"
-          :disabled="busy"
-          @click="loadSupplier('pools')"
-        >
-          查询供应商流量池
-        </button>
-      </div>
-      <p class="muted">
-        目录保存为供应商快照，容量与用量统一为
-        MB。不会自动创建客户套餐或修改销售价格。
-      </p>
-      <div v-if="supplierData" class="list-table table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th class="field-business">供应商编号</th>
-              <th>名称</th>
-              <th>类型</th>
-              <th>容量（MB）</th>
-              <th>
-                {{ supplierKind === "pools" ? "用量（MB）" : "单价（元）" }}
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(r, i) in supplierData" :key="i">
-              <td>{{ r.pid }}</td>
-              <td>{{ r.package_name || r.name }}</td>
-              <td>{{ r.type }}</td>
-              <td>
-                {{
-                  r.unlimited ? "不限量" : (r.capacity_mb ?? "未提供固定容量")
-                }}
-              </td>
-              <td>{{ supplierKind === "pools" ? r.usage_mb : r.unitPrise }}</td>
-            </tr>
-            <tr v-if="!supplierData.length">
-              <td colspan="5">暂无数据</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <form @submit.prevent="previewSupplierCard">
-        <label class="field"
-          >供应商单卡预览（无需入库）<input
-            v-model="previewIccid"
-            required
-            pattern="[0-9A-Za-z]{18,20}"
-            maxlength="20"
-            placeholder="输入供应商 ICCID"
-        /></label>
-        <button class="button" :disabled="busy">查询单卡预览</button>
-        <small
-          >仅查询，不创建库存或修改本地卡片。已入库卡片请使用下方任务勾选同步。</small
-        >
-      </form>
-      <div v-if="preview" class="list-table table-wrap">
-        <p v-if="Object.keys(preview.errors).length" class="alert error">
-          部分查询失败：{{ pretty(preview.errors) }}
-        </p>
-        <table>
-          <thead>
-            <tr>
-              <th>ICCID</th>
-              <th>手机号码</th>
-              <th>IMSI</th>
-              <th class="field-state">运营商状态</th>
-              <th>用量（MB）</th>
-              <th class="field-business">供应商套餐</th>
-              <th class="field-state">供应商到期时间</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>{{ preview.iccid }}</td>
-              <td>{{ preview.reading.msisdn ?? "未返回" }}</td>
-              <td>{{ preview.reading.imsi ?? "未返回" }}</td>
-              <td>
-                <StatusBadge :value="preview.reading.carrier_card_status" />
-              </td>
-              <td>{{ preview.reading.flow_used ?? "未返回" }}</td>
-              <td>{{ preview.reading.carrier_package_name ?? "未返回" }}</td>
-              <td>{{ date(preview.reading.carrier_expire_time) }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-    <form v-if="canEdit" @submit.prevent="submit" @input="requestKey = ''">
-      <div class="form-grid">
-        <label class="field"
-          >查询内容<select v-model="query" @change="requestKey = ''">
-            <option v-for="m in modes" :key="m" :value="m">
-              {{ names[m] || m }}
-            </option>
-            <option v-if="specs.length" value="endpoint">指定接口调试</option>
-          </select></label
-        >
-        <label v-if="query === 'endpoint'" class="field"
-          >运营商接口<select v-model="endpoint" required>
-            <option value="" disabled>请选择接口</option>
-            <option
-              v-for="s in specs"
-              :key="s.key"
-              :value="s.key"
-              :disabled="!s.readOnly"
-            >
-              {{ s.name }} · {{ s.key
-              }}{{ s.readOnly ? "" : "（修改类接口，禁用）" }}
-            </option>
-          </select></label
-        >
-      </div>
-      <template v-if="query !== 'endpoint'">
-        <label class="field"
-          >ICCID（每行一张，支持逗号分隔）<textarea
-            v-model="numbers"
-            rows="3"
-            :disabled="all"
-            :required="!all"
-          />
-        </label>
-        <label
-          ><input v-model="all" type="checkbox" />查询此账户的全部库存卡</label
-        >
+    <template #actions="{ formId }">
+      <template v-if="canEdit">
+        <div class="actions">
+          <label v-if="canSync"
+            ><input v-model="sync" type="checkbox" />将成功结果写入本地</label
+          >
+          <button
+            class="button primary"
+            :disabled="busy || (!modes.length && query !== 'endpoint')"
+            :form="`${formId}-1`"
+          >
+            {{ busy ? "提交中…" : "提交后台查询任务" }}
+          </button>
+        </div>
       </template>
-      <details
-        :open="query === 'endpoint' || query === 'monthly' || query === 'daily'"
-      >
-        <summary>接口参数 / 历史日期</summary>
-        <p v-if="selectedSpec && query === 'endpoint'">
-          {{
-            account.auth_method === "ak_sk" && selectedSpec.carrier === "移动"
-              ? "POST"
-              : selectedSpec.method
-          }}
-          {{ selectedSpec.path }}；允许参数：{{
-            selectedSpec.parameters.join("、")
-          }}；每次最多
-          {{
-            account.auth_method === "ak_sk"
-              ? selectedSpec.akLimit
-              : selectedSpec.tokenLimit
-          }}
-          张。{{ selectedSpec.hint }}
-        </p>
-        <p v-else>
-          历史月流量可填写 {"date":"202611"}，历史日流量可填写
-          {"date":"20261201"}；留空查询上月或昨日。其他查询保留 {}。
-        </p>
-        <textarea
-          v-model="parameters"
-          aria-label="接口 JSON 参数"
-          rows="5"
-          spellcheck="false"
-        />
-      </details>
-      <div class="actions">
-        <label v-if="canSync"
-          ><input v-model="sync" type="checkbox" />将成功结果写入本地</label
-        >
-        <button
-          class="button primary"
-          :disabled="busy || (!modes.length && query !== 'endpoint')"
-        >
-          {{ busy ? "提交中…" : "提交后台查询任务" }}
-        </button>
-      </div>
-    </form>
-    <h3>最近任务</h3>
-    <div class="list-table table-scroll">
-      <table>
-        <thead>
-          <tr>
-            <th>任务</th>
-            <th>查询</th>
-            <th class="field-state">状态</th>
-            <th>进度</th>
-            <th class="field-state">提交时间</th>
-            <th class="table-actions-heading">操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="j in jobs" :key="j.id">
-            <td>#{{ j.id }}</td>
-            <td>{{ names[j.mode] || j.mode }}</td>
-            <td>
-              <StatusBadge
-                :value="j.state"
-                :label="states[j.state] || j.state"
-              />
-              <StatusBadge
-                v-if="Number(j.cancel_requested)"
-                value="已请求取消"
-              />
-            </td>
-            <td>{{ j.processed_count }} / {{ j.total_count }}</td>
-            <td>{{ date(j.created_at) }}</td>
-            <td class="table-actions">
-              <div class="row-actions">
-                <button
-                  class="button small"
-                  type="button"
-                  @click="choose(Number(j.id))"
-                >
-                  查看结果</button
-                ><button
-                  v-if="canEdit && ['queued', 'running'].includes(j.state)"
-                  class="button small danger-text"
-                  type="button"
-                  @click="cancel(Number(j.id))"
-                >
-                  取消任务
-                </button>
-              </div>
-            </td>
-          </tr>
-          <tr v-if="!jobs.length">
-            <td colspan="6">暂无后台查询任务</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <section v-if="detail" aria-label="任务结果">
-      <h3>
-        #{{ detail.id }} ·
-        <StatusBadge
-          :value="detail.state"
-          :label="states[detail.state] || detail.state"
-        />
-      </h3>
-      <p>
-        后台任务状态保存在服务器，可关闭弹窗后重新打开查看。成功写入的数据不会因其他查询失败而清空。
+    </template>
+    <template #default="{ formId }">
+      <p v-if="account.external_api_category">
+        外部分类：{{
+          account.external_api_category_name || account.external_api_category
+        }}（{{ account.external_api_category }}）
       </p>
-      <article v-for="item in detail.items" :key="item.id" class="query-item">
-        <strong
-          >{{ item.iccid || "接口请求" }} ·
-          <StatusBadge
-            :value="item.state"
-            :label="states[item.state] || item.state"
+      <p>
+        成功的字段会独立写入；暂时性失败最多重试 3
+        次。套餐查询保存运营商原始信息，资费价格仍需维护。仅查询预览不会更新本地卡片。
+      </p>
+      <div v-if="error" class="alert error" role="alert">{{ error }}</div>
+      <p v-if="message" role="status">{{ message }}</p>
+      <section v-if="isYixi && canEdit" class="supplier-catalog">
+        <h3>上海伊息供应商数据</h3>
+        <div class="toolbar">
+          <button
+            type="button"
+            class="button"
+            :disabled="busy"
+            @click="loadSupplier('packages')"
+          >
+            查询供应商套餐
+          </button>
+          <button
+            type="button"
+            class="button"
+            :disabled="busy"
+            @click="loadSupplier('pools')"
+          >
+            查询供应商流量池
+          </button>
+        </div>
+        <p class="muted">
+          目录保存为供应商快照，容量与用量统一为
+          MB。不会自动创建客户套餐或修改销售价格。
+        </p>
+        <div v-if="supplierData" class="list-table table-wrap">
+          <ColumnTable list-key="CarrierQueryTasks-1">
+            <thead>
+              <tr>
+                <th class="field-business">供应商编号</th>
+                <th>名称</th>
+                <th>类型</th>
+                <th>容量（MB）</th>
+                <th>
+                  {{ supplierKind === "pools" ? "用量（MB）" : "单价（元）" }}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(r, i) in supplierData" :key="i">
+                <td>{{ r.pid }}</td>
+                <td>{{ r.package_name || r.name }}</td>
+                <td>{{ r.type }}</td>
+                <td>
+                  {{
+                    r.unlimited ? "不限量" : (r.capacity_mb ?? "未提供固定容量")
+                  }}
+                </td>
+                <td>
+                  {{ supplierKind === "pools" ? r.usage_mb : r.unitPrise }}
+                </td>
+              </tr>
+              <tr v-if="!supplierData.length">
+                <td colspan="5">暂无数据</td>
+              </tr>
+            </tbody>
+          </ColumnTable>
+        </div>
+        <form @submit.prevent="previewSupplierCard">
+          <label class="field"
+            >供应商单卡预览（无需入库）<input
+              v-model="previewIccid"
+              required
+              pattern="[0-9A-Za-z]{18,20}"
+              maxlength="20"
+              placeholder="输入供应商 ICCID"
+          /></label>
+          <button class="button" :disabled="busy">查询单卡预览</button>
+          <small
+            >仅查询，不创建库存或修改本地卡片。已入库卡片请使用下方任务勾选同步。</small
+          >
+        </form>
+        <div v-if="preview" class="list-table table-wrap">
+          <p v-if="Object.keys(preview.errors).length" class="alert error">
+            部分查询失败：{{ pretty(preview.errors) }}
+          </p>
+          <ColumnTable list-key="CarrierQueryTasks-2">
+            <thead>
+              <tr>
+                <th>ICCID</th>
+                <th>手机号码</th>
+                <th>IMSI</th>
+                <th class="field-state">运营商状态</th>
+                <th>用量（MB）</th>
+                <th class="field-business">供应商套餐</th>
+                <th class="field-state">供应商到期时间</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>{{ preview.iccid }}</td>
+                <td>{{ preview.reading.msisdn ?? "未返回" }}</td>
+                <td>{{ preview.reading.imsi ?? "未返回" }}</td>
+                <td>
+                  <StatusBadge :value="preview.reading.carrier_card_status" />
+                </td>
+                <td>{{ preview.reading.flow_used ?? "未返回" }}</td>
+                <td>{{ preview.reading.carrier_package_name ?? "未返回" }}</td>
+                <td>{{ date(preview.reading.carrier_expire_time) }}</td>
+              </tr>
+            </tbody>
+          </ColumnTable>
+        </div>
+      </section>
+      <form
+        v-if="canEdit"
+        @submit.prevent="submit"
+        @input="requestKey = ''"
+        :id="`${formId}-1`"
+      >
+        <div class="form-grid">
+          <label class="field"
+            >查询内容<select v-model="query" @change="requestKey = ''">
+              <option v-for="m in modes" :key="m" :value="m">
+                {{ names[m] || m }}
+              </option>
+              <option v-if="specs.length" value="endpoint">指定接口调试</option>
+            </select></label
+          >
+          <label v-if="query === 'endpoint'" class="field"
+            >运营商接口<select v-model="endpoint" required>
+              <option value="" disabled>请选择接口</option>
+              <option
+                v-for="s in specs"
+                :key="s.key"
+                :value="s.key"
+                :disabled="!s.readOnly"
+              >
+                {{ s.name }} · {{ s.key
+                }}{{ s.readOnly ? "" : "（修改类接口，禁用）" }}
+              </option>
+            </select></label
+          >
+        </div>
+        <template v-if="query !== 'endpoint'">
+          <label class="field"
+            >ICCID（每行一张，支持逗号分隔）<textarea
+              v-model="numbers"
+              rows="3"
+              :disabled="all"
+              :required="!all"
+            />
+          </label>
+          <label
+            ><input
+              v-model="all"
+              type="checkbox"
+            />查询此账户的全部库存卡</label
+          >
+        </template>
+        <details
+          :open="
+            query === 'endpoint' || query === 'monthly' || query === 'daily'
+          "
+        >
+          <summary>接口参数 / 历史日期</summary>
+          <p v-if="selectedSpec && query === 'endpoint'">
+            {{
+              account.auth_method === "ak_sk" && selectedSpec.carrier === "移动"
+                ? "POST"
+                : selectedSpec.method
+            }}
+            {{ selectedSpec.path }}；允许参数：{{
+              selectedSpec.parameters.join("、")
+            }}；每次最多
+            {{
+              account.auth_method === "ak_sk"
+                ? selectedSpec.akLimit
+                : selectedSpec.tokenLimit
+            }}
+            张。{{ selectedSpec.hint }}
+          </p>
+          <p v-else>
+            历史月流量可填写 {"date":"202611"}，历史日流量可填写
+            {"date":"20261201"}；留空查询上月或昨日。其他查询保留 {}。
+          </p>
+          <textarea
+            v-model="parameters"
+            aria-label="接口 JSON 参数"
+            rows="5"
+            spellcheck="false"
           />
-          · 已尝试 {{ item.attempts }} 次{{
-            Number(item.synced) ? " · 已写入成功结果" : ""
-          }}</strong
-        >
-        <pre>{{ pretty(item.reading_json) }}</pre>
-        <pre class="failure">{{ pretty(item.errors_json) }}</pre>
-      </article>
-      <div class="actions">
-        <button
-          class="button"
-          :disabled="page <= 1"
-          @click="
-            page--;
-            loadDetail(Number(detail.id));
-          "
-        >
-          上一页</button
-        ><span>第 {{ page }} 页</span
-        ><button
-          class="button"
-          :disabled="page * 100 >= Number(detail.total_count)"
-          @click="
-            page++;
-            loadDetail(Number(detail.id));
-          "
-        >
-          下一页
-        </button>
+        </details>
+      </form>
+      <h3>最近任务</h3>
+      <div class="list-table table-scroll">
+        <ColumnTable list-key="CarrierQueryTasks-3">
+          <thead>
+            <tr>
+              <th>任务</th>
+              <th>查询</th>
+              <th class="field-state">状态</th>
+              <th>进度</th>
+              <th class="field-state">提交时间</th>
+              <th class="table-actions-heading">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="j in jobs" :key="j.id">
+              <td>#{{ j.id }}</td>
+              <td>{{ names[j.mode] || j.mode }}</td>
+              <td>
+                <StatusBadge
+                  :value="j.state"
+                  :label="states[j.state] || j.state"
+                />
+                <StatusBadge
+                  v-if="Number(j.cancel_requested)"
+                  value="已请求取消"
+                />
+              </td>
+              <td>{{ j.processed_count }} / {{ j.total_count }}</td>
+              <td>{{ date(j.created_at) }}</td>
+              <td class="table-actions">
+                <div class="row-actions">
+                  <button
+                    class="button small"
+                    type="button"
+                    @click="choose(Number(j.id))"
+                  >
+                    查看结果</button
+                  ><button
+                    v-if="canEdit && ['queued', 'running'].includes(j.state)"
+                    class="button small danger-text"
+                    type="button"
+                    @click="cancel(Number(j.id))"
+                  >
+                    取消任务
+                  </button>
+                </div>
+              </td>
+            </tr>
+            <tr v-if="!jobs.length">
+              <td colspan="6">暂无后台查询任务</td>
+            </tr>
+          </tbody>
+        </ColumnTable>
       </div>
-    </section>
+      <section v-if="detail" aria-label="任务结果">
+        <h3>
+          #{{ detail.id }} ·
+          <StatusBadge
+            :value="detail.state"
+            :label="states[detail.state] || detail.state"
+          />
+        </h3>
+        <p>
+          后台任务状态保存在服务器，可关闭弹窗后重新打开查看。成功写入的数据不会因其他查询失败而清空。
+        </p>
+        <article v-for="item in detail.items" :key="item.id" class="query-item">
+          <strong
+            >{{ item.iccid || "接口请求" }} ·
+            <StatusBadge
+              :value="item.state"
+              :label="states[item.state] || item.state"
+            />
+            · 已尝试 {{ item.attempts }} 次{{
+              Number(item.synced) ? " · 已写入成功结果" : ""
+            }}</strong
+          >
+          <pre>{{ pretty(item.reading_json) }}</pre>
+          <pre class="failure">{{ pretty(item.errors_json) }}</pre>
+        </article>
+        <div class="actions">
+          <button
+            class="button"
+            :disabled="page <= 1"
+            @click="
+              page--;
+              loadDetail(Number(detail.id));
+            "
+          >
+            上一页</button
+          ><span>第 {{ page }} 页</span
+          ><button
+            class="button"
+            :disabled="page * 100 >= Number(detail.total_count)"
+            @click="
+              page++;
+              loadDetail(Number(detail.id));
+            "
+          >
+            下一页
+          </button>
+        </div>
+      </section>
+    </template>
   </Modal>
 </template>
 <style scoped>

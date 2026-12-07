@@ -45,7 +45,7 @@ class CardListActionsDatabaseTest {
         iccid =
             "8986"
                 + String.format("%016d", Math.floorMod(System.nanoTime(), 10_000_000_000_000_000L));
-    long card = 0, account = 0, supplier = 0, operator = 0;
+    long card = 0, account = 0, supplier = 0, operator = 0, agent = 0;
     var jobs = new ArrayList<Long>();
     try (var actions =
         new CardListActions(
@@ -69,7 +69,7 @@ class CardListActionsDatabaseTest {
               Map.of("name", marker, "code", marker, "adapter_class", "cmcc", "config", "{}"));
       card =
           db.insert("cards", Map.of("iccid", iccid, "status", "pending", "operator_id", operator));
-      db.insert(
+      long stock = db.insert(
           "sim_card_inventories",
           Map.of(
               "card_id",
@@ -171,6 +171,25 @@ class CardListActionsDatabaseTest {
       assertNotNull(actions.history(actor));
       var denied = new Actor(2, "admin", "test", "test", "ADMIN", Map.of());
       assertThrows(Api.Failure.class, () -> actions.create(denied, body));
+      // Successful upstream writes store the two-value dictionary; reasons stay separate.
+      agent = db.insert("agents", Map.of("name", marker, "agent_level", 1, "path", marker));
+      db.insert("agent_sim_cards", Map.of("sim_inventory_id", stock, "agent_id", agent, "iccid", iccid, "network_status", "正常"));
+      db.update("UPDATE cards SET status='active' WHERE id=:id", Map.of("id", card));
+      when(client.command(any(), anyString(), anyString(), anyString(), anyString()))
+          .thenReturn(new CarrierResponse("0", "success", List.of(), CarrierResponse.Error.NONE));
+      for (String action : List.of("network_stop", "network_resume", "keep", "unkeep")) {
+        long job = id(actions.create(actor, Map.of("action", action, "identifiers", List.of(iccid),
+            "apn", "cmiot", "method", "cut_network", "request_key", marker + "_successful_" + action, "confirmed", true)));
+        jobs.add(job);
+        actions.dispatch();
+        for (int i = 0; i < 100 && db.count("SELECT COUNT(*) FROM card_action_items WHERE job_id=:id AND state IN ('queued','running')", Map.of("id", job)) > 0; i++)
+          Thread.sleep(30);
+        assertEquals("succeeded", db.one("SELECT state FROM card_action_items WHERE job_id=:id", Map.of("id", job)).get("state"));
+        boolean stopped = action.equals("network_stop") || action.equals("keep");
+        assertEquals(stopped ? "停机" : "正常", db.one("SELECT network_status FROM agent_sim_cards WHERE iccid=:iccid", Map.of("iccid", iccid)).get("network_status"));
+        assertEquals(action.equals("network_stop") ? "manual_stop" : action.equals("keep") ? "keep_number" : "",
+            db.one("SELECT disconnect_reason FROM cards WHERE id=:id", Map.of("id", card)).get("disconnect_reason"));
+      }
     } finally {
       var p =
           Map.of("card", card, "account", account, "jobs", jobs.isEmpty() ? List.of(-1L) : jobs);
@@ -180,6 +199,8 @@ class CardListActionsDatabaseTest {
           "DELETE FROM audit_events WHERE (target_type='card_action_jobs' AND target_id IN (:jobs))"
               + " OR (target_type='cards' AND target_id=:card)",
           p);
+      db.update("DELETE FROM agent_sim_cards WHERE iccid=:iccid", Map.of("iccid", iccid));
+      db.update("DELETE FROM agents WHERE id=:id", Map.of("id", agent));
       db.update("DELETE FROM sim_card_inventories WHERE card_id=:card", p);
       db.update("DELETE FROM cards WHERE id=:card", p);
       db.update("DELETE FROM carrier_accounts WHERE id=:account", p);

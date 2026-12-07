@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { loadEnvFile } from 'node:process'
 import { fileURLToPath } from 'node:url'
+import { secretProblem } from './deployment-policy.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 process.chdir(root)
@@ -31,7 +32,8 @@ function run(binary, args, cwd = root, extra = {}) {
 }
 function requireDatabase() {
   for (const key of ['DB_URL', 'DB_USERNAME', 'DB_PASSWORD', 'JWT_SECRET']) if (!env[key]) throw new Error(`缺少 ${key}，先运行 npm run env:init 并配置数据库。`)
-  if (Buffer.byteLength(env.JWT_SECRET) < 32) throw new Error('JWT_SECRET 至少32字节。')
+  const problem = secretProblem('JWT_SECRET', env.JWT_SECRET, 32)
+  if (problem) throw new Error(problem)
 }
 const frontend = () => run('npm', ['run', 'dev'], `${root}frontend`, { API_PROXY_TARGET: env.API_PROXY_TARGET || `http://127.0.0.1:${env.SERVER_PORT || 8080}` })
 const backend = () => run('mvn', ['-f', 'backend/pom.xml', 'spring-boot:run'])
@@ -47,10 +49,14 @@ try {
       IOT_INBOUND_DB_TESTS: 'true', IOT_CARRIER_PRODUCT_DB_TESTS: 'true',
       IOT_CARRIER_JOB_DB_TESTS: 'true', CARRIER_WORKER_ENABLED: 'false', CARRIER_SCHEDULER_ENABLED: 'false'
     }); break
+    case 'dictionary':
+      for (const key of ['DB_URL', 'DB_USERNAME', 'DB_PASSWORD']) if (!env[key]) throw new Error(`缺少 ${key}，请配置独立空验证库。`)
+      if (!/^jdbc:mysql:\/\/[^/]+\/[a-zA-Z0-9_]*_verify_[a-zA-Z0-9_]+(?:\?.*)?$/.test(env.DB_URL)) throw new Error('字典迁移验收仅允许 *_verify_* 独立空数据库。')
+      await run('mvn', ['-B', '-f', 'backend/pom.xml', 'test', '-Dtest=DictionaryMigrationDatabaseTest'], root, { IOT_DICTIONARY_DB_TESTS: 'true' }); break
     case 'e2e':
       requireDatabase()
       if (!/jdbc:mysql:\/\/[^/]+\/[a-zA-Z0-9_]*_verify_[a-zA-Z0-9_]+(?:\?.*)?$/.test(env.DB_URL)) throw new Error('浏览器验收仅允许 *_verify_* 隔离数据库，且必须连接对应测试后端。')
       await run('npm', ['run', 'test:e2e'], `${root}frontend`, { E2E_API_URL: env.E2E_API_URL || `http://127.0.0.1:${env.SERVER_PORT || 8080}` }); break
-    default: throw new Error('支持命令：dev、backend、frontend、start、build、test、e2e')
+    default: throw new Error('支持命令：dev、backend、frontend、start、build、test、dictionary、e2e')
   }
 } catch (error) { console.error(error.message); stop(1) }

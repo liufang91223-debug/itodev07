@@ -61,11 +61,10 @@ test("按名称筛选、分页查看详情和池内卡片，导出当前全部�
       return route.fulfill({
         json: { code: 0, data: { suppliers, accounts } },
       });
-    if (path.endsWith("/carrier-traffic-pools/export")) {
+    if (path.endsWith("/carrier-traffic-pools/export-data")) {
       exports.push(url);
       return route.fulfill({
-        contentType: "text/csv",
-        body: "流量池名称\r\n移动流量池26\r\n",
+        json: { code: 0, data: [{ name: "移动流量池26" }] },
       });
     }
     if (/\/carrier-traffic-pools\/\d+\/cards$/.test(path)) {
@@ -147,6 +146,8 @@ test("按名称筛选、分页查看详情和池内卡片，导出当前全部�
   await expect(table).toContainText("移动查询账户");
   await page.getByRole("button", { name: "下一页", exact: true }).click();
   await expect(table.locator("tbody tr")).toHaveCount(6);
+  await expect(page.locator(".page-heading").getByRole("button", { name: "列设置" })).toBeVisible();
+  await expect(page.locator(".data-panel > .column-table-tools-host")).toHaveCount(0);
   await table
     .getByRole("button", { name: "移动流量池26", exact: true })
     .click();
@@ -296,7 +297,7 @@ test("筛选与详情失败可重试，空数据和手机布局可用", async ({
       .getByRole("combobox", { name: "供应商", exact: true })
       .locator("option"),
   ).toHaveCount(3);
-  await page.getByRole("button", { name: "刷新列表" }).click();
+  await page.getByRole("button", { name: "查询", exact: true }).click();
   await page.getByRole("button", { name: "移动流量池1", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("alert")).toContainText("临时读取失败");

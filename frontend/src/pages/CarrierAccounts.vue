@@ -365,30 +365,38 @@ onMounted(() => {
     wide
     @close="closeEditor"
   >
-    <form @submit.prevent="save">
-      <div v-if="formError" class="alert error" role="alert">
-        {{ formError }}
-      </div>
-      <CarrierAccountForm
-        :model="form"
-        :suppliers="suppliers"
-        :categories="externalCategories"
-        :busy="saving"
-      />
-
+    <template #actions="{ formId }">
       <div class="cmcc-buttons">
         <button
           type="button"
           class="button secondary"
           :disabled="saving"
           @click="closeEditor"
+          :form="`${formId}-1`"
         >
           取消</button
-        ><button class="button primary" :disabled="saving">
+        ><button
+          class="button primary"
+          :disabled="saving"
+          :form="`${formId}-1`"
+        >
           {{ saving ? "保存中…" : "保存账户" }}
         </button>
       </div>
-    </form>
+    </template>
+    <template #default="{ formId }">
+      <form @submit.prevent="save" :id="`${formId}-1`">
+        <div v-if="formError" class="alert error" role="alert">
+          {{ formError }}
+        </div>
+        <CarrierAccountForm
+          :model="form"
+          :suppliers="suppliers"
+          :categories="externalCategories"
+          :busy="saving"
+        />
+      </form>
+    </template>
   </Modal>
 </template>
 

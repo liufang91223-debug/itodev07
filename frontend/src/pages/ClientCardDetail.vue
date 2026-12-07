@@ -3,6 +3,8 @@ import { computed, onMounted, ref } from "vue";
 import { request, date, money, type Row } from "../api/http";
 import { labels } from "../resources";
 import StatusBadge from "../components/StatusBadge.vue";
+import { cardTotalMb } from "../trafficUsage";
+import HolderBadge from "../components/HolderBadge.vue";
 import Modal from "../components/Modal.vue";
 import { useSession } from "../stores/session";
 const props = defineProps<{ id: number }>();
@@ -49,9 +51,8 @@ async function copy() {
 const eligible = computed(
   () =>
     card.value &&
-    ["inventory", "pending", "paused", "testable", "库存", "待激活", "停机", "可测试"].includes(
-      String(card.value.status),
-    ) &&
+    (labels[String(card.value.status)] || card.value.status) === "可测试" &&
+    Number(card.value.manually_activated || 0) === 0 &&
     Number(card.value.current_holder_agent_id ?? card.value.agent_id) ===
       Number(session.user?.id),
 );
@@ -61,23 +62,7 @@ function value(v: unknown) {
 function traffic(v: unknown, unit = "MB") {
   return v == null || v === "" ? "—" : `${Number(v).toFixed(2)} ${unit}`;
 }
-const totalMb = computed(() => {
-  if (card.value?.cycle_remaining != null && card.value?.customer_used_mb != null)
-    return Number(card.value.cycle_remaining) + Number(card.value.customer_used_mb);
-  if (card.value?.customer_package_capacity == null) return null;
-  const factor: Record<string, number> = {
-    KB: 1 / 1024,
-    MB: 1,
-    GB: 1024,
-    TB: 1048576,
-  };
-  const multiplier =
-    factor[String(card.value.customer_capacity_unit || "MB").toUpperCase()];
-  return multiplier == null
-    ? null
-    : Number(card.value.customer_package_capacity) * multiplier +
-        Number(card.value.current_topup || 0);
-});
+const totalMb = computed(() => card.value ? cardTotalMb(card.value) : null);
 const progress = computed(() =>
   totalMb.value
     ? Math.max(
@@ -115,7 +100,7 @@ onMounted(load);
           </h1>
           <p>手机号：{{ value(card.msisdn) }}　 IMSI：{{ value(card.imsi) }}</p>
         </div>
-        <div>
+        <div class="detail-hero-actions">
           <StatusBadge
             :value="card.status"
             :label="labels[String(card.status)] || value(card.status)"
@@ -126,6 +111,14 @@ onMounted(load);
               labels[String(card.online_status)] || value(card.online_status)
             "
           />
+          <button
+            v-if="eligible"
+            class="button primary activation-button"
+            :disabled="busy"
+            @click="confirming = true"
+          >
+            激活此卡片
+          </button>
         </div>
       </div>
       <div class="panel detail-block">
@@ -168,7 +161,7 @@ onMounted(load);
           </div>
           <div>
             <dt>当前持有单位</dt>
-            <dd>{{ value(card.current_holder_name) }}</dd>
+            <dd><HolderBadge :value="card.current_holder_name" /></dd>
           </div>
           <div>
             <dt>客户开卡时间</dt>
@@ -260,27 +253,24 @@ onMounted(load);
         </dl>
         <p v-else>暂无可查看的关联订单信息</p>
       </div>
-      <button
-        v-if="eligible"
-        class="button primary activation-button"
-        :disabled="busy"
-        @click="confirming = true"
-      >
-        激活此卡片
-      </button>
     </template>
     <Modal
       v-if="confirming"
       :open="true"
       title="激活卡片"
       @close="confirming = false"
-      ><p>确认后将立即激活平台内的客户卡，并按套餐规则计算到期时间。</p>
-      <div class="modal-footer">
-        <button class="button" @click="confirming = false">取消</button
-        ><button class="button primary" :disabled="busy" @click="activate">
-          确认激活
-        </button>
-      </div></Modal
     >
+      <template #actions>
+        <div class="modal-footer">
+          <button class="button" @click="confirming = false">取消</button
+          ><button class="button primary" :disabled="busy" @click="activate">
+            确认激活
+          </button>
+        </div>
+      </template>
+      <template #default
+        ><p>确认后将立即激活平台内的客户卡，并按套餐规则计算到期时间。</p>
+      </template>
+    </Modal>
   </section>
 </template>

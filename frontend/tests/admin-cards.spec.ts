@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 const titles =
-  "ICCID,手机号码,IMSI,运营商,靓号,运营商产品,运营商SIM卡状态,运营商状态变更时间,运营商开卡时间,运营商激活时间,管理停机,测试期,沉默期,APN 信息,归属群组,管理单位,PCCcode,供应商,网络状态,关停处置,复通处置,已用数据,客户名称,当前持有单位,业务套餐,客户SIM卡状态,客户开卡时间,客户卡激活时间,客户测试期,客户沉默期,客户联网状态,共享类型,客户流量池,套餐流量,客户已用数据,套餐到期时间,剩余周期,机卡分离状态,开关机状态".split(
+  "ICCID,手机号码,IMSI,运营商,靓号,运营商产品,运营商SIM卡状态,运营商状态变更时间,运营商开卡时间,运营商激活时间,管理停机,测试期,沉默期,APN 信息,归属群组,管理单位,PCCcode,供应商,网络状态,关停处置,复通处置,已用数据,客户名称,当前持有单位,业务套餐,客户SIM卡状态,客户开卡时间,客户卡激活时间,客户测试期,客户沉默期,客户联网状态,共享类型,客户流量池,套餐流量,本月已用流量,套餐到期时间,剩余周期,机卡分离状态,开关机状态".split(
     ",",
   );
 const keys =
@@ -72,7 +72,7 @@ async function fixture(page: Page, rowCount = 1) {
         statuses: { active: "已激活", pending: "待激活" },
         carrier_statuses: ["已激活", "待激活"],
       };
-    else if (path === "/cards/column-config") data = null;
+    else if (path === "/list-preferences") data = { columns: [] };
     else if (path === "/cards/actions/catalog")
       data = {
         customer_activate: "客户卡激活",
@@ -228,13 +228,19 @@ test("管理端39列顺序、客户零值、筛选、列设置和导出范围一
   });
   expect(exp.body.columns).toHaveLength(39);
   await page.getByRole("button", { name: "列设置", exact: true }).click();
-  await page.getByRole("button", { name: "仅显示ICCID", exact: true }).click();
-  await page.getByRole("button", { name: "保存列设置", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "列设置", exact: true });
+  for (const title of titles.slice(1)) {
+    await settings.getByRole("switch", { name: `显示列 ${title}`, exact: true }).uncheck();
+  }
+  await settings.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page.locator(".card-table th")).toHaveCount(2);
-  expect(
-    calls.find((c) => c.path === "/cards/column-config" && c.method === "PUT")
-      ?.body,
-  ).toEqual(["iccid"]);
+  const layout = calls.find(c => c.path === "/list-preferences" && c.method === "PUT")!;
+  expect(layout.url.searchParams.get("list_key")).toBe("/admin/cards|Cards-main");
+  expect(layout.body.columns.filter((c: any) => c.visible)).toEqual([{ key: "key:iccid", visible: true }]);
+  const visibleDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "导出", exact: true }).click();
+  await visibleDownload;
+  expect(calls.filter(c => c.path === "/cards/export").at(-1)?.body.columns).toEqual(keys);
   await page.getByRole("button", { name: "重置", exact: true }).click();
   await expect
     .poll(() =>

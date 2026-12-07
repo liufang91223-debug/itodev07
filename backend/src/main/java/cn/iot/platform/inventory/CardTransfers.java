@@ -60,7 +60,10 @@ public class CardTransfers {
           LEFT JOIN inventory_batches b ON b.id=i.batch_id
           LEFT JOIN agents recipient ON recipient.id=d.agent_id
           WHERE d.status='成功'
-        ) r WHERE 1=1
+        ) r LEFT JOIN cards current_card ON current_card.id=r.card_id
+        LEFT JOIN cards legacy_card ON r.card_id IS NULL AND legacy_card.iccid=r.iccid
+        LEFT JOIN agents holder ON holder.id=COALESCE(current_card.current_holder_agent_id,current_card.agent_id)
+        WHERE 1=1
         """;
     if (!actor.admin()) {
       from +=
@@ -104,7 +107,7 @@ public class CardTransfers {
     for (String field : List.of("batch_no", "from_agent_name", "to_agent_name", "order_no", "inbound_batch_no")) independent.like(field, "r." + field);
     return db.paginate(
         from + independent,
-        "r.id,r.batch_no,r.iccid,r.card_id,r.from_agent_id,r.from_agent_name,r.to_agent_id,r.to_agent_name,r.operator_agent_id,r.operator_name,r.transfer_type,CASE"
+        "r.id,r.batch_no,r.iccid,COALESCE(current_card.msisdn,legacy_card.msisdn) msisdn,COALESCE(current_card.imsi,legacy_card.imsi) imsi,r.card_id,holder.name current_holder_name,r.from_agent_id,r.from_agent_name,r.to_agent_id,r.to_agent_name,r.operator_agent_id,r.operator_name,r.transfer_type,CASE"
             + " r.transfer_type WHEN 'transfer' THEN '划拨' WHEN 'revert' THEN '回退' WHEN 'delivery' THEN '订单交付' ELSE '转划拨' END"
             + " transfer_type_display,r.deep_confirm,r.remark,r.created_at,r.order_no,r.inbound_batch_no,r.delivery_method,r.express_company,r.tracking_no",
         "r.created_at DESC,r.id DESC",

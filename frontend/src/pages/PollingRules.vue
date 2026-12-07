@@ -246,7 +246,7 @@ onMounted(async () => {
     </div>
     <template v-if="loaded">
       <div v-if="schedules.length" class="panel list-table table-scroll">
-        <table>
+        <ColumnTable list-key="PollingRules-1">
           <thead>
             <tr>
               <th>调度规则</th>
@@ -280,7 +280,7 @@ onMounted(async () => {
               <td>{{ s.last_error || "—" }}</td>
             </tr>
           </tbody>
-        </table>
+        </ColumnTable>
       </div>
       <p class="polling-help">
         间隔为 0 的规则暂不自动执行，请设置正数并启用。天 /

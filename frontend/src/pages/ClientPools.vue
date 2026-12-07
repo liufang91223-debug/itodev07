@@ -4,6 +4,8 @@ import DataPage from "./DataPage.vue";
 import Modal from "../components/Modal.vue";
 import { request, date, type Row } from "../api/http";
 import StatusBadge from "../components/StatusBadge.vue";
+import UsageProgress from "../components/UsageProgress.vue";
+import { cardTotalMb } from "../trafficUsage";
 import { labels } from "../resources";
 const cardStatus: Record<string, string> = { active: "已激活", pending: "待激活", pre_cancelled: "预销户" };
 
@@ -46,9 +48,9 @@ function search() { applied.value = { ...filters.value }; page.value = 1; void l
     </form>
     <div v-if="error" class="alert error" role="alert">{{ error }}</div>
     <div class="list-table table-scroll">
-      <table class="data-table"><thead><tr><th class="field-basic">ICCID</th><th class="field-basic">手机号码</th><th class="field-basic">IMSI</th><th class="field-state">SIM卡状态</th><th class="field-business">客户已用数据(MB)</th><th class="field-state">激活时间</th><th class="field-state">套餐到期时间</th></tr></thead>
-        <tbody><tr v-for="row in rows" :key="row.id"><td>{{ row.iccid }}</td><td>{{ row.msisdn || '—' }}</td><td>{{ row.imsi || '—' }}</td><td><StatusBadge :value="row.status" :label="cardStatus[String(row.status)] || labels[String(row.status)] || row.status" /></td><td>{{ row.customer_flow_used ?? '—' }}</td><td>{{ date(row.customer_activate_time) }}</td><td>{{ date(row.expire_time) }}</td></tr></tbody>
-      </table>
+      <ColumnTable list-key="ClientPools-1" class="data-table"><thead><tr><th class="field-basic">ICCID</th><th class="field-basic">手机号码</th><th class="field-basic">IMSI</th><th class="field-state">SIM卡状态</th><th class="field-business">本月已用流量</th><th class="field-state">激活时间</th><th class="field-state">套餐到期时间</th></tr></thead>
+        <tbody><tr v-for="row in rows" :key="row.id"><td>{{ row.iccid }}</td><td>{{ row.msisdn || '—' }}</td><td>{{ row.imsi || '—' }}</td><td><StatusBadge :value="row.status" :label="cardStatus[String(row.status)] || labels[String(row.status)] || row.status" /></td><td><UsageProgress :used="row.customer_used_mb" :total="cardTotalMb(row)" /></td><td>{{ date(row.customer_activate_time) }}</td><td>{{ date(row.expire_time) }}</td></tr></tbody>
+      </ColumnTable>
     </div>
     <p v-if="!busy && !rows.length">暂无池内卡</p>
     <div class="modal-footer"><span>共 {{ total }} 张，第 {{ page }} 页</span><button class="button" :disabled="busy || page <= 1" @click="page--; load()">上一页</button><button class="button" :disabled="busy || page * 20 >= total" @click="page++; load()">下一页</button></div>

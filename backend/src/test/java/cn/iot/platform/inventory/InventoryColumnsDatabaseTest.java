@@ -48,6 +48,7 @@ class InventoryColumnsDatabaseTest {
         assertEquals("inbound-group", row.get("vpdn_group_id"));
         assertEquals("INBOUND-APN", row.get("apn_params"));
         assertEquals("库存", row.get("carrier_status"));
+        assertEquals("平台库存", row.get("current_holder_name"));
         assertEquals(java.time.LocalDateTime.of(2026, 11, 1, 10, 0), row.get("activation_time"));
         assertEquals("106" + iccid.substring(7, 17), row.get("msisdn"));
         assertEquals(imsi, row.get("imsi"));
@@ -87,6 +88,28 @@ class InventoryColumnsDatabaseTest {
         db.update("UPDATE cards SET agent_id=:agent WHERE id=:id", Map.of("agent", agent, "id", card));
         response = (Map<String, Object>) controller.inventory(1, 20, iccid, null, null, "stock");
         assertEquals(0L, ((Number) response.get("total")).longValue());
+        response = (Map<String, Object>) controller.inventory(1, 20, iccid, null, null, "history");
+        row = ((List<Map<String, Object>>) response.get("items")).getFirst();
+        assertEquals(marker, row.get("current_holder_name"));
+        long holder = db.insert("agents", Map.of("name", "下级持有单位", "agent_level", 2, "path", "/" + marker + "/child", "parent_id", agent));
+        db.update("UPDATE cards SET current_holder_agent_id=:holder WHERE id=:id", Map.of("holder", holder, "id", card));
+        response = (Map<String, Object>) controller.inventory(1, 20, iccid, null, null, "history");
+        row = ((List<Map<String, Object>>) response.get("items")).getFirst();
+        assertEquals("下级持有单位", row.get("current_holder_name"));
+        db.insert("card_transfer_records", Map.of("batch_no", marker, "iccid", iccid, "card_id", card,
+            "to_agent_id", agent, "to_agent_name", "历史接收单位", "operator_agent_id", agent, "transfer_type", "transfer"));
+        var transfers = new CardTransfers(db, new cn.iot.platform.common.Audit(db));
+        response = transfers.list(admin, 1, 20, null, iccid, null, null, null, null);
+        row = ((List<Map<String, Object>>) response.get("items")).getFirst();
+        assertEquals("下级持有单位", row.get("current_holder_name"));
+        assertEquals("历史接收单位", row.get("to_agent_name"));
+        assertEquals("106" + iccid.substring(7, 17), row.get("msisdn"));
+        assertEquals(imsi, row.get("imsi"));
+        var client = new Actor(agent, "client", marker, marker, "", Map.of());
+        response = transfers.list(client, 1, 20, null, iccid, null, null, null, null);
+        row = ((List<Map<String, Object>>) response.get("items")).getFirst();
+        assertEquals("106" + iccid.substring(7, 17), row.get("msisdn"));
+        assertEquals(imsi, row.get("imsi"));
       } finally {
         connection.rollback();
       }

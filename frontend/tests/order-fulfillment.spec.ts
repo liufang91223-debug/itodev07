@@ -204,7 +204,11 @@ test("管理端商品维护、审批、两批交付与物流贯通，失败重�
   await dialog.getByLabel("数量", { exact: true }).fill("3");
   await dialog.getByRole("button", { name: "保存明细并重算" }).click();
   await expect(main).toContainText("¥36.00");
-  await main.getByRole("button", { name: "删除", exact: true }).click();
+  await main.getByRole("button", { name: "查看详情", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "商品明细详情", exact: true })
+    .getByRole("button", { name: "删除", exact: true })
+    .click();
   await page
     .getByRole("dialog", { name: "删除商品明细", exact: true })
     .getByRole("button", { name: "确认删除", exact: true })
@@ -215,9 +219,7 @@ test("管理端商品维护、审批、两批交付与物流贯通，失败重�
   await dialog.getByRole("combobox", { name: /^客户套餐/ }).selectOption("11");
   await dialog.getByLabel("数量", { exact: true }).fill("2");
   await dialog.getByRole("button", { name: "保存明细并重算" }).click();
-  await main
-    .getByRole("button", { name: "确认金额及支付状态", exact: true })
-    .click();
+  await main.getByRole("button", { name: "确认订单金额", exact: true }).click();
   await page.getByRole("button", { name: "确认并继续" }).click();
   await expect(main).toContainText("人工确认，不占用金额");
   await main.getByRole("button", { name: "生成订单项目" }).click();

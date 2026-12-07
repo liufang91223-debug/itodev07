@@ -4,7 +4,7 @@ import cn.iot.platform.common.*;
 import cn.iot.platform.identity.*;
 import java.io.ByteArrayOutputStream;
 import java.util.*;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 import org.springframework.http.*;
 import org.springframework.stereotype.Service;
 import org.springframework.web.bind.annotation.*;
@@ -36,16 +36,21 @@ public class BillDetails {
   public byte[] excel(Actor actor,long id,String keyword) {
     var bill=bill(actor,id);if(actor.admin())actor.require("monthly-bills","export");
     var args=new HashMap<String,Object>();String from=from(id,keyword,args);
-    if(db.count("SELECT COUNT(*) "+from,args)>100000)throw Api.bad("单次最多导出10万条，请缩小筛选范围");
     var details=db.rows("SELECT "+COLUMNS+" "+from+" ORDER BY d.id",args);
-    try(var book=new XSSFWorkbook();var out=new ByteArrayOutputStream()) {
+    try(var book=new SXSSFWorkbook(100);var out=new ByteArrayOutputStream()) {
       var summary=book.createSheet("账单汇总");int i=0;
       for(var f:new String[][]{{"id","账单ID"},{"agent_name","客户"},{"bill_month","月份"},{"bill_type","类型"},{"bill_status","出账状态"},{"payment_status","支付状态"},{"total_amount","账单金额"},{"postpaid_card_fee","卡板费"},{"payment_note","付款登记备注"}}) {var r=summary.createRow(i++);r.createCell(0).setCellValue(f[1]);r.createCell(1).setCellValue(Objects.toString(bill.get(f[0]),""));}
       summary.setColumnWidth(0,24*256);summary.setColumnWidth(1,40*256);
-      var sheet=book.createSheet("卡片详单");var header=sheet.createRow(0);
-      for(int c=0;c<FIELDS.length;c++){header.createCell(c).setCellValue(FIELDS[c][1]);sheet.setColumnWidth(c,(c<3?26:20)*256);}
-      i=1;for(var detail:details){var row=sheet.createRow(i++);for(int c=0;c<FIELDS.length;c++){var cell=row.createCell(c);var v=detail.get(FIELDS[c][0]);if(v instanceof Number n)cell.setCellValue(n.doubleValue());else cell.setCellValue(Objects.toString(v,""));}}
-      sheet.createFreezePane(0,1);book.write(out);return out.toByteArray();
+      var export = new ExportSheet(book, "卡片详单", sheet -> {
+        var header = sheet.createRow(0);
+        for (int c = 0; c < FIELDS.length; c++) {
+          header.createCell(c).setCellValue(FIELDS[c][1]);
+          sheet.setColumnWidth(c, (c < 3 ? 26 : 20) * 256);
+        }
+        sheet.createFreezePane(0, 1);
+      });
+      for(var detail:details){var row=export.addRow();for(int c=0;c<FIELDS.length;c++){var cell=row.createCell(c);var v=detail.get(FIELDS[c][0]);if(v instanceof Number n)cell.setCellValue(n.doubleValue());else cell.setCellValue(Objects.toString(v,""));}}
+      book.write(out);return out.toByteArray();
     }catch(java.io.IOException e){throw new IllegalStateException("无法生成账单Excel",e);}
   }
 }

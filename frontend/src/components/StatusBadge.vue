@@ -1,13 +1,21 @@
 <script setup lang="ts">
 import { computed } from "vue";
 
-const props = defineProps<{ value: unknown; label?: unknown }>();
+const props = defineProps<{
+  value: unknown;
+  label?: unknown;
+  simStatus?: boolean;
+}>();
 const text = computed(
-  () => String(props.label ?? props.value ?? "").trim() || "—",
+  () => {
+    const label = String(props.label ?? props.value ?? "").trim();
+    return label === "在库" ? "库存" : label || "—";
+  },
 );
 const tones: Record<string, string[]> = {
   positive: [
     "正常",
+    "库存",
     "有效",
     "启用",
     "已启用",
@@ -30,7 +38,6 @@ const tones: Record<string, string[]> = {
     "入库成功",
     "正常使用",
     "已出",
-    "已分配",
     "已划拨",
     "已上架",
     "已结清",
@@ -46,6 +53,7 @@ const tones: Record<string, string[]> = {
     "paid",
   ],
   negative: [
+    "已分配",
     "无效",
     "失效",
     "停用",
@@ -118,6 +126,18 @@ const tones: Record<string, string[]> = {
   ],
 };
 const tone = computed(() => {
+  if (props.simStatus) {
+    if (text.value === "—") return "neutral";
+    const status = String(props.value ?? "").trim().toLowerCase() || text.value;
+    if (/^(待|预|沉默期|处理中)|^(pending|pre_cancelled|processing|silence)$/.test(status)) {
+      return "warning";
+    }
+    if (/停机|停用|禁用|断网|断开|冻结|过期|销户|销卡|注销|失效|关闭/.test(status)
+      || /^(paused|disabled|expired|frozen|cancelled|suspend_keep|suspended|deactivated|retired)$/.test(status)) {
+      return "negative";
+    }
+    return "positive";
+  }
   // Prefer the business-specific label: numeric codes differ between resources.
   for (const candidate of [text.value, String(props.value ?? "")]) {
     const normalized = candidate.trim().toLowerCase();

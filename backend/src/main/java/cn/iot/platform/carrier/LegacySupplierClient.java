@@ -15,6 +15,9 @@ import org.springframework.stereotype.Component;
 public class LegacySupplierClient extends BaseCarrierClient {
   static final Set<String> ADAPTERS=Set.of(YixiClient.CODE,"CTBOSS","SHUORUAN_CMCC","SHUORUAN_CT","SHUORUAN_CU","XUNZHONG","SUNMAO","HUAWEI_CT","JASPER");
   private final ObjectMapper json;private final Db db;private final YixiClient yixi;
+  private SupplierEndpointPolicy endpointPolicy = new SupplierEndpointPolicy(SupplierEndpointPolicy.DEFAULT_ORIGINS);
+  @org.springframework.beans.factory.annotation.Autowired
+  public void endpointPolicy(SupplierEndpointPolicy policy) { this.endpointPolicy = policy; this.yixi.endpointPolicy(policy); }
   private final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).followRedirects(HttpClient.Redirect.NEVER).build();
   public LegacySupplierClient(ObjectMapper json,Db db,JdbcCarrierCallLogs logs){this(json,db,logs,new YixiClient(json,logs));}
   @org.springframework.beans.factory.annotation.Autowired
@@ -67,6 +70,7 @@ public class LegacySupplierClient extends BaseCarrierClient {
     db.update("INSERT INTO supplier_api_tokens VALUES(:id,:token,DATE_ADD(NOW(6),INTERVAL 30 SECOND)) ON DUPLICATE KEY UPDATE token_value=:token,expires_at=DATE_ADD(NOW(6),INTERVAL 30 SECOND)",Map.of("id",account.id(),"token",token));return token;
   }
   private CarrierResponse send(CmccClient.Account account,String adapter,String op,String url,Map<String,Object> p,boolean get,String xml,String iccid,CarrierContracts.Context context){
+    endpointPolicy.check(url);
     return execute(account,new CarrierContracts.Endpoint("supplier."+adapter+"."+op,"/"+op,1,1),iccid==null?0:1,iccid,context,0,sent->{
       try{
         boolean form=Set.of("XUNZHONG","SUNMAO","HUAWEI_CT").contains(adapter);

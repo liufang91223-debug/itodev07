@@ -196,9 +196,12 @@ export const resources: Record<string, Resource> = {
     columns: [
       col("batch_no", "批次号"),
       col("iccid", "ICCID"),
+      col("msisdn", "手机号码"),
+      col("imsi", "IMSI"),
       col("transfer_type_display", "操作类型"),
       col("from_agent_name", "原持有单位"),
       col("to_agent_name", "目标单位"),
+      col("current_holder_name", "当前持有单位"),
       col("operator_name", "操作人"),
       col("order_no", "关联订单"),
       col("inbound_batch_no", "入库批次"),
@@ -289,6 +292,7 @@ export const resources: Record<string, Resource> = {
     ],
   },
   agents: {
+    export: true,
     title: "客户管理",
     subtitle: "清晰管理每一位客户，让合作有条不紊。",
     group: "业务管理",
@@ -390,18 +394,18 @@ export const resources: Record<string, Resource> = {
       col("imsi", "IMSI"),
       col("carrier", "运营商"),
       col("current_holder_name", "当前持有单位"),
-      col("customer_package_name", "客户套餐"),
-      col("customer_pool_name", "客户流量池"),
+      col("customer_package_name", "套餐名称"),
+      col("customer_pool_name", "流量池"),
       col("customer_package_capacity", "套餐流量", "traffic"),
       col("current_topup", "加油包", "traffic"),
-      col("customer_open_card_date", "客户开卡时间", "date"),
+      col("customer_open_card_date", "开卡时间", "date"),
       col("status", "SIM卡状态", "status"),
       col("online_status", "联网状态", "status"),
       col("activation_time", "激活时间", "date"),
       col("user_business_type", "业务模式"),
       col("expire_time", "套餐到期时间", "date"),
       col("remaining_cycles", "剩余周期"),
-      col("customer_used_mb", "客户已用数据", "traffic"),
+      col("customer_used_mb", "本月已用流量", "traffic"),
       col("cycle_remaining", "当月剩余流量", "traffic"),
       col("device_name", "设备名称"),
       col("remarks", "备注"),
@@ -480,10 +484,12 @@ export const resources: Record<string, Resource> = {
       col("flow_used", "运营商用量（MB）"),
       col("open_date", "开卡日期", "date"),
       col("status", "库存状态", "status"),
+      col("current_holder_name", "当前持有单位"),
     ],
   },
   "base-products": {
     title: "通用套餐",
+    detailKey: "name",
     subtitle: "了解套餐容量、服务周期和计费规则。",
     group: "业务管理",
     icon: Package,
@@ -634,6 +640,7 @@ export const resources: Record<string, Resource> = {
     ],
   },
   "agent-products": {
+    export: true,
     detailKey: "product_name",
     title: "客户套餐",
     subtitle: "为客户分配通用套餐，按需设置专属定价。",
@@ -1090,6 +1097,7 @@ export const resources: Record<string, Resource> = {
   },
   "card-types": {
     title: "卡板类型",
+    detailKey: "name",
     subtitle: "用简洁的分类保持基础资料井然有序。",
     group: "基础资料",
     icon: Shapes,
@@ -1139,6 +1147,7 @@ export const resources: Record<string, Resource> = {
   },
   roles: {
     title: "角色与权限",
+    detailKey: "name",
     subtitle: "按职责分配访问权限，让协作更安心。",
     group: "系统设置",
     icon: ShieldCheck,
@@ -1173,6 +1182,7 @@ export const resources: Record<string, Resource> = {
   },
   "admin-users": {
     title: "后台用户",
+    detailKey: "login_account",
     subtitle: "管理团队账号与角色，保持清晰的职责分工。",
     group: "系统设置",
     icon: UserCog,
@@ -1236,6 +1246,7 @@ function NetworkIcon() {
   return Radio;
 }
 export const labels: Record<string, string> = {
+  在库: "库存",
   inventory: "库存",
   pending: "待处理",
   paid: "已支付",

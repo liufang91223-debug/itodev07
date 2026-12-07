@@ -33,7 +33,7 @@ watch(
   (area) => {
     const saved = readSavedLogin(area);
     account.value = saved?.account || "";
-    password.value = saved?.password || "";
+    password.value = "";
     remember.value = saved !== null;
     visible.value = false;
     error.value = "";
@@ -54,8 +54,7 @@ async function submit() {
   error.value = "";
   try {
     await session.login(loginArea, loginAccount, loginPassword);
-    if (remember.value)
-      saveLogin(loginArea, { account: loginAccount, password: loginPassword });
+    if (remember.value) saveLogin(loginArea, { account: loginAccount });
     else clearSavedLogin(loginArea);
     await router.replace(`/${loginArea}`);
   } catch (e) {
@@ -144,9 +143,9 @@ async function submit() {
               type="checkbox"
               :disabled="busy"
               @change="changeRemember"
-            />保存密码</label
+            />记住账号</label
           >
-          <small>仅保存在当前浏览器</small>
+          <small>密码可由浏览器密码管理器保存</small>
         </div>
         <div v-if="error" class="alert error" role="alert">{{ error }}</div>
         <button

@@ -6,6 +6,9 @@ const cards = [
   { id: 3, iccid: "89860000000000000003", status: "paused" },
   { id: 4, iccid: "89860000000000000004", status: "运营商自定义状态" },
   { id: 5, iccid: "89860000000000000005", status: null },
+  { id: 6, iccid: "89860000000000000006", status: "停机保号" },
+  { id: 7, iccid: "89860000000000000007", status: "沉默期" },
+  { id: 8, iccid: "89860000000000000008", status: "可测试" },
 ];
 const account = { id: 1, name: "测试移动账户", status: 1, api_enabled: 1 };
 const jobs = ["queued", "running", "partial", "failed", "succeeded"].map(
@@ -45,6 +48,13 @@ async function mockApi(page: Page, area: "admin" | "client") {
           source: "cards.iccid",
         },
         {
+          key: "g2_status",
+          title: "运营商SIM卡状态",
+          group: "g2",
+          type: "text",
+          source: "cards.carrier_card_status",
+        },
+        {
           key: "g3_status",
           title: "客户SIM卡状态",
           group: "g3",
@@ -53,7 +63,8 @@ async function mockApi(page: Page, area: "admin" | "client") {
         },
       ];
     else if (path === "/cards")
-      items = cards.map((c) => ({ ...c, g3_status: c.status }));
+      items = cards.map((c) => ({ ...c, g2_status: c.status, g3_status: c.status }));
+    else if (path === "/cards/1") data = { ...cards[0], online_status: "正常" };
     else if (path === "/business-persons")
       items = [
         { id: 1, name: "商务甲", status: 1 },
@@ -132,31 +143,44 @@ for (const area of ["admin", "client"] as const) {
       "停机",
       "运营商自定义状态",
       "—",
+      "停机保号",
+      "沉默期",
+      "可测试",
     ]);
-    for (const [i, tone] of [
-      "positive",
-      "warning",
-      "negative",
-      "neutral",
-      "neutral",
-    ].entries()) {
+    for (const [i, tone] of (
+      ["positive", "warning", "negative", "positive", "neutral", "negative", "warning", "positive"] as const
+    ).entries()) {
       await expect(tags.nth(i)).toHaveClass(new RegExp(tone));
-      await expect(tags.nth(i)).toHaveCSS("color", "rgb(0, 0, 0)");
+      const background = {
+        positive: "rgb(239, 248, 235)",
+        warning: "rgb(253, 246, 233)",
+        negative: "rgb(253, 240, 240)",
+        neutral: "rgb(242, 243, 245)",
+      }[tone];
+      await expect(tags.nth(i)).toHaveCSS("background-color", background);
+      if (area === "admin") {
+        await expect(table.locator("tbody tr").nth(i).locator(".status-badge").first())
+          .toHaveCSS("background-color", background);
+      }
       await expect(tags.nth(i)).toHaveCSS("font-weight", "400");
     }
     await table
       .getByRole("button", { name: cards[0]!.iccid, exact: true })
       .click();
-    const dialog = page.getByRole("dialog");
+    const dialog =
+      area === "admin"
+        ? page.getByRole("dialog")
+        : page.locator(".client-card-detail");
     await expect(
       area === "admin"
         ? dialog.locator('dt:has-text("客户SIM卡状态") + dd .status-badge')
-        : dialog
-            .locator(".detail-grid > div")
-            .filter({ has: page.locator("dt", { hasText: "SIM卡状态" }) })
-            .locator(".status-badge"),
+        : dialog.locator(".detail-hero .status-badge").first(),
     ).toHaveText("在用");
-    await dialog.getByRole("button", { name: "关闭弹窗" }).click();
+    await dialog
+      .getByRole("button", {
+        name: area === "admin" ? "关闭弹窗" : "返回卡片列表",
+      })
+      .click();
     await page.screenshot({
       path: `test-artifacts/status-${area}.png`,
       fullPage: true,

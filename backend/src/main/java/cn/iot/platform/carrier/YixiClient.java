@@ -57,6 +57,9 @@ public class YixiClient extends BaseCarrierClient {
 
   private final ObjectMapper json;
   private final YixiAuthStrategy auth;
+  private SupplierEndpointPolicy endpointPolicy = new SupplierEndpointPolicy(SupplierEndpointPolicy.DEFAULT_ORIGINS);
+  @org.springframework.beans.factory.annotation.Autowired
+  public void endpointPolicy(SupplierEndpointPolicy policy) { this.endpointPolicy = policy; }
   private final HttpClient http =
       HttpClient.newBuilder()
           .connectTimeout(Duration.ofSeconds(15))
@@ -131,6 +134,7 @@ public class YixiClient extends BaseCarrierClient {
     String base = LegacySupplierClient.base(row);
     // Accept the platform root or the documented complete v1 endpoint.
     String url = base.endsWith("/m2m_api/v1/query") ? base + "/" : base + PATH;
+    endpointPolicy.check(url);
     return execute(
         account,
         new CarrierContracts.Endpoint("supplier." + CODE + "." + method, PATH, 1, 1),

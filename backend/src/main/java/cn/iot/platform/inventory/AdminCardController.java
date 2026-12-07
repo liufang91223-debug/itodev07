@@ -4,7 +4,7 @@ import cn.iot.platform.common.*;
 import cn.iot.platform.identity.Actor;
 import java.io.*;
 import java.util.*;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -50,9 +50,13 @@ public class AdminCardController {
   Object options() {
     Actor.current().require("cards", "view");
     var carrierStatuses = new TreeSet<String>(AdminCardList.STATUSES.values());
-    for (var row : db.rows("SELECT DISTINCT " + AdminCardList.CARRIER_STATUS + " AS status FROM cards c ORDER BY status", Map.of())) {
+    for (var row : db.rows("SELECT DISTINCT " + AdminCardList.SIM_STATUS + " AS status FROM cards c ORDER BY status", Map.of())) {
       var value = Objects.toString(row.get("status"), "").trim();
       if (!value.isEmpty()) carrierStatuses.add(value);
+    }
+    var statuses = new LinkedHashMap<>(AdminCardList.STATUSES);
+    for (String status : carrierStatuses) {
+      if (!statuses.containsValue(status)) statuses.put(status, status);
     }
     return Api.ok(
         Map.of(
@@ -60,7 +64,7 @@ public class AdminCardController {
             "suppliers",
             db.rows("SELECT id,name FROM suppliers ORDER BY name,id", Map.of()),
             "statuses",
-            AdminCardList.STATUSES));
+            statuses));
   }
 
   @PostMapping("/import/{type}")
@@ -138,13 +142,11 @@ public class AdminCardController {
           || requested.stream()
               .anyMatch(k -> AdminCardList.COLUMNS.stream().noneMatch(c -> c.key().equals(k))))
         throw Api.bad("导出列不正确");
-      keys = requested.stream().map(Object::toString).distinct().toList();
+      // Personal visibility does not restrict the full-list export.
     }
-    var rows = cards.matching(actor, filters, 50000);
-    try (var book = new XSSFWorkbook();
+    var rows = cards.matching(actor, filters, 0);
+    try (var book = new SXSSFWorkbook(100);
         var out = new ByteArrayOutputStream()) {
-      var sheet = book.createSheet("卡号列表");
-      var header = sheet.createRow(0);
       var columns =
           keys.stream()
               .map(
@@ -154,22 +156,34 @@ public class AdminCardController {
                           .findFirst()
                           .orElseThrow())
               .toList();
-      for (int i = 0; i < columns.size(); i++) {
-        header.createCell(i).setCellValue(columns.get(i).title());
-        sheet.setColumnWidth(i, 22 * 256);
-      }
+      var export = new ExportSheet(book, "卡号列表", sheet -> {
+        var header = sheet.createRow(0);
+        for (int i = 0; i < columns.size(); i++) {
+          header.createCell(i).setCellValue(columns.get(i).title());
+          sheet.setColumnWidth(i, 22 * 256);
+        }
+        sheet.createFreezePane(1, 1);
+      });
       for (int offset = 0; offset < rows.size(); offset += 500)
         cards.enrich(rows.subList(offset, Math.min(rows.size(), offset + 500)));
       for (int i = 0; i < rows.size(); i++) {
-        var row = sheet.createRow(i + 1);
+        var row = export.addRow();
         for (int c = 0; c < columns.size(); c++) {
           var column = columns.get(c);
           Object value = rows.get(i).get(column.key());
           var cell = row.createCell(c);
-          if (value != null) cell.setCellValue(value.toString().replace('T', ' '));
+          if (value != null) {
+            String text = value.toString();
+            if (value instanceof java.time.LocalDateTime time && column.type().equals("datetime"))
+              text = time.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+            else if (Set.of("date", "datetime").contains(column.type())) text = text.replace('T', ' ');
+            else if (column.type().equals("months")) text += "个月";
+            else if (column.type().equals("traffic")) text += " MB";
+            else if (column.key().equals("g3_sharing")) text = Map.of("shared", "共享", "independent", "独立").getOrDefault(text, text);
+            cell.setCellValue(text);
+          }
         }
       }
-      sheet.createFreezePane(1, 1);
       book.write(out);
       return ResponseEntity.ok()
           .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=cards.xlsx")

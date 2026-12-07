@@ -53,8 +53,8 @@ public class AdminOrders {
     var payment = PaymentConfirmation.parse(body);
     if (!"unpaid".equals(payment.status())) throw Api.bad("新订单请先登记为待支付，再通过付款记录确认收款");
     long agent = Values.integer(body.get("agent_id"), "客户", 1, Long.MAX_VALUE);
-    db.one(
-        "SELECT id FROM agents WHERE id=:id AND status=1 AND deleted_at IS NULL FOR SHARE",
+    var customer = db.one(
+        "SELECT manager_id FROM agents WHERE id=:id AND status=1 AND deleted_at IS NULL FOR SHARE",
         Map.of("id", agent));
     if (body.get("order_no") != null && !body.get("order_no").toString().isBlank())
       throw Api.bad("订单编号由系统自动生成");
@@ -63,6 +63,7 @@ public class AdminOrders {
     if (!Set.of("商家邮寄", "自提").contains(delivery)) throw Api.bad("请选择配送方式");
     var data = new HashMap<String, Object>();
     data.put("agent_id", agent);
+    data.put("sales_person_id", customer.get("manager_id"));
     data.put("order_no", number);
     data.put("total_quantity", Values.integer(body.get("total_quantity"), "总张数", 1, 999999));
     data.put("total_amount", Values.money(body.get("total_amount"), "总金额", false));

@@ -456,7 +456,7 @@ onMounted(() => {
       <template v-else
         ><section class="panel data-panel">
           <div class="list-table table-wrap">
-            <table>
+            <ColumnTable list-key="Purchasing-1">
               <thead>
                 <tr>
                   <th class="field-basic">套餐与卡片规格</th>
@@ -505,7 +505,7 @@ onMounted(() => {
                   </td>
                 </tr>
               </tbody>
-            </table>
+            </ColumnTable>
           </div>
         </section>
         <section v-if="finance" class="panel checkout-summary">
@@ -517,7 +517,7 @@ onMounted(() => {
             {{ quoteError }}
           </div>
           <div v-if="quote" class="list-table table-wrap">
-            <table>
+            <ColumnTable list-key="Purchasing-2">
               <thead>
                 <tr>
                   <th class="field-basic">套餐</th>
@@ -536,7 +536,7 @@ onMounted(() => {
                   <td class="amount">¥{{ money(item.subtotal) }}</td>
                 </tr>
               </tbody>
-            </table>
+            </ColumnTable>
           </div>
           <div class="checkout-total">
             <span
@@ -597,170 +597,7 @@ onMounted(() => {
         editing = false;
       "
     >
-      <form @submit.prevent="save">
-        <div v-if="product" class="alert">
-          套餐价格快照 ¥{{ money(product.unit_price) }}；功能费 ¥{{
-            money(product.function_fee)
-          }}。卡板费用在结算明细中列出。
-        </div>
-        <div class="form-grid">
-          <template v-if="key === 'addresses'"
-            ><label class="field"
-              ><span>收件人 *</span
-              ><input
-                v-model="model.receiver_name"
-                required
-                maxlength="100"
-                :disabled="saving" /></label
-            ><label class="field"
-              ><span>联系电话 *</span
-              ><input
-                v-model="model.phone"
-                required
-                maxlength="20"
-                :disabled="saving" /></label
-            ><label class="field full-width"
-              ><span>所在地区 *</span>
-              <div v-if="regionError" class="alert error" role="alert">{{ regionError }} <button type="button" class="text-button" :disabled="regionBusy" @click="loadRegions">重试</button></div>
-              <small v-if="regionBusy">正在加载省市区…</small>
-              <div class="contact-region-selects">
-                <select
-                  v-model="model.province_code"
-                  required
-                  :disabled="saving"
-                  aria-label="省份"
-                  @change="
-                    model.city_code = '';
-                    model.district_code = '';
-                  "
-                >
-                  <option value="" disabled>请选择省份</option>
-                  <option v-for="p in regions" :key="p.code" :value="p.code">
-                    {{ p.name }}
-                  </option>
-                </select>
-                <select
-                  v-model="model.city_code"
-                  required
-                  :disabled="saving || !model.province_code"
-                  aria-label="城市"
-                  @change="model.district_code = ''"
-                >
-                  <option value="" disabled>请选择城市</option>
-                  <option v-for="c in cities" :key="c.code" :value="c.code">
-                    {{ c.name }}
-                  </option>
-                </select>
-                <select
-                  v-model="model.district_code"
-                  required
-                  :disabled="saving || !model.city_code"
-                  aria-label="区县"
-                >
-                  <option value="" disabled>请选择区县</option>
-                  <option v-for="d in districts" :key="d.code" :value="d.code">
-                    {{ d.name }}
-                  </option>
-                </select>
-              </div>
-              <small v-if="editId && model.region && !model.province_code"
-                >原地区：{{ model.region }}，请重新选择省市区。</small
-              ></label
-            ><label class="field full-width"
-              ><span>详细地址 *</span
-              ><textarea
-                v-model="model.detail_address"
-                required
-                maxlength="500"
-                rows="3"
-                :disabled="saving"
-              /></label
-            ><label class="field"
-              ><span>邮政编码</span
-              ><input
-                v-model="model.zipcode"
-                maxlength="20"
-                :disabled="saving" /></label
-            ><label class="field"
-              ><span>默认地址</span
-              ><select v-model="model.is_default" :disabled="saving">
-                <option :value="0">否</option>
-                <option :value="1">是</option>
-              </select></label
-            ></template
-          >
-          <template v-else
-            ><label class="field"
-              ><span>采购数量 *</span
-              ><input
-                v-model.number="model.quantity"
-                type="number"
-                min="1"
-                max="999999"
-                step="1"
-                required
-                :disabled="saving" /></label
-            ><label class="field"
-              ><span>采购周期数 *</span
-              ><input
-                v-model.number="model.period_count"
-                type="number"
-                min="1"
-                max="999"
-                step="1"
-                required
-                :disabled="saving || product?.billing_mode === 'after_pay'"
-              /><small v-if="product?.billing_mode === 'after_pay'"
-                >后付费自然月套餐固定为1。</small
-              ></label
-            ><template v-if="product"
-              ><label class="field"
-                ><span>卡片材质 *</span
-                ><select v-model="model.card_material" :disabled="saving">
-                  <option
-                    v-for="(_, material) in product.materials"
-                    :key="material"
-                    :value="material"
-                  >
-                    {{ material }}
-                  </option>
-                </select></label
-              ><label class="field"
-                ><span>卡片尺寸 *</span
-                ><select v-model="model.card_size" :disabled="saving">
-                  <option v-for="size in sizes" :key="size">{{ size }}</option>
-                </select></label
-              ><label class="field"
-                ><span>共享类型 *</span
-                ><select
-                  v-model="model.sharing_type"
-                  :disabled="saving || product.sharing_type === 'shared'"
-                >
-                  <option value="non_shared">独立卡片</option>
-                  <option value="shared">流量共享</option>
-                </select></label
-              ><label v-if="model.sharing_type === 'shared'" class="field"
-                ><span>客户流量池编号 *</span
-                ><input
-                  v-model="model.agent_pool_id"
-                  type="number"
-                  min="1"
-                  step="1"
-                  required
-                  :disabled="saving" /></label
-              ><label class="field full-width"
-                ><span>备注</span
-                ><textarea
-                  v-model="model.remark"
-                  maxlength="200"
-                  rows="3"
-                  :disabled="saving"
-                /></label></template
-          ></template>
-        </div>
-        <div v-if="formError" class="alert error" role="alert">
-          {{ formError }}
-        </div>
+      <template #actions="{ formId }">
         <div class="form-actions">
           <button
             type="button"
@@ -770,13 +607,195 @@ onMounted(() => {
               product = null;
               editing = false;
             "
+            :form="`${formId}-1`"
           >
             取消</button
-          ><button class="button primary" :disabled="saving">
+          ><button
+            class="button primary"
+            :disabled="saving"
+            :form="`${formId}-1`"
+          >
             {{ saving ? "正在保存…" : product ? "加入购物车" : "保存" }}
           </button>
         </div>
-      </form>
+      </template>
+      <template #default="{ formId }">
+        <form @submit.prevent="save" :id="`${formId}-1`">
+          <div v-if="product" class="alert">
+            套餐价格快照 ¥{{ money(product.unit_price) }}；功能费 ¥{{
+              money(product.function_fee)
+            }}。卡板费用在结算明细中列出。
+          </div>
+          <div class="form-grid">
+            <template v-if="key === 'addresses'"
+              ><label class="field"
+                ><span>收件人 *</span
+                ><input
+                  v-model="model.receiver_name"
+                  required
+                  maxlength="100"
+                  :disabled="saving" /></label
+              ><label class="field"
+                ><span>联系电话 *</span
+                ><input
+                  v-model="model.phone"
+                  required
+                  maxlength="20"
+                  :disabled="saving" /></label
+              ><label class="field full-width"
+                ><span>所在地区 *</span>
+                <div v-if="regionError" class="alert error" role="alert">
+                  {{ regionError }}
+                  <button
+                    type="button"
+                    class="text-button"
+                    :disabled="regionBusy"
+                    @click="loadRegions"
+                  >
+                    重试
+                  </button>
+                </div>
+                <small v-if="regionBusy">正在加载省市区…</small>
+                <div class="contact-region-selects">
+                  <select
+                    v-model="model.province_code"
+                    required
+                    :disabled="saving"
+                    aria-label="省份"
+                    @change="
+                      model.city_code = '';
+                      model.district_code = '';
+                    "
+                  >
+                    <option value="" disabled>请选择省份</option>
+                    <option v-for="p in regions" :key="p.code" :value="p.code">
+                      {{ p.name }}
+                    </option>
+                  </select>
+                  <select
+                    v-model="model.city_code"
+                    required
+                    :disabled="saving || !model.province_code"
+                    aria-label="城市"
+                    @change="model.district_code = ''"
+                  >
+                    <option value="" disabled>请选择城市</option>
+                    <option v-for="c in cities" :key="c.code" :value="c.code">
+                      {{ c.name }}
+                    </option>
+                  </select>
+                  <select
+                    v-model="model.district_code"
+                    required
+                    :disabled="saving || !model.city_code"
+                    aria-label="区县"
+                  >
+                    <option value="" disabled>请选择区县</option>
+                    <option v-for="d in districts" :key="d.code" :value="d.code">
+                      {{ d.name }}
+                    </option>
+                  </select>
+                </div>
+                <small v-if="editId && model.region && !model.province_code"
+                  >原地区：{{ model.region }}，请重新选择省市区。</small
+                ></label
+              ><label class="field full-width"
+                ><span>详细地址 *</span
+                ><textarea
+                  v-model="model.detail_address"
+                  required
+                  maxlength="500"
+                  rows="3"
+                  :disabled="saving"
+                /></label
+              ><label class="field"
+                ><span>邮政编码</span
+                ><input
+                  v-model="model.zipcode"
+                  maxlength="20"
+                  :disabled="saving" /></label
+              ><label class="field"
+                ><span>默认地址</span
+                ><select v-model="model.is_default" :disabled="saving">
+                  <option :value="0">否</option>
+                  <option :value="1">是</option>
+                </select></label
+              ></template
+            >
+            <template v-else
+              ><label class="field"
+                ><span>采购数量 *</span
+                ><input
+                  v-model.number="model.quantity"
+                  type="number"
+                  min="1"
+                  max="999999"
+                  step="1"
+                  required
+                  :disabled="saving" /></label
+              ><label class="field"
+                ><span>采购周期数 *</span
+                ><input
+                  v-model.number="model.period_count"
+                  type="number"
+                  min="1"
+                  max="999"
+                  step="1"
+                  required
+                  :disabled="saving || product?.billing_mode === 'after_pay'"
+                /><small v-if="product?.billing_mode === 'after_pay'"
+                  >后付费自然月套餐固定为1。</small
+                ></label
+              ><template v-if="product"
+                ><label class="field"
+                  ><span>卡片材质 *</span
+                  ><select v-model="model.card_material" :disabled="saving">
+                    <option
+                      v-for="(_, material) in product.materials"
+                      :key="material"
+                      :value="material"
+                    >
+                      {{ material }}
+                    </option>
+                  </select></label
+                ><label class="field"
+                  ><span>卡片尺寸 *</span
+                  ><select v-model="model.card_size" :disabled="saving">
+                    <option v-for="size in sizes" :key="size">{{ size }}</option>
+                  </select></label
+                ><label class="field"
+                  ><span>共享类型 *</span
+                  ><select
+                    v-model="model.sharing_type"
+                    :disabled="saving || product.sharing_type === 'shared'"
+                  >
+                    <option value="non_shared">独立卡片</option>
+                    <option value="shared">流量共享</option>
+                  </select></label
+                ><label v-if="model.sharing_type === 'shared'" class="field"
+                  ><span>客户流量池编号 *</span
+                  ><input
+                    v-model="model.agent_pool_id"
+                    type="number"
+                    min="1"
+                    step="1"
+                    required
+                    :disabled="saving" /></label
+                ><label class="field full-width"
+                  ><span>备注</span
+                  ><textarea
+                    v-model="model.remark"
+                    maxlength="200"
+                    rows="3"
+                    :disabled="saving"
+                  /></label></template
+            ></template>
+          </div>
+          <div v-if="formError" class="alert error" role="alert">
+            {{ formError }}
+          </div>
+        </form>
+      </template>
     </Modal>
     <DeleteConfirmation
       :open="!!deleting"
@@ -791,69 +810,79 @@ onMounted(() => {
       :title="pending ? '核对上次下单' : '确认采购订单'"
       :busy="saving"
       @close="checkoutOpen = false"
-      ><form @submit.prevent="submitCheckout">
-        <p>
-          {{
-            pending
-              ? "将核对上次请求的结果，已成功的订单不会重复创建。"
-              : "提交后生成待审核订单，请确认配送信息。"
-          }}
-        </p>
-        <div class="form-grid single">
-          <label class="field"
-            ><span>配送方式 *</span
-            ><select
-              v-model="checkout.delivery_method"
-              :disabled="saving || !!pending"
-            >
-              <option>商家邮寄</option>
-              <option>自提</option>
-            </select></label
-          ><label v-if="checkout.delivery_method === '商家邮寄'" class="field"
-            ><span>收货地址 *</span
-            ><select
-              v-model="checkout.delivery_address_id"
-              required
-              :disabled="saving || !!pending"
-            >
-              <option :value="null" disabled>请选择收货地址</option>
-              <option v-for="a in addresses" :key="a.id" :value="a.id">
-                {{ a.receiver_name }} · {{ a.region }} {{ a.detail_address }}
-              </option></select
-            ><RouterLink
-              v-if="!addresses.length && !pending"
-              to="/client/addresses"
-              >先添加收货地址</RouterLink
-            ></label
-          ><label class="field"
-            ><span>订单备注</span
-            ><textarea
-              v-model="checkout.remark"
-              maxlength="500"
-              rows="3"
-              :disabled="saving || !!pending"
-            />
-          </label>
-        </div>
-        <p class="field-help">
-          订单提交后可填写线下付款信息，由管理端核实确认。
-        </p>
-        <div v-if="formError" class="alert error" role="alert">
-          {{ formError }}
-        </div>
+    >
+      <template #actions="{ formId }">
         <div class="form-actions">
           <button
             type="button"
             class="button"
             :disabled="saving"
             @click="checkoutOpen = false"
+            :form="`${formId}-1`"
           >
             稍后处理</button
-          ><button class="button primary" :disabled="saving">
+          ><button
+            class="button primary"
+            :disabled="saving"
+            :form="`${formId}-1`"
+          >
             {{ saving ? "正在处理…" : pending ? "核对上次下单" : "提交订单" }}
           </button>
         </div>
-      </form></Modal
-    >
+      </template>
+      <template #default="{ formId }"
+        ><form @submit.prevent="submitCheckout" :id="`${formId}-1`">
+          <p>
+            {{
+              pending
+                ? "将核对上次请求的结果，已成功的订单不会重复创建。"
+                : "提交后生成待审核订单，请确认配送信息。"
+            }}
+          </p>
+          <div class="form-grid single">
+            <label class="field"
+              ><span>配送方式 *</span
+              ><select
+                v-model="checkout.delivery_method"
+                :disabled="saving || !!pending"
+              >
+                <option>商家邮寄</option>
+                <option>自提</option>
+              </select></label
+            ><label v-if="checkout.delivery_method === '商家邮寄'" class="field"
+              ><span>收货地址 *</span
+              ><select
+                v-model="checkout.delivery_address_id"
+                required
+                :disabled="saving || !!pending"
+              >
+                <option :value="null" disabled>请选择收货地址</option>
+                <option v-for="a in addresses" :key="a.id" :value="a.id">
+                  {{ a.receiver_name }} · {{ a.region }} {{ a.detail_address }}
+                </option></select
+              ><RouterLink
+                v-if="!addresses.length && !pending"
+                to="/client/addresses"
+                >先添加收货地址</RouterLink
+              ></label
+            ><label class="field"
+              ><span>订单备注</span
+              ><textarea
+                v-model="checkout.remark"
+                maxlength="500"
+                rows="3"
+                :disabled="saving || !!pending"
+              />
+            </label>
+          </div>
+          <p class="field-help">
+            订单提交后可填写线下付款信息，由管理端核实确认。
+          </p>
+          <div v-if="formError" class="alert error" role="alert">
+            {{ formError }}
+          </div>
+        </form>
+      </template>
+    </Modal>
   </section>
 </template>

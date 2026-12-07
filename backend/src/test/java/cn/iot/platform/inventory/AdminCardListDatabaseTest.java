@@ -273,9 +273,24 @@ class AdminCardListDatabaseTest {
         assertEquals("运营商产品" + marker, row.get("g2_package"));
         assertEquals("客户套餐" + marker, row.get("g3_package"));
         assertEquals("停机", row.get("g2_status"));
-        assertEquals("待激活", row.get("g3_status"));
+        assertEquals("停机", row.get("g3_status"));
         assertEquals("未核查", row.get("g2_frozen"));
-        assertEquals("客户断网", row.get("g3_online"));
+        assertEquals("停机", row.get("g3_online"));
+        assertNull(row.get("g2_comm_status"));
+        assertEquals(2560, ((Number) row.get("monthly_capacity_mb")).intValue());
+        assertEquals("本月已用流量", AdminCardList.COLUMNS.stream().filter(c -> c.key().equals("g3_flow")).findFirst().orElseThrow().title());
+        for (var entry : Map.of("可测试", "正常", "已激活", "正常", "手动断网", "停机", "到期断网", "停机", "停机保号", "停机").entrySet()) {
+          db.update("UPDATE agent_sim_cards SET network_status=:status WHERE iccid=:iccid", Map.of("status", entry.getKey(), "iccid", iccid));
+          assertEquals(entry.getValue(), service.detail(actor, card).get("g3_online"));
+          var pageResult = (Map<String,Object>) service.list(actor, 1, 20, Map.of("keyword", iccid));
+          assertEquals(entry.getValue(), ((List<Map<String,Object>>) pageResult.get("items")).getFirst().get("g3_online"));
+        }
+        db.update("UPDATE cards SET communication_status='关闭' WHERE id=:id", Map.of("id", card));
+        db.update("UPDATE agent_sim_cards SET network_status='可测试' WHERE iccid=:iccid", Map.of("iccid", iccid));
+        assertEquals("停机", service.detail(actor, card).get("g3_online"));
+        assertEquals("停机", service.detail(actor, card).get("g2_comm_status"));
+        db.update("UPDATE cards SET communication_status='' WHERE id=:id", Map.of("id", card));
+        db.update("UPDATE agent_sim_cards SET network_status='手动断网' WHERE iccid=:iccid", Map.of("iccid", iccid));
         assertEquals("管理单位" + marker, row.get("group_unit_name"));
         assertEquals("2026-10-29", row.get("g3_open"));
         assertEquals(3, ((Number) row.get("g3_test")).intValue());
@@ -291,7 +306,7 @@ class AdminCardListDatabaseTest {
                     "supplier_id",
                     Long.toString(supplier),
                     "status",
-                    "pending",
+                    "paused",
                     "carrier_status",
                     "停机",
                     "pretty_number",
@@ -328,7 +343,7 @@ class AdminCardListDatabaseTest {
         assertEquals(LocalDateTime.of(2026, 11, 2, 0, 0), row.get("g3_activate"));
         assertEquals(LocalDateTime.of(2029, 1, 1, 0, 0), row.get("g3_expire"));
         assertEquals(LocalDateTime.of(2026, 2, 3, 0, 0), row.get("g2_activate"));
-        assertEquals("已激活", row.get("g3_status"));
+        assertEquals("停机", row.get("g3_status"));
         imports.apply(
             actor, "open_date", List.of(Map.of("identifier", iccid, "value", "2026-01-01")), true);
         assertEquals(
@@ -344,7 +359,30 @@ class AdminCardListDatabaseTest {
                 .getBody();
         try (var book = new XSSFWorkbook(new java.io.ByteArrayInputStream(bytes))) {
           assertEquals(iccid, book.getSheetAt(0).getRow(1).getCell(0).getStringCellValue());
-          assertEquals("客户卡激活时间", book.getSheetAt(0).getRow(0).getCell(1).getStringCellValue());
+          var sheet = book.getSheetAt(0);
+          assertEquals(AdminCardList.COLUMNS.size(), sheet.getRow(0).getLastCellNum());
+          int activation = java.util.stream.IntStream.range(0, AdminCardList.COLUMNS.size()).filter(i -> AdminCardList.COLUMNS.get(i).key().equals("g3_activate")).findFirst().orElseThrow();
+          assertEquals("客户卡激活时间", sheet.getRow(0).getCell(activation).getStringCellValue());
+          assertEquals("2026-11-02 00:00:00", sheet.getRow(1).getCell(activation).getStringCellValue());
+        }
+        var auth = SecurityContextHolder.getContext();
+        var adminAuthentication = auth.getAuthentication();
+        var client = new Actor(agent, "client", "test", "test", "CLIENT", Map.of());
+        auth.setAuthentication(new UsernamePasswordAuthenticationToken(client, null, List.of()));
+        try {
+          var clientCards = new CardController(db);
+          var clientActivation = new ClientActivationController(db, new Audit(db), new CardCustomerDates(db, service));
+          var detail = (Map<String, Object>) ((Map<?, ?>) clientCards.detail(card)).get("data");
+          assertEquals("停机", detail.get("status"));
+          assertEquals(1, ((Number) ((Map<?, ?>) clientCards.list(1, 20, iccid, "paused", null)).get("total")).intValue());
+          assertThrows(Api.Failure.class, () -> clientActivation.create(card));
+          db.update("UPDATE cards SET carrier_card_status=' testable ',customer_activate_time_manual=0 WHERE id=:id", Map.of("id", card));
+          assertEquals("可测试", ((Map<?, ?>) ((Map<?, ?>) clientCards.detail(card)).get("data")).get("status"));
+          assertEquals("可测试", service.detail(actor, card).get("g3_status"));
+          clientActivation.create(card);
+          assertThrows(Api.Failure.class, () -> clientActivation.create(card));
+        } finally {
+          auth.setAuthentication(adminAuthentication);
         }
         var denied = new Actor(2, "admin", "test", "test", "ADMIN", Map.of());
         assertThrows(Api.Failure.class, () -> service.list(denied, 1, 20, Map.of()));

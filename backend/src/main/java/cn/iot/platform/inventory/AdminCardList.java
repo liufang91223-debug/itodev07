@@ -34,7 +34,7 @@ public class AdminCardList {
               "g2",
               "text",
               "库存关联 carrier_products.name → cards.package_name"),
-          col("g2_status", "运营商SIM卡状态", "g2", "text", "cards.carrier_card_status → 客户状态中文"),
+          col("g2_status", "运营商SIM卡状态", "g2", "text", "运营商卡状态优先，缺失时使用卡片状态"),
           col(
               "g2_status_changed_at",
               "运营商状态变更时间",
@@ -84,7 +84,7 @@ public class AdminCardList {
               "text",
               "agent_sim_cards.base_product_id → base_products.name；兼容 cards.base_product_id /"
                   + " package_name"),
-          col("g3_status", "客户SIM卡状态", "g3", "text", "cards.status 中文映射"),
+          col("g3_status", "客户SIM卡状态", "g3", "text", "与运营商SIM卡状态使用同一取值"),
           col(
               "g3_open",
               "客户开卡时间",
@@ -116,7 +116,7 @@ public class AdminCardList {
               "客户 base_products.package_capacity + capacity_unit"),
           col(
               "g3_flow",
-              "客户已用数据",
+              "本月已用流量",
               "g3",
               "traffic",
               "cards.customer_flow_used → cards.flow_used（MB，保留真实零值）"),
@@ -140,16 +140,16 @@ public class AdminCardList {
           Map.entry("testable", "可测试"),
           Map.entry("pre_cancelled", "预销户"),
           Map.entry("suspend_keep", "停机保号"));
-  static final String STATUS_SQL =
-      "CASE c.status "
+  private static final String SIM_STATUS_SOURCE =
+      "COALESCE(NULLIF(TRIM(c.carrier_card_status),''),NULLIF(TRIM(c.status),''))";
+  static final String SIM_STATUS =
+      "CASE LOWER(" + SIM_STATUS_SOURCE + ") "
           + String.join(
               " ",
               STATUSES.entrySet().stream()
                   .map(e -> "WHEN '" + e.getKey() + "' THEN '" + e.getValue() + "'")
                   .toList())
-          + " ELSE c.status END";
-  static final String CARRIER_STATUS =
-      "COALESCE(NULLIF(c.carrier_card_status,'')," + STATUS_SQL + ")";
+          + " ELSE " + SIM_STATUS_SOURCE + " END";
   static final String FROM =
       "FROM cards c LEFT JOIN agents a ON a.id=c.agent_id LEFT JOIN agents h ON"
           + " h.id=COALESCE(c.current_holder_agent_id,c.agent_id) LEFT JOIN operator_configs op ON"
@@ -160,11 +160,11 @@ public class AdminCardList {
           + " agent_sim_cards sc ON sc.iccid=c.iccid LEFT JOIN base_products bp ON"
           + " bp.id=COALESCE(sc.base_product_id,c.base_product_id) LEFT JOIN agent_traffic_pools"
           + " pool ON pool.id=c.agent_pool_id LEFT JOIN group_unit_mappings gu ON"
-          + " gu.group_name=c.group_name WHERE c.deleted_at IS NULL";
+          + " gu.group_name=c.group_name" + CardUsageSql.PURCHASE_JOIN + " WHERE c.deleted_at IS NULL";
   static final String SELECT =
       "c.id,c.iccid,c.msisdn,c.imsi,c.status,c.agent_id,c.current_holder_agent_id,COALESCE(op.name,ca.carrier_type)"
           + " operator,c.pretty_number,COALESCE(cp.name,c.package_name) g2_package,"
-          + CARRIER_STATUS
+          + SIM_STATUS
           + " g2_status,c.carrier_status_changed_at"
           + " g2_status_changed_at,COALESCE(c.open_date,b.open_card_date)"
           + " open_card_date,c.activate_time"
@@ -174,14 +174,14 @@ public class AdminCardList {
           + " g2_comm_status,c.disconnect_manual_state,c.disconnect_fail_count,c.disconnect_fail_code,c.disconnect_fail_msg,c.reconnect_manual_state,c.reconnect_fail_count,c.reconnect_fail_code,c.reconnect_fail_msg,c.flow_used"
           + " g2_flow,a.name customer_name,h.name"
           + " current_holder_name,COALESCE(bp.name,c.package_name) g3_package,"
-          + STATUS_SQL
+          + SIM_STATUS
           + " g3_status,c.customer_open_card_date g3_open,sc.allocated_at,c.customer_activate_time"
           + " g3_activate,sc.network_status"
           + " g3_online,COALESCE(NULLIF(c.sharing_type,''),bp.sharing_type)"
           + " g3_sharing,pool.pool_name g3_pool,bp.package_capacity"
           + " customer_package_capacity,bp.capacity_unit"
           + " customer_capacity_unit,COALESCE(c.customer_flow_used,c.flow_used)"
-          + " g3_flow,c.expire_time g3_expire,i.carrier_account_id,ca.name"
+          + " g3_flow," + CardUsageSql.total("bp") + " monthly_capacity_mb,c.expire_time g3_expire,i.carrier_account_id,ca.name"
           + " carrier_account_name,ca.api_enabled,ca.status"
           + " account_status,ca.carrier_type,ca.account_type,ca.api_adapter,b.batch_no,i.inbound_time";
   private final Db db;
@@ -203,7 +203,7 @@ public class AdminCardList {
 
   public Map<String, Object> detail(Actor actor, long id) {
     actor.require("cards", "view");
-    var row = db.one("SELECT " + SELECT + " " + FROM + " AND c.id=:id", Map.of("id", id));
+    var row = db.one("SELECT " + SELECT + " " + FROM + " AND c.id=:id", Map.of("id", id, "topupMonth", currentMonth()));
     enrich(List.of(row));
     return row;
   }
@@ -259,12 +259,13 @@ public class AdminCardList {
     actor.require("cards", "view");
     var args = new HashMap<String, Object>();
     String from = filtered(filters, args);
-    if (db.count("SELECT COUNT(*) " + from, args) > limit)
+    if (limit > 0 && db.count("SELECT COUNT(*) " + from, args) > limit)
       throw Api.bad("当前范围超过" + limit + "张，请增加筛选条件后重试");
     return db.rows("SELECT " + SELECT + " " + from + " ORDER BY c.id DESC", args);
   }
 
   static String filtered(Map<String, String> f, Map<String, Object> args) {
+    args.put("topupMonth", currentMonth());
     StringBuilder sql = new StringBuilder(FROM);
     String keyword = value(f, "keyword");
     if (!keyword.isEmpty()) {
@@ -296,12 +297,9 @@ public class AdminCardList {
         sql.append(" AND " + e.getValue() + "=:" + e.getKey());
       }
     String status = value(f, "status");
-    if (!status.isEmpty()) {
-      args.put("status", status);
-      args.put("status_cn", STATUSES.getOrDefault(status, status));
-      sql.append(" AND c.status IN (:status,:status_cn)");
-    }
-    equal(sql, args, CARRIER_STATUS, "carrier_status", value(f, "carrier_status"));
+    equal(sql, args, SIM_STATUS, "status", STATUSES.getOrDefault(status, status));
+    String carrierStatus = value(f, "carrier_status");
+    equal(sql, args, SIM_STATUS, "carrier_status", STATUSES.getOrDefault(carrierStatus, carrierStatus));
     for (String key : List.of("disconnect_state", "reconnect_state")) {
       String v = value(f, key);
       if (!v.isEmpty() && !Set.of("pending", "confirmed", "rejected").contains(v))
@@ -353,6 +351,10 @@ public class AdminCardList {
     }
   }
 
+  private static String currentMonth() {
+    return YearMonth.now(ZoneId.of("Asia/Shanghai")).toString();
+  }
+
   private static String value(Map<String, String> f, String key) {
     String s = Objects.toString(f.get(key), "").trim();
     if (s.length() > 100) throw Api.bad("筛选条件过长");
@@ -381,6 +383,9 @@ public class AdminCardList {
         configurations(rows.stream().map(r -> r.get("iccid")).filter(Objects::nonNull).toList());
     for (var r : rows) {
       var cfg = configs.getOrDefault(r.get("iccid"), Map.of());
+      Object communication = r.get("g2_comm_status");
+      r.put("g3_online", CardNetworkStatus.resolve(r.get("g3_online"), communication, r.get("g2_status")));
+      r.put("g2_comm_status", CardNetworkStatus.normalize(communication));
       r.put(
           "g2_frozen",
           switch (Objects.toString(r.get("carrier_frozen_status"), "")) {

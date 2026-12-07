@@ -3,10 +3,14 @@ import { createPinia } from "pinia";
 import App from "./App.vue";
 import { router } from "./router";
 import { useSession } from "./stores/session";
+import { migrateSavedLogins } from "./stores/saved-login";
+import ColumnTable from "./components/ColumnTable";
 import "./style.css";
+migrateSavedLogins();
 const app = createApp(App);
 app.use(createPinia());
 app.use(router);
+app.component("ColumnTable", ColumnTable);
 app.mount("#app");
 window.addEventListener("session-expired", () => {
   const session = useSession();

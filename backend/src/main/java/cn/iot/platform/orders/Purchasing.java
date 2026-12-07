@@ -58,7 +58,7 @@ public class Purchasing {
   private Map<String, Object> lockClient(Actor actor) {
     actor.requireClient();
     return db.one(
-        "SELECT id,agent_level,postpaid_permission FROM agents WHERE id=:id AND status=1 AND"
+        "SELECT id,agent_level,postpaid_permission,manager_id FROM agents WHERE id=:id AND status=1 AND"
             + " deleted_at IS NULL FOR UPDATE",
         Map.of("id", actor.id()));
   }
@@ -516,6 +516,7 @@ public class Purchasing {
     String orderNo = db.nextBusinessNumber("XS");
     order.put("order_no", orderNo);
     order.put("agent_id", actor.id());
+    order.put("sales_person_id", client.get("manager_id"));
     order.put("status", "待审核");
     order.put("delivery_method", delivery);
     order.put("auto_deduct", auto);

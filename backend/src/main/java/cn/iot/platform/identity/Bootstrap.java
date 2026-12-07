@@ -34,6 +34,7 @@ public class Bootstrap implements ApplicationRunner {
     if (!enabled) return;
     if (account.isBlank() || account.length() > 100)
       throw new IllegalStateException("Invalid BOOTSTRAP_ACCOUNT");
+    cn.iot.platform.config.SecretPolicy.require("BOOTSTRAP_PASSWORD", password, 12);
     passwords.validate(password);
     // Serialize first-start initialization across replicas, without overwriting any existing
     // account.

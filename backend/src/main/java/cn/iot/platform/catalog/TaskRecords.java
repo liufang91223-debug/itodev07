@@ -100,18 +100,25 @@ public class TaskRecords {
     for (int page = 1; ; page++) {
       var data = detail(actor, source, id, page, 100, failedOnly);
       long total = ((Number) data.get("total")).longValue();
-      if (total > 100000) throw Api.bad("明细超过10万条，请缩小范围");
       var chunk = (List<Map<String, Object>>) data.get("items");
       rows.addAll(chunk);
-      if (rows.size() >= total) break;
+      if (chunk.isEmpty() || rows.size() >= total) break;
     }
     if (rows.isEmpty()) throw Api.bad("没有符合条件的明细，请在任务详情查看已保存的处理结果");
     var keys = new ArrayList<>(rows.getFirst().keySet());
     var out = new StringBuilder("\uFEFF");
-    out.append(String.join(",", keys)).append("\r\n");
+    var labels = Map.ofEntries(
+        Map.entry("id", "编号"), Map.entry("iccid", "ICCID"), Map.entry("status", "状态"),
+        Map.entry("fail_reason", "失败原因"), Map.entry("retry_count", "重跑/尝试次数"),
+        Map.entry("created_at", "创建时间"), Map.entry("updated_at", "更新时间"),
+        Map.entry("step_name", "步骤"), Map.entry("step_no", "步骤编号"),
+        Map.entry("result_message", "处理说明"), Map.entry("progress", "进度"),
+        Map.entry("total", "总数"), Map.entry("completed_count", "完成数"), Map.entry("fail_count", "失败数"),
+        Map.entry("started_at", "开始时间"), Map.entry("finished_at", "完成时间"));
+    out.append(String.join(",", keys.stream().map(k -> ResourceController.csv(labels.getOrDefault(k, k))).toList())).append("\r\n");
     for (var row : rows)
       out.append(
-              String.join(",", keys.stream().map(k -> ResourceController.csv(row.get(k))).toList()))
+              String.join(",", keys.stream().map(k -> k.equals("iccid") && Objects.toString(row.get(k), "").matches("[0-9]+") ? "\"\t" + row.get(k) + "\"" : ResourceController.csv(row.get(k))).toList()))
           .append("\r\n");
     return out.toString();
   }

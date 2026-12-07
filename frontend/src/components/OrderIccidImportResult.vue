@@ -34,7 +34,7 @@ function downloadErrors(file: Row) {
       {{ report.failed_count }} 行。
     </p>
     <div v-if="report.errors?.length" class="list-table table-wrap">
-      <table>
+      <ColumnTable list-key="OrderIccidImportResult-1">
         <thead>
           <tr>
             <th>原始行号</th>
@@ -49,7 +49,7 @@ function downloadErrors(file: Row) {
             <td>{{ row.reason }}</td>
           </tr>
         </tbody>
-      </table>
+      </ColumnTable>
     </div>
     <p v-if="report.failed_count > 20" class="field-help">
       页面展示前20条失败记录，完整失败行和原因请下载文件查看。
@@ -57,7 +57,7 @@ function downloadErrors(file: Row) {
     <details v-if="report.matched?.length">
       <summary>查看通过的卡号（最多展示20行）</summary>
       <div class="list-table table-wrap">
-        <table>
+        <ColumnTable list-key="OrderIccidImportResult-2">
           <thead>
             <tr>
               <th>原始行号</th>
@@ -70,7 +70,7 @@ function downloadErrors(file: Row) {
               <td>{{ row.iccid }}</td>
             </tr>
           </tbody>
-        </table>
+        </ColumnTable>
       </div>
     </details>
   </section>

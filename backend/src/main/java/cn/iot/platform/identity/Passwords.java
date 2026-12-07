@@ -29,7 +29,11 @@ public class Passwords {
         || hash == null
         || hash.isEmpty()
         || value.getBytes(StandardCharsets.UTF_8).length > 1024) return false;
-    if (modern(hash)) return bcrypt.matches(value, hash);
+    if (modern(hash)) {
+      if (value.getBytes(StandardCharsets.UTF_8).length > 72) return false;
+      try { return bcrypt.matches(value, hash); }
+      catch (IllegalArgumentException e) { return false; }
+    }
     try {
       if (hash.matches("^[0-9a-fA-F]{16}\\$[0-9a-fA-F]{64}$")) {
         var parts = hash.split("\\$", 2);

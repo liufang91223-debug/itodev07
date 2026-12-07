@@ -349,9 +349,37 @@ function provinceChanged(row: Row) {
         :busy="busy"
       />
     </section>
-    <Modal :open="!!contactDetail" title="联系人详情" @close="contactDetail = null">
-      <dl v-if="contactDetail" class="detail-grid"><div><dt>姓名</dt><dd>{{ contactDetail.name || '未填写姓名' }}</dd></div><div><dt>电话</dt><dd>{{ contactDetail.phone || '—' }}</dd></div></dl>
-      <div class="form-actions"><button class="button danger" :disabled="busy" @click="deletingContact = contactDetail">删除</button><button class="button" @click="contactDetail = null">关闭</button></div>
+    <Modal
+      :open="!!contactDetail"
+      title="联系人详情"
+      @close="contactDetail = null"
+    >
+      <template #actions>
+        <div class="form-actions">
+          <button
+            type="button"
+            class="button danger"
+            :disabled="busy"
+            @click="deletingContact = contactDetail"
+          >
+            删除</button
+          ><button type="button" class="button" @click="contactDetail = null">
+            关闭
+          </button>
+        </div>
+      </template>
+      <template #default>
+        <dl v-if="contactDetail" class="detail-grid">
+          <div>
+            <dt>姓名</dt>
+            <dd>{{ contactDetail.name || "未填写姓名" }}</dd>
+          </div>
+          <div>
+            <dt>电话</dt>
+            <dd>{{ contactDetail.phone || "—" }}</dd>
+          </div>
+        </dl>
+      </template>
     </Modal>
     <DeleteConfirmation
       :open="!!deletingContact"

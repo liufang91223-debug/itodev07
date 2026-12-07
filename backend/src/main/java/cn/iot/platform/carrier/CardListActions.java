@@ -321,7 +321,7 @@ public class CardListActions implements AutoCloseable {
             set =
                 "keep_number_prev_status=status,status_before_change=status,status='suspend_keep',status_changed_at=NOW(6),keep_number_start_at=NOW(6),keep_number_end_at=NULL,keep_number_method=:method,disconnect_reason='keep_number',last_platform_disconnect_reason='keep_number',";
             status = "停机保号";
-            network = "停机保号";
+            network = "停机";
           } else if (action.equals("unkeep")) {
             set =
                 "status_before_change=status,status=COALESCE(NULLIF(keep_number_prev_status,''),'active'),status_changed_at=NOW(6),keep_number_end_at=NOW(6),keep_number_prev_status=NULL,disconnect_reason='',last_platform_disconnect_reason=NULL,";
@@ -339,7 +339,7 @@ public class CardListActions implements AutoCloseable {
                     + "',last_platform_disconnect_reason="
                     + (stop ? "'manual_stop'" : "NULL")
                     + ",";
-            network = stop ? "手动断网" : "正常";
+            network = stop ? "停机" : "正常";
           }
           // A vendor command acknowledgement is not a lifecycle reading. SIM state is updated by
           // refresh.
@@ -434,7 +434,7 @@ public class CardListActions implements AutoCloseable {
       if (disconnect && choice.equals("confirm"))
         db.update(
             "UPDATE agent_sim_cards sc JOIN cards c ON c.iccid=sc.iccid SET"
-                + " sc.network_status='到期断网',sc.updated_at=NOW(6) WHERE c.id=:id",
+                + " sc.network_status='停机',sc.updated_at=NOW(6) WHERE c.id=:id",
             p);
     }
     if (action.equals("customer_activate")) dates.recalculate(List.of(card), false);

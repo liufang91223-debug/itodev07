@@ -55,6 +55,9 @@ public class CarrierAccountService {
   private final Audit audit;
   private final CmccClient client;
   private final ExternalApiCategories categories;
+  private SupplierEndpointPolicy endpointPolicy = new SupplierEndpointPolicy(SupplierEndpointPolicy.DEFAULT_ORIGINS);
+  @org.springframework.beans.factory.annotation.Autowired
+  public void endpointPolicy(SupplierEndpointPolicy policy) { this.endpointPolicy = policy; }
 
   public CarrierAccountService(Db db, Audit audit, CmccClient client) {
     this(db, audit, client, new ExternalApiCategories(db, audit));
@@ -183,7 +186,7 @@ public class CarrierAccountService {
         String adapter = Objects.toString(merged.get("api_adapter"), "");
         if (!LegacySupplierClient.ADAPTERS.contains(adapter))
           throw Api.bad("请选择已接入的第三方协议；SY666旧代码没有可迁移的查询实现");
-        LegacySupplierClient.base(merged);
+        endpointPolicy.check(LegacySupplierClient.base(merged));
         if (!method.equals("ak_sk")) throw Api.bad("第三方协议使用 Access Key / Secret Key 字段配置账号和密钥");
         if (adapter.equals("HUAWEI_CT")
             && Objects.toString(merged.get("api_password"), "").length() != 9)

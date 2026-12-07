@@ -81,4 +81,4 @@
 
 后端完整测试运行 171 项，其中 101 项执行通过、70 项因环境开关跳过、失败 0；执行项包括本次真实 MySQL 隔离库任务、重试、部分失败读数保留、协议切换与定时派发。前端构建通过，流量池相关 9 项 Playwright 测试通过。数据库隔离测试的上游为模拟 HTTP 服务；真实运营商结果另按上述任务记录。
 
-线上现存源码已补入 `/Users/liuf/YSERP/ITOCODE-reference-20261130`：65 个源码/配置变更、162 个新增；覆盖前备份、文件哈希及管理端源码/构建不对应的限制见 `/Users/liuf/YSERP/ITOCODE-production-reference-20261204/code-sync-report.md`。生产服务未改动。
+线上现存源码已补入 `../../ITOCODE-reference-20261130`（相对项目根目录）：65 个源码/配置变更、162 个新增；覆盖前备份、文件哈希及管理端源码/构建不对应的限制见 `../../ITOCODE-production-reference-20261204/code-sync-report.md`。生产服务未改动。

@@ -6,3 +6,11 @@
 **/playwright-report
 .git
 *.log
+**/test-artifacts
+**/coverage
+**/__pycache__
+**/*.sql.gz
+**/*.dump
+**/*.pem
+**/*.key
+.DS_Store

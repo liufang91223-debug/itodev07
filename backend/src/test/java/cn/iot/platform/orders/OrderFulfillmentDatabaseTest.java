@@ -301,6 +301,27 @@ class OrderFulfillmentDatabaseTest {
   }
 
   @Test
+  @SuppressWarnings("unchecked")
+  void newAllocationsStoreOnlyNormalOrStoppedNetworkingValues() {
+    long id = order(3);
+    var inventories = List.of(stock(), stock(), stock());
+    var carrierStatuses = List.of("可测试", "已激活", "停机");
+    for (int i = 0; i < inventories.size(); i++)
+      db.update("UPDATE cards c JOIN sim_card_inventories i ON i.card_id=c.id SET c.carrier_card_status=:status WHERE i.id=:id",
+          Map.of("status", carrierStatuses.get(i), "id", inventories.get(i)));
+    service.confirmFunds(admin, id);
+    var projects = (List<Map<String,Object>>) data(service.initialize(admin, id)).get("projects");
+    var project = projects.getFirst();
+    var sub = ((List<Map<String,Object>>) project.get("sub_projects")).getFirst();
+    String projectNo = project.get("project_no").toString(), subNo = sub.get("sub_no").toString();
+    service.approve(admin, id, projectNo, subNo, config(), true);
+    service.allocate(admin, id, projectNo, subNo, delivery(inventories, UUID.randomUUID().toString()));
+    for (int i = 0; i < inventories.size(); i++)
+      assertEquals(i == 2 ? "停机" : "正常", db.one("SELECT network_status FROM agent_sim_cards WHERE sim_inventory_id=:id",
+          Map.of("id", inventories.get(i))).get("network_status"));
+  }
+
+  @Test
   void completeFlowPartialDeliveryRetryLogisticsAndExactFinalSettlement() {
     long id = order(2), a = stock(), b = stock();
     amount(saved(id), "total_amount", "24");

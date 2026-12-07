@@ -22,6 +22,7 @@ class LegacySupplierProtocolsTest {
     server.createContext("/",ex->{seen.set(new Seen(ex.getRequestURI().getPath(),ex.getRequestMethod(),ex.getRequestHeaders().getFirst("Content-Type"),new String(ex.getRequestBody().readAllBytes(),StandardCharsets.UTF_8),ex.getRequestURI().getRawQuery(),ex.getRequestHeaders().getFirst("SOAPAction")));byte[] b=response.get().getBytes(StandardCharsets.UTF_8);ex.sendResponseHeaders(200,b.length);ex.getResponseBody().write(b);ex.close();});server.start();
     var db=mock(Db.class);when(db.rows(contains("supplier_api_tokens"),anyMap())).thenReturn(List.of(Map.of("token_value","fixture-token")));
     var client=new LegacySupplierClient(json,db,mock(JdbcCarrierCallLogs.class));String base="http://127.0.0.1:"+server.getAddress().getPort();
+    client.endpointPolicy(new SupplierEndpointPolicy(base));
     var account=new CmccClient.Account(42,"ak_sk","","","fixture-key","fixture-secret",0,1);
     try{
       for(String adapter:new TreeSet<>(LegacySupplierClient.ADAPTERS)){

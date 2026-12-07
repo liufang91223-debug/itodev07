@@ -3,6 +3,9 @@ import { ref } from "vue";
 import DataPage from "./DataPage.vue";
 import ClientCardDetail from "./ClientCardDetail.vue";
 import StatusBadge from "../components/StatusBadge.vue";
+import HolderBadge from "../components/HolderBadge.vue";
+import UsageProgress from "../components/UsageProgress.vue";
+import { cardTotalMb } from "../trafficUsage";
 import { isStatusField } from "../status";
 import Modal from "../components/Modal.vue";
 import { request, type Row } from "../api/http";
@@ -138,16 +141,23 @@ async function submitTransfer(deep = false) {
         @click="detailId = Number(row.id)"
       >
         {{ value }}</button
-      ><StatusBadge
+      ><HolderBadge
+        v-else-if="column.key === 'current_holder_name'"
+        :value="row[column.key]"
+      /><UsageProgress
+        v-else-if="column.key === 'customer_used_mb'"
+        :used="row.customer_used_mb"
+        :total="cardTotalMb(row)"
+        :label="value"
+      /><StatusBadge
         v-else-if="column.format === 'status' || isStatusField(column.key)"
         :value="row[column.key]"
         :label="value"
+        :sim-status="column.key === 'status'"
       /><span
         v-else
         class="cell-text"
         :class="{
-          'holder-tag':
-            column.key === 'current_holder_name' && value === '当前单位',
           'pool-tag': column.key === 'customer_pool_name' && value !== '—',
         }"
         :title="value"
@@ -184,44 +194,48 @@ async function submitTransfer(deep = false) {
     title="批量修改备注"
     @close="!busy && (importing = false)"
   >
-    <p>
-      Excel首行包含ICCID（或手机号码/IMSI）和备注列；号码使用文本格式，最多5000行，空备注会清除原值。预览全部通过后才能保存。
-    </p>
-    <input
-      type="file"
-      accept=".xlsx,.xls"
-      aria-label="备注文件"
-      :disabled="busy"
-      @change="chooseFile"
-    />
-    <div v-if="error" class="alert error">{{ error }}</div>
-    <div v-if="report">
+    <template #actions>
+      <div class="modal-footer">
+        <button
+          class="button"
+          :disabled="!file || busy"
+          @click="importRemarks(false)"
+        >
+          预览校验</button
+        ><button
+          class="button primary"
+          :disabled="!report || report.errors.length > 0 || busy"
+          @click="importRemarks(true)"
+        >
+          确认保存备注
+        </button>
+      </div>
+    </template>
+    <template #default>
       <p>
-        共{{ report.total }}行，可更新{{ report.valid_count }}行，错误{{
-          report.errors.length
-        }}行。
+        Excel首行包含ICCID（或手机号码/IMSI）和备注列；号码使用文本格式，最多5000行，空备注会清除原值。预览全部通过后才能保存。
       </p>
-      <ul>
-        <li v-for="e in report.errors" :key="e.row">
-          第{{ e.row }}行 {{ e.identifier }}：{{ e.reason }}
-        </li>
-      </ul>
-    </div>
-    <div class="modal-footer">
-      <button
-        class="button"
-        :disabled="!file || busy"
-        @click="importRemarks(false)"
-      >
-        预览校验</button
-      ><button
-        class="button primary"
-        :disabled="!report || report.errors.length > 0 || busy"
-        @click="importRemarks(true)"
-      >
-        确认保存备注
-      </button>
-    </div>
+      <input
+        type="file"
+        accept=".xlsx,.xls"
+        aria-label="备注文件"
+        :disabled="busy"
+        @change="chooseFile"
+      />
+      <div v-if="error" class="alert error">{{ error }}</div>
+      <div v-if="report">
+        <p>
+          共{{ report.total }}行，可更新{{ report.valid_count }}行，错误{{
+            report.errors.length
+          }}行。
+        </p>
+        <ul>
+          <li v-for="e in report.errors" :key="e.row">
+            第{{ e.row }}行 {{ e.identifier }}：{{ e.reason }}
+          </li>
+        </ul>
+      </div>
+    </template>
   </Modal>
   <Modal
     :open="true"
@@ -229,80 +243,92 @@ async function submitTransfer(deep = false) {
     title="卡号划拨"
     @close="!busy && (transfer = false)"
   >
-    <form class="form-grid" @submit.prevent="submitTransfer(false)">
-      <label class="field"
-        >操作类型<select
-          v-model="transferType"
-          :disabled="busy"
-          @change="confirm = null"
-        >
-          <option value="transfer">划拨给下级</option>
-          <option value="revert">从下级回退</option>
-          <option value="transfer_again">转划拨</option>
-        </select></label
-      >
-      <label v-if="transferType !== 'revert'" class="field"
-        >目标单位<select
-          v-model="target"
-          :required="true"
-          :disabled="busy"
-          @change="confirm = null"
-        >
-          <option value="">请选择直属下级单位</option>
-          <option v-for="a in targets" :key="a.id" :value="String(a.id)">
-            {{ a.name }}（{{ a.id }}）
-          </option>
-        </select></label
-      >
-      <label class="field wide"
-        >卡号（ICCID / 手机号码 / IMSI）<textarea
-          v-model="numbers"
-          required
-          rows="6"
-          :disabled="busy"
-          @input="
-            confirm = null;
-            report = null;
-          "
-        />
-      </label>
-      <label class="field wide"
-        >从Excel导入卡号<input
-          type="file"
-          accept=".xlsx,.xls"
-          :disabled="busy"
-          @change="importNumbers"
-      /></label>
-      <ul v-if="report?.errors.length">
-        <li v-for="e in report.errors" :key="e.row">
-          第{{ e.row }}行：{{ e.reason }}
-        </li>
-      </ul>
-      <label class="field wide"
-        >备注<input
-          v-model="transferRemark"
-          maxlength="256"
-          :disabled="busy"
-          @input="confirm = null"
-      /></label>
-      <div v-if="error" class="alert error">{{ error }}</div>
-      <div v-if="confirm" class="alert warning">
-        {{ confirm.message
-        }}<button
+    <template #actions="{ formId }">
+      <template v-if="confirm">
+        <button
           class="button danger"
           type="button"
           :disabled="busy"
           @click="submitTransfer(true)"
+          :form="`${formId}-1`"
         >
           确认收回并继续
         </button>
-      </div>
+      </template>
       <button
         class="button primary"
         :disabled="busy || !!confirm || !!report?.errors.length"
+        :form="`${formId}-1`"
       >
         提交划拨
       </button>
-    </form>
+    </template>
+    <template #default="{ formId }">
+      <form
+        class="form-grid"
+        @submit.prevent="submitTransfer(false)"
+        :id="`${formId}-1`"
+      >
+        <label class="field"
+          >操作类型<select
+            v-model="transferType"
+            :disabled="busy"
+            @change="confirm = null"
+          >
+            <option value="transfer">划拨给下级</option>
+            <option value="revert">从下级回退</option>
+            <option value="transfer_again">转划拨</option>
+          </select></label
+        >
+        <label v-if="transferType !== 'revert'" class="field"
+          >目标单位<select
+            v-model="target"
+            :required="true"
+            :disabled="busy"
+            @change="confirm = null"
+          >
+            <option value="">请选择直属下级单位</option>
+            <option v-for="a in targets" :key="a.id" :value="String(a.id)">
+              {{ a.name }}（{{ a.id }}）
+            </option>
+          </select></label
+        >
+        <label class="field wide"
+          >卡号（ICCID / 手机号码 / IMSI）<textarea
+            v-model="numbers"
+            required
+            rows="6"
+            :disabled="busy"
+            @input="
+              confirm = null;
+              report = null;
+            "
+          />
+        </label>
+        <label class="field wide"
+          >从Excel导入卡号<input
+            type="file"
+            accept=".xlsx,.xls"
+            :disabled="busy"
+            @change="importNumbers"
+        /></label>
+        <ul v-if="report?.errors.length">
+          <li v-for="e in report.errors" :key="e.row">
+            第{{ e.row }}行：{{ e.reason }}
+          </li>
+        </ul>
+        <label class="field wide"
+          >备注<input
+            v-model="transferRemark"
+            maxlength="256"
+            :disabled="busy"
+            @input="confirm = null"
+        /></label>
+        <div v-if="error" class="alert error">{{ error }}</div>
+        <div v-if="confirm" class="alert warning">
+          {{ confirm.message }}
+        </div>
+      </form>
+    </template>
   </Modal>
 </template>

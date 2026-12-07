@@ -265,7 +265,7 @@ onMounted(load);
       <section v-if="wallet?.repayments?.length" class="panel">
         <h2>线下还款登记</h2>
         <div class="list-table table-wrap">
-          <table>
+          <ColumnTable list-key="Wallet-1">
             <thead>
               <tr>
                 <th class="field-finance">金额</th>
@@ -296,7 +296,7 @@ onMounted(load);
                 </td>
               </tr>
             </tbody>
-          </table>
+          </ColumnTable>
         </div>
       </section>
       <Modal
@@ -305,52 +305,61 @@ onMounted(load);
         :busy="saving"
         @close="editing = false"
       >
-        <form @submit.prevent="repay">
-          <p class="wallet-repay-hint">
-            登记历史信用的线下还款。未支付可先保存，已支付时减少历史欠款，不扣钱包余额。
-          </p>
-          <div v-if="pending" class="alert" role="status">
-            上次请求尚未确认。请重试以核对原请求，不会重复登记。
-          </div>
-          <div class="wallet-repay-summary">
-            <span
-              >可用余额 <b>¥{{ money(wallet?.available_balance) }}</b></span
-            ><span
-              >已用信用 <b>¥{{ money(wallet?.credit_used) }}</b></span
-            >
-          </div>
-          <label class="field"
-            >还款金额（元）<input
-              v-model="amount"
-              type="text"
-              maxlength="13"
-              inputmode="decimal"
-              required
-              :disabled="saving || !!pending || !!repaymentId"
-              placeholder="请输入本次还款金额"
-          /></label>
-          <PaymentConfirmation
-            v-model:status="paymentStatus"
-            v-model:note="paymentNote"
-            :amount="amount"
-            :disabled="saving || !!pending"
-          />
-          <div v-if="formError" class="alert error" role="alert">
-            {{ formError }}
-          </div>
+        <template #actions="{ formId }">
           <div class="form-actions">
             <button
               type="button"
               class="button secondary"
               :disabled="saving"
               @click="editing = false"
+              :form="`${formId}-1`"
             >
               取消</button
-            ><button class="button primary" :disabled="saving">
+            ><button
+              class="button primary"
+              :disabled="saving"
+              :form="`${formId}-1`"
+            >
               {{ saving ? "正在登记…" : "确认登记" }}
             </button>
           </div>
-        </form>
+        </template>
+        <template #default="{ formId }">
+          <form @submit.prevent="repay" :id="`${formId}-1`">
+            <p class="wallet-repay-hint">
+              登记历史信用的线下还款。未支付可先保存，已支付时减少历史欠款，不扣钱包余额。
+            </p>
+            <div v-if="pending" class="alert" role="status">
+              上次请求尚未确认。请重试以核对原请求，不会重复登记。
+            </div>
+            <div class="wallet-repay-summary">
+              <span
+                >可用余额 <b>¥{{ money(wallet?.available_balance) }}</b></span
+              ><span
+                >已用信用 <b>¥{{ money(wallet?.credit_used) }}</b></span
+              >
+            </div>
+            <label class="field"
+              >还款金额（元）<input
+                v-model="amount"
+                type="text"
+                maxlength="13"
+                inputmode="decimal"
+                required
+                :disabled="saving || !!pending || !!repaymentId"
+                placeholder="请输入本次还款金额"
+            /></label>
+            <PaymentConfirmation
+              v-model:status="paymentStatus"
+              v-model:note="paymentNote"
+              :amount="amount"
+              :disabled="saving || !!pending"
+            />
+            <div v-if="formError" class="alert error" role="alert">
+              {{ formError }}
+            </div>
+          </form>
+        </template>
       </Modal>
     </template>
   </section>

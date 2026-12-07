@@ -171,261 +171,269 @@ onMounted(load);
     wide
     @close="emit('close')"
   >
-    <div v-if="busy" class="empty-state">正在读取定价…</div>
-    <div v-else-if="!loaded" class="empty-state">
-      <p class="alert error" role="alert">{{ error }}</p>
-      <button class="button" @click="load">重新读取定价</button>
-    </div>
-    <form v-else @submit.prevent="save">
-      <div class="alert">
-        {{
-          agent
-            ? "没有专属套餐价格时沿用通用套餐价格；设置后采用客户专属价格与费用。"
-            : "设置套餐费、功能费、超额计费和卡板费，客户选购时由系统计算。"
-        }}
-        后付费价格周期固定为1。
+    <template #actions="{ formId }">
+      <template v-if="!(!loaded || busy)">
+        <div class="form-actions">
+          <button
+            type="button"
+            class="button"
+            :disabled="saving"
+            @click="emit('close')"
+            :form="`${formId}-1`"
+          >
+            取消</button
+          ><button
+            class="button primary"
+            :disabled="saving || !loaded || !product.id"
+            :form="`${formId}-1`"
+          >
+            {{ saving ? "正在保存…" : "保存定价" }}
+          </button>
+        </div>
+      </template>
+    </template>
+    <template #default="{ formId }">
+      <div v-if="busy" class="empty-state">正在读取定价…</div>
+      <div v-else-if="!loaded" class="empty-state">
+        <p class="alert error" role="alert">{{ error }}</p>
+        <button class="button" @click="load">重新读取定价</button>
       </div>
-      <div class="pricing-heading">
-        <h3>套餐费设置</h3>
-        <button
-          type="button"
-          class="button"
-          :disabled="saving"
-          @click="addPrice"
-        >
-          <Plus :size="16" />添加价格
-        </button>
-      </div>
-      <p v-if="!prices.length" class="muted">
-        {{
-          agent
-            ? "沿用通用套餐价格。"
-            : "暂未设置套餐费；如有历史梯阶配置则继续采用，否则无法采购。"
-        }}
-      </p>
-      <div v-for="(row, index) in prices" :key="index" class="pricing-row">
-        <div class="form-grid">
+      <form v-else @submit.prevent="save" :id="`${formId}-1`">
+        <div class="alert">
+          {{
+            agent
+              ? "没有专属套餐价格时沿用通用套餐价格；设置后采用客户专属价格与费用。"
+              : "设置套餐费、功能费、超额计费和卡板费，客户选购时由系统计算。"
+          }}
+          后付费价格周期固定为1。
+        </div>
+        <div class="pricing-heading">
+          <h3>套餐费设置</h3>
+          <button
+            type="button"
+            class="button"
+            :disabled="saving"
+            @click="addPrice"
+          >
+            <Plus :size="16" />添加价格
+          </button>
+        </div>
+        <p v-if="!prices.length" class="muted">
+          {{
+            agent
+              ? "沿用通用套餐价格。"
+              : "暂未设置套餐费；如有历史梯阶配置则继续采用，否则无法采购。"
+          }}
+        </p>
+        <div v-for="(row, index) in prices" :key="index" class="pricing-row">
+          <div class="form-grid">
+            <label class="field"
+              ><span>周期数 *</span
+              ><input
+                v-model.number="row.cycles"
+                type="number"
+                min="1"
+                max="1000"
+                step="1"
+                required
+                :disabled="saving" /></label
+            ><label class="field"
+              ><span>标准价（元 / 周期） *</span
+              ><input
+                v-model="row.distributor_price"
+                type="text"
+                inputmode="decimal"
+                maxlength="12"
+                required
+                :disabled="saving" /></label
+            ><label class="field"
+              ><span>底价（元 / 周期） *</span
+              ><input
+                v-model="row.floor_price"
+                type="text"
+                inputmode="decimal"
+                maxlength="12"
+                required
+                :disabled="saving" /></label
+            ><label class="field"
+              ><span>生效时间</span
+              ><input
+                v-model="row.effective_at"
+                type="datetime-local"
+                :disabled="saving"
+              /><small>留空时采用保存时间。</small></label
+            ><template v-if="agent"
+              ><label class="field"
+                ><span>加油包价格</span
+                ><input
+                  v-model="row.topup_price"
+                  type="text"
+                  inputmode="decimal"
+                  maxlength="12"
+                  :disabled="saving" /></label
+              ><label class="field"
+                ><span>停机保号价格</span
+                ><input
+                  v-model="row.keep_number_price"
+                  type="text"
+                  inputmode="decimal"
+                  maxlength="12"
+                  :disabled="saving" /></label
+            ></template>
+          </div>
+          <button
+            type="button"
+            class="text-button danger-text"
+            :disabled="saving"
+            @click="deletion = { kind: 'price', row }"
+          >
+            <Trash2 :size="14" />移除此价格
+          </button>
+        </div>
+        <div class="pricing-heading">
+          <h3>功能费</h3>
+          <label class="check-label"
+            ><input
+              v-model="functionEnabled"
+              type="checkbox"
+              :disabled="saving"
+            />设置功能费</label
+          >
+        </div>
+        <div v-if="functionEnabled" class="form-grid">
           <label class="field"
             ><span>周期数 *</span
             ><input
-              v-model.number="row.cycles"
+              v-model.number="functionFee.function_cycle"
               type="number"
               min="1"
               max="1000"
-              step="1"
               required
               :disabled="saving" /></label
           ><label class="field"
-            ><span>标准价（元 / 周期） *</span
+            ><span>功能费标准价 *</span
             ><input
-              v-model="row.distributor_price"
+              v-model="functionFee.function_distributor_price"
               type="text"
               inputmode="decimal"
               maxlength="12"
               required
               :disabled="saving" /></label
           ><label class="field"
-            ><span>底价（元 / 周期） *</span
+            ><span>功能费底价</span
             ><input
-              v-model="row.floor_price"
-              type="text"
-              inputmode="decimal"
-              maxlength="12"
-              required
-              :disabled="saving" /></label
-          ><label class="field"
-            ><span>生效时间</span
-            ><input
-              v-model="row.effective_at"
-              type="datetime-local"
-              :disabled="saving"
-            /><small>留空时采用保存时间。</small></label
-          ><template v-if="agent"
-            ><label class="field"
-              ><span>加油包价格</span
-              ><input
-                v-model="row.topup_price"
-                type="text"
-                inputmode="decimal"
-                maxlength="12"
-                :disabled="saving" /></label
-            ><label class="field"
-              ><span>停机保号价格</span
-              ><input
-                v-model="row.keep_number_price"
-                type="text"
-                inputmode="decimal"
-                maxlength="12"
-                :disabled="saving" /></label
-          ></template>
-        </div>
-        <button
-          type="button"
-          class="text-button danger-text"
-          :disabled="saving"
-          @click="deletion = { kind: 'price', row }"
-        >
-          <Trash2 :size="14" />移除此价格
-        </button>
-      </div>
-      <div class="pricing-heading">
-        <h3>功能费</h3>
-        <label class="check-label"
-          ><input
-            v-model="functionEnabled"
-            type="checkbox"
-            :disabled="saving"
-          />设置功能费</label
-        >
-      </div>
-      <div v-if="functionEnabled" class="form-grid">
-        <label class="field"
-          ><span>周期数 *</span
-          ><input
-            v-model.number="functionFee.function_cycle"
-            type="number"
-            min="1"
-            max="1000"
-            required
-            :disabled="saving" /></label
-        ><label class="field"
-          ><span>功能费标准价 *</span
-          ><input
-            v-model="functionFee.function_distributor_price"
-            type="text"
-            inputmode="decimal"
-            maxlength="12"
-            required
-            :disabled="saving" /></label
-        ><label class="field"
-          ><span>功能费底价</span
-          ><input
-            v-model="functionFee.function_floor_price"
-            type="text"
-            inputmode="decimal"
-            maxlength="12"
-            :disabled="saving"
-        /></label>
-      </div>
-      <div class="pricing-heading">
-        <h3>超额计费</h3>
-        <label class="check-label"
-          ><input
-            v-model="excessEnabled"
-            type="checkbox"
-            :disabled="saving"
-          />设置超额计费</label
-        >
-      </div>
-      <div v-if="excessEnabled" class="form-grid">
-        <label class="field"
-          ><span>超额单位数 *</span
-          ><input
-            v-model.number="excess.excess_rate_quantity"
-            type="number"
-            min="1"
-            max="100000000"
-            required
-            :disabled="saving" /></label
-        ><label class="field"
-          ><span>容量单位</span
-          ><select v-model="excess.excess_rate_unit" :disabled="saving">
-            <option>MB</option>
-            <option>GB</option>
-          </select></label
-        ><label class="field"
-          ><span>超额标准价 *</span
-          ><input
-            v-model="excess.excess_distributor_price"
-            type="text"
-            inputmode="decimal"
-            maxlength="12"
-            required
-            :disabled="saving" /></label
-        ><label class="field"
-          ><span>超额底价</span
-          ><input
-            v-model="excess.excess_floor_price"
-            type="text"
-            inputmode="decimal"
-            maxlength="12"
-            :disabled="saving"
-        /></label>
-      </div>
-      <div class="pricing-heading">
-        <h3>卡板费</h3>
-        <button
-          type="button"
-          class="button"
-          :disabled="saving || cards.length >= types.length"
-          @click="addCard"
-        >
-          <Plus :size="16" />添加材质
-        </button>
-      </div>
-      <p v-if="!types.length" class="muted">
-        请先在卡板类型中维护普通插拔卡、工业级插拔卡等材质。
-      </p>
-      <div v-for="(row, index) in cards" :key="index" class="pricing-row">
-        <div class="form-grid">
-          <label class="field"
-            ><span>卡片材质 *</span
-            ><select v-model="row.card_type_id" required :disabled="saving">
-              <option v-for="type in types" :key="type.id" :value="type.id">
-                {{ type.name }}
-              </option>
-            </select></label
-          ><label class="field"
-            ><span>状态</span
-            ><select v-model="row.is_enabled" :disabled="saving">
-              <option :value="1">启用</option>
-              <option :value="0">停用</option>
-            </select></label
-          ><label class="field"
-            ><span>卡板标准价 *</span
-            ><input
-              v-model="row.distributor_price"
-              type="text"
-              inputmode="decimal"
-              maxlength="12"
-              required
-              :disabled="saving" /></label
-          ><label class="field"
-            ><span>卡板底价</span
-            ><input
-              v-model="row.floor_price"
+              v-model="functionFee.function_floor_price"
               type="text"
               inputmode="decimal"
               maxlength="12"
               :disabled="saving"
           /></label>
         </div>
-        <button
-          type="button"
-          class="text-button danger-text"
-          :disabled="saving"
-          @click="deletion = { kind: 'card', row }"
-        >
-          移除此材质
-        </button>
-      </div>
-      <div v-if="error" class="alert error" role="alert">{{ error }}</div>
-      <div class="form-actions">
-        <button
-          type="button"
-          class="button"
-          :disabled="saving"
-          @click="emit('close')"
-        >
-          取消</button
-        ><button
-          class="button primary"
-          :disabled="saving || !loaded || !product.id"
-        >
-          {{ saving ? "正在保存…" : "保存定价" }}
-        </button>
-      </div>
-    </form>
+        <div class="pricing-heading">
+          <h3>超额计费</h3>
+          <label class="check-label"
+            ><input
+              v-model="excessEnabled"
+              type="checkbox"
+              :disabled="saving"
+            />设置超额计费</label
+          >
+        </div>
+        <div v-if="excessEnabled" class="form-grid">
+          <label class="field"
+            ><span>超额单位数 *</span
+            ><input
+              v-model.number="excess.excess_rate_quantity"
+              type="number"
+              min="1"
+              max="100000000"
+              required
+              :disabled="saving" /></label
+          ><label class="field"
+            ><span>容量单位</span
+            ><select v-model="excess.excess_rate_unit" :disabled="saving">
+              <option>MB</option>
+              <option>GB</option>
+            </select></label
+          ><label class="field"
+            ><span>超额标准价 *</span
+            ><input
+              v-model="excess.excess_distributor_price"
+              type="text"
+              inputmode="decimal"
+              maxlength="12"
+              required
+              :disabled="saving" /></label
+          ><label class="field"
+            ><span>超额底价</span
+            ><input
+              v-model="excess.excess_floor_price"
+              type="text"
+              inputmode="decimal"
+              maxlength="12"
+              :disabled="saving"
+          /></label>
+        </div>
+        <div class="pricing-heading">
+          <h3>卡板费</h3>
+          <button
+            type="button"
+            class="button"
+            :disabled="saving || cards.length >= types.length"
+            @click="addCard"
+          >
+            <Plus :size="16" />添加材质
+          </button>
+        </div>
+        <p v-if="!types.length" class="muted">
+          请先在卡板类型中维护普通插拔卡、工业级插拔卡等材质。
+        </p>
+        <div v-for="(row, index) in cards" :key="index" class="pricing-row">
+          <div class="form-grid">
+            <label class="field"
+              ><span>卡片材质 *</span
+              ><select v-model="row.card_type_id" required :disabled="saving">
+                <option v-for="type in types" :key="type.id" :value="type.id">
+                  {{ type.name }}
+                </option>
+              </select></label
+            ><label class="field"
+              ><span>状态</span
+              ><select v-model="row.is_enabled" :disabled="saving">
+                <option :value="1">启用</option>
+                <option :value="0">停用</option>
+              </select></label
+            ><label class="field"
+              ><span>卡板标准价 *</span
+              ><input
+                v-model="row.distributor_price"
+                type="text"
+                inputmode="decimal"
+                maxlength="12"
+                required
+                :disabled="saving" /></label
+            ><label class="field"
+              ><span>卡板底价</span
+              ><input
+                v-model="row.floor_price"
+                type="text"
+                inputmode="decimal"
+                maxlength="12"
+                :disabled="saving"
+            /></label>
+          </div>
+          <button
+            type="button"
+            class="text-button danger-text"
+            :disabled="saving"
+            @click="deletion = { kind: 'card', row }"
+          >
+            移除此材质
+          </button>
+        </div>
+        <div v-if="error" class="alert error" role="alert">{{ error }}</div>
+      </form>
+    </template>
   </Modal>
   <DeleteConfirmation
     :open="!!deletion"

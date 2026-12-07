@@ -11,6 +11,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [] }>();
 const dialog = ref<HTMLDialogElement>();
 const titleId = useId();
+const formId = useId();
 watch(
   [() => props.open, dialog],
   () => {
@@ -51,6 +52,9 @@ function close() {
   >
     <header @pointerdown="startDrag" @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="endDrag" @lostpointercapture="endDrag">
       <h2 :id="titleId">{{ title }}</h2>
+      <div v-if="$slots.actions" class="modal-actions">
+        <slot name="actions" :form-id="formId" />
+      </div>
       <button
         type="button"
         class="icon-button"
@@ -61,6 +65,6 @@ function close() {
         <X :size="20" />
       </button>
     </header>
-    <div class="modal-body"><slot /></div>
+    <div class="modal-body"><slot :form-id="formId" /></div>
   </dialog>
 </template>

@@ -11,4 +11,4 @@ WORKDIR /app
 COPY --from=build --chown=iot:iot /build/target/iot-platform-2.0.0-SNAPSHOT.jar app.jar
 USER iot
 EXPOSE 8080
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-jar", "/app/app.jar"]
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-jar", "app.jar"]

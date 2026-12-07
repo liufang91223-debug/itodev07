@@ -75,7 +75,6 @@ public class ListOperations {
   public static List<Map<String, Object>> collect(IntFunction<Map<String, Object>> load) {
     var first = load.apply(1);
     long total = ((Number) first.get("total")).longValue();
-    if (total > 100000) throw Api.bad("单次最多导出10万条，请缩小筛选范围");
     var rows = new ArrayList<>((List<Map<String, Object>>) first.get("items"));
     for (int p = 2; (p - 1) * 100L < total; p++)
       rows.addAll((List<Map<String, Object>>) load.apply(p).get("items"));
@@ -113,6 +112,25 @@ class ListOperationsController {
         "agents",
         ListOperations.collect(
             p -> agents.list(actor, p, 100, keyword, status, agent_level, filters)));
+  }
+
+  @GetMapping("/agents/export-data")
+  Object agentsData(@RequestParam Map<String, String> filters,
+      @RequestParam(required = false) String keyword,
+      @RequestParam(required = false) Integer status,
+      @RequestParam(required = false) Integer agent_level) {
+    var actor = Actor.current();
+    actor.require("agents", "export");
+    return Api.ok(ListOperations.collect(p -> agents.list(actor, p, 100, keyword, status, agent_level, filters)));
+  }
+
+  @GetMapping("/agent-products/export-data")
+  Object productsData(@RequestParam Map<String, String> filters,
+      @RequestParam(required = false) String keyword,
+      @RequestParam(required = false) Long agent_id) {
+    var actor = Actor.current();
+    actor.require("agent-products", "export");
+    return Api.ok(ListOperations.collect(p -> products.listAgents(actor, p, 100, agent_id, keyword, filters)));
   }
 
   @GetMapping("/agent-products/export")

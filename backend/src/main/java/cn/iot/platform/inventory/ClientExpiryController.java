@@ -5,7 +5,7 @@ import cn.iot.platform.identity.Actor;
 import java.time.*;
 import java.util.*;
 import java.io.*;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -59,19 +59,22 @@ public class ClientExpiryController {
       if (remaining_months < 1 || remaining_months > 3) throw Api.bad("请选择1至3个月的到期档位");
       args.put("level", remaining_months); from += " AND ("+LEVEL+")=:level";
     }
-    if (db.count("SELECT COUNT(*)"+from,args)>50000) throw Api.bad("导出超过5万条，请按到期档位筛选后重试");
     var rows=db.rows("SELECT c.iccid,c.msisdn,c.imsi,"+PACKAGE+" base_product_name,c.customer_activate_time,c.expire_time,"+LEVEL+" remaining_months"+from+" ORDER BY c.expire_time,c.id",args);
-    try (var book=new XSSFWorkbook(); var out=new ByteArrayOutputStream()) {
-      var sheet=book.createSheet("到期卡片");
-      var header=sheet.createRow(0);
+    try (var book=new SXSSFWorkbook(100); var out=new ByteArrayOutputStream()) {
       var keys=List.of("iccid","msisdn","imsi","base_product_name","customer_activate_time","expire_time","remaining_months");
       var titles=List.of("ICCID","手机号码","IMSI","客户套餐","客户激活时间","套餐到期时间","到期档位");
-      for(int i=0;i<keys.size();i++){header.createCell(i).setCellValue(titles.get(i));sheet.setColumnWidth(i,22*256);}
+      var export = new ExportSheet(book, "到期卡片", sheet -> {
+        var header = sheet.createRow(0);
+        for (int i = 0; i < titles.size(); i++) {
+          header.createCell(i).setCellValue(titles.get(i));
+          sheet.setColumnWidth(i, 22 * 256);
+        }
+      });
       for(int i=0;i<rows.size();i++) {
-        var row=sheet.createRow(i+1);
+        var row=export.addRow();
         for(int j=0;j<keys.size();j++) {
           Object v=rows.get(i).get(keys.get(j));
-          if(v!=null) row.createCell(j).setCellValue(j==6 ? List.of("本月到期","剩余1个月","剩余2个月").get(((Number)v).intValue()-1) : v.toString().replace('T',' '));
+          if(v!=null) row.createCell(j).setCellValue(j==6 ? List.of("本月到期","剩余1个月","剩余2个月").get(((Number)v).intValue()-1) : (j == 4 || j == 5 ? v.toString().replace('T', ' ') : v.toString()));
         }
       }
       book.write(out);

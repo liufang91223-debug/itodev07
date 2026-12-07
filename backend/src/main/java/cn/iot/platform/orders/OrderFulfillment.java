@@ -3,6 +3,7 @@ package cn.iot.platform.orders;
 import cn.iot.platform.billing.PaymentConfirmation;
 import cn.iot.platform.common.*;
 import cn.iot.platform.identity.Actor;
+import cn.iot.platform.inventory.CardNetworkStatus;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
@@ -869,7 +870,7 @@ public class OrderFulfillment {
     var stock =
         db.rows(
             "SELECT"
-                + " i.id,i.card_id,i.carrier_account_id,i.carrier_product_id,c.iccid,c.msisdn,c.imsi,c.carrier_card_status"
+                + " i.id,i.card_id,i.carrier_account_id,i.carrier_product_id,c.iccid,c.msisdn,c.imsi,c.carrier_card_status,c.communication_status"
                 + from
                 + " AND i.id IN (:ids) ORDER BY i.id FOR UPDATE",
             args);
@@ -931,7 +932,10 @@ public class OrderFulfillment {
       owned.put("allocated_at", now);
       // Physical delivery initializes customer ownership; network status remains an actual carrier
       // reading.
-      owned.put("network_status", card.get("carrier_card_status"));
+      owned.put(
+          "network_status",
+          CardNetworkStatus.resolve(
+              null, card.get("communication_status"), card.get("carrier_card_status")));
       owned.put("lifecycle", "待激活");
       owned.put("real_name_required", "是".equals(config.get("real_name_auth")) ? 1 : 0);
       db.insert("agent_sim_cards", owned);

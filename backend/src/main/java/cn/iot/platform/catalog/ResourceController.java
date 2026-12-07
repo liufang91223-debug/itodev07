@@ -49,6 +49,16 @@ public class ResourceController {
     return Api.ok(Map.of("id", id));
   }
 
+  // Authorized full result set; the web client uses its complete list schema and
+  // the same display formatters as the table to generate the downloadable file.
+  @GetMapping("/export-data")
+  Object exportData(
+      @PathVariable String resource,
+      @RequestParam(required = false) String keyword,
+      @RequestParam(required = false) String status, @RequestParam Map<String,String> filters) {
+    return Api.ok(service.export(Actor.current(), resource, keyword, status, filters));
+  }
+
   @GetMapping("/export")
   ResponseEntity<String> export(
       @PathVariable String resource,

@@ -1,0 +1,53 @@
+{
+  "checked_at": "2026-12-07T06:16:18.984Z",
+  "scope": "Maven runtime dependencies via OSV; frontend production and development dependencies via npm audit. Container images and application exploitability are not assessed.",
+  "backend": {
+    "dependencies": 71,
+    "findings": [
+      {
+        "package": "org.springframework:spring-web",
+        "version": "6.2.19",
+        "id": "GHSA-549f-4rpc-3rw9",
+        "summary": "Spring Framework Cross-site Scripting via EscapedErrors",
+        "severity": "MODERATE",
+        "aliases": [
+          "CVE-2026-59281"
+        ],
+        "url": "https://osv.dev/vulnerability/GHSA-549f-4rpc-3rw9"
+      },
+      {
+        "package": "org.springframework:spring-webmvc",
+        "version": "6.2.19",
+        "id": "GHSA-j9f9-w8pj-32f8",
+        "summary": "Spring Framework Server Sent Event stream corruption while rendering fragments",
+        "severity": "CRITICAL",
+        "aliases": [
+          "CVE-2026-47890"
+        ],
+        "url": "https://osv.dev/vulnerability/GHSA-j9f9-w8pj-32f8"
+      },
+      {
+        "package": "org.springframework:spring-webmvc",
+        "version": "6.2.19",
+        "id": "GHSA-pc63-qcmh-9cmg",
+        "summary": "Spring Framework Improper Path Limitation in XsltView",
+        "severity": "CRITICAL",
+        "aliases": [
+          "CVE-2026-47884"
+        ],
+        "url": "https://osv.dev/vulnerability/GHSA-pc63-qcmh-9cmg"
+      }
+    ]
+  },
+  "frontend": {
+    "counts": {
+      "info": 0,
+      "low": 0,
+      "moderate": 0,
+      "high": 0,
+      "critical": 0,
+      "total": 0
+    },
+    "findings": {}
+  }
+}

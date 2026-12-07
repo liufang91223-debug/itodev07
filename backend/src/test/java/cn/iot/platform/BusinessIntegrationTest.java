@@ -596,6 +596,27 @@ class BusinessIntegrationTest {
   }
 
   @Test
+  void ordersKeepTheSalesPersonAssignedAtCreation() {
+    var customer = customer("5", "0");
+    long product = purchaseProduct(customer, false, "0.09");
+    cart(customer, product, 3, 2);
+    long checkedOut = id(post(customer.token(), "/api/v1/client/orders/checkout", checkoutBody()));
+    long registered = id(post(admin, "/api/v1/admin/orders", Map.of(
+        "agent_id", customer.id(), "total_quantity", 1, "total_amount", 10,
+        "delivery_method", "自提", "payment_status", "unpaid")));
+    db.update("UPDATE agents SET manager_id=NULL WHERE id=:id", Map.of("id", customer.id()));
+    for (long order : List.of(checkedOut, registered)) {
+      var stored = db.one("SELECT order_no,sales_person_id FROM purchase_orders WHERE id=:id",
+          Map.of("id", order));
+      assertThat(((Number) stored.get("sales_person_id")).longValue()).isEqualTo(customerManager);
+      var listed = get(admin, "/api/v1/admin/orders?order_no=" + stored.get("order_no")
+          + "&sales_person=" + prefix + "_manager");
+      assertThat(listed.getBody().get("items")).asList().singleElement().satisfies(
+          row -> assertThat(((Map<?, ?>) row).get("sales_person_name")).isEqualTo(prefix + "_manager"));
+    }
+  }
+
+  @Test
   void purchaseCheckoutNeverReservesAndCancellationKeepsHistoricalFrozenFunds() throws Exception {
     var c = customer("5", "0");
     var other = customer("5", "0");

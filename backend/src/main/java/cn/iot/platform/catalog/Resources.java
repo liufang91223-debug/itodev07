@@ -391,11 +391,9 @@ public class Resources {
 
   public List<Map<String, Object>> export(
       Actor actor, String resource, String keyword, String status, Map<String, String> filters) {
-    actor.require(resource, "export");
+    if (actor.admin()) actor.require(resource, "export");
     access(actor, resource, "view");
     var q = query(actor, resource, keyword, status, filters);
-    if (db.count("SELECT COUNT(*) " + q.from(), q.args()) > 100000)
-      throw Api.bad("单次最多导出10万条，请缩小筛选范围");
     return db.rows(
         "SELECT " + spec(resource).columns() + " " + q.from() + " ORDER BY r.id DESC", q.args());
   }

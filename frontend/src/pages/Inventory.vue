@@ -516,311 +516,14 @@ async function runQuery(sync: boolean) {
       :busy="busy"
       @close="editing = false"
     >
-      <form @submit.prevent="inbound(false)">
-        <fieldset :disabled="busy" class="inbound-fields">
-          <h3>卡号信息</h3>
-          <label class="field"
-            ><span>卡片数据 *（每批最多500张）</span>
-            <textarea
-              v-model="form.card_text"
-              required
-              rows="5"
-              maxlength="100000"
-              placeholder="输入 ICCID / 手机号码 / IMSI；支持空格、逗号、分号、顿号和换行。Excel 可复制四列：卡号、手机号码、IMSI、开卡日期。"
-            />
-            <small
-              >同批使用同一种卡号类型。号码按文本保存，不能使用科学计数法；多列使用
-              Tab 或逗号分隔，可带表头，日期用 YYYY-MM-DD。</small
-            >
-          </label>
-          <label class="field"
-            ><span>上传 Excel 文件</span
-            ><input
-              type="file"
-              accept=".xlsx,.xls,.csv,.txt,.tsv"
-              @change="readFile"
-            />
-            <small>{{
-              fileName
-                ? `已读取：${fileName}，内容已填入上方卡片数据。`
-                : "支持 .xlsx / .xls（首个工作表，最多4列），以及 CSV / TXT / TSV。文件读取后可在上方核对。"
-            }}</small>
-          </label>
-          <h3>物料属性</h3>
-          <div class="form-grid">
-            <label class="field"
-              ><span>卡片材质 *</span
-              ><select v-model="form.card_material" required>
-                <option value="" disabled>请选择卡片材质</option>
-                <option v-for="m in materials" :key="m" :value="m">
-                  {{ m }}
-                </option>
-              </select></label
-            >
-            <label class="field"
-              ><span>卡片尺寸 *</span
-              ><select
-                v-model="form.card_size"
-                required
-                :disabled="busy || !sizeOptions.length"
-              >
-                <option value="" disabled>请先选择材质，再选择尺寸</option>
-                <option v-for="z in sizeOptions" :key="z" :value="z">
-                  {{ z }}
-                </option>
-              </select></label
-            >
-          </div>
-          <h3>运营商属性</h3>
-          <div class="form-grid">
-            <label class="field"
-              ><span>供应商 *</span
-              ><select v-model="form.supplier_id" required>
-                <option value="" disabled>请选择供应商</option>
-                <option v-for="s in suppliers" :key="s.id" :value="s.id">
-                  {{ s.name }}
-                </option>
-              </select></label
-            >
-            <label class="field"
-              ><span>运营商账户 *</span
-              ><select
-                v-model="form.carrier_account_id"
-                required
-                :disabled="busy || !form.supplier_id"
-              >
-                <option value="" disabled>请选择运营商账户</option>
-                <option v-for="a in accountOptions" :key="a.id" :value="a.id">
-                  {{ a.name }} · {{ a.carrier_type }}
-                </option>
-              </select></label
-            >
-          </div>
-          <h3>套餐属性</h3>
-          <div class="form-grid">
-            <label class="field"
-              ><span>运营商套餐 *</span
-              ><select
-                v-model="form.carrier_product_id"
-                required
-                :disabled="busy || !form.carrier_account_id"
-              >
-                <option value="" disabled>请选择运营商套餐</option>
-                <option
-                  v-for="p in productOptions"
-                  :key="`${p.id}-${p.binding_account_id}`"
-                  :value="p.id"
-                >
-                  {{ p.name }} · {{ p.billing_mode }}
-                </option>
-              </select></label
-            >
-            <label class="field"
-              ><span>计费模式</span
-              ><input
-                :value="selectedProduct?.billing_mode || ''"
-                readonly
-                placeholder="选择运营商套餐后自动带出"
-            /></label>
-            <label class="field"
-              ><span>运营商资费</span
-              ><select
-                v-model="form.carrier_product_tier_id"
-                :disabled="busy || !form.carrier_product_id"
-              >
-                <option value="">请选择（选填）</option>
-                <option v-for="t in tierOptions" :key="t.id" :value="t.id">
-                  {{ t.period_count }}周期 · ¥{{ money(t.price) }}
-                </option>
-              </select></label
-            >
-            <label class="field"
-              ><span>服务周期</span
-              ><input
-                :value="
-                  selectedProduct
-                    ? `${selectedProduct.service_cycle_value ?? 1}${selectedProduct.service_cycle_type || '自然月'}`
-                    : ''
-                "
-                readonly
-                placeholder="选择运营商套餐后自动带出"
-            /></label>
-            <label class="field"
-              ><span>流量属性</span
-              ><input
-                :value="
-                  selectedProduct
-                    ? selectedProduct.flow_attribute || '通用流量'
-                    : ''
-                "
-                readonly
-                placeholder="选择运营商套餐后自动带出"
-            /></label>
-            <label class="field"
-              ><span>周期数量</span
-              ><input
-                v-model="form.cycle_quantity"
-                type="number"
-                min="1"
-                max="10000"
-                step="1"
-                required
-            /></label>
-            <label class="field"
-              ><span>APN参数</span
-              ><input
-                v-model="form.apn_params"
-                maxlength="500"
-                placeholder="选填"
-            /></label>
-            <label class="field"
-              ><span>其他服务</span
-              ><input
-                v-model="form.other_services"
-                maxlength="500"
-                placeholder="选填"
-            /></label>
-            <label class="field inbound-switch"
-              ><span>超套停</span
-              ><span
-                ><input
-                  v-model="form.overspeed_stop"
-                  type="checkbox"
-                  role="switch"
-                />
-                {{ form.overspeed_stop ? "启用" : "关闭" }}</span
-              ></label
-            >
-          </div>
-          <details v-if="form.carrier_account_id" class="inventory-product">
-            <summary>维护本账户的运营商套餐</summary>
-            <p>保存套餐名称和计费模式供入库选择。资费价格不在此维护。</p>
-            <div class="form-grid">
-              <label class="field"
-                ><span>套餐名称</span
-                ><input v-model="productName" maxlength="200" /></label
-              ><label class="field"
-                ><span>套餐计费模式</span
-                ><select v-model="productMode">
-                  <option>预付</option>
-                  <option>后付</option>
-                </select></label
-              >
-            </div>
-            <button
-              class="button"
-              type="button"
-              :disabled="busy || !productName.trim()"
-              @click="addProduct"
-            >
-              保存运营商套餐
-            </button>
-          </details>
-          <h3>沉默期属性</h3>
-          <div class="form-grid">
-            <label class="field"
-              ><span>开卡日期</span
-              ><input v-model="form.open_card_date" type="date" /><small
-                >选填，默认当天；每卡附带的开卡时间优先。</small
-              ></label
-            >
-            <label class="field"
-              ><span>运营商沉默期（月）</span
-              ><input
-                v-model="form.silence_period"
-                type="number"
-                min="0"
-                max="1200"
-                step="1"
-                placeholder="选填"
-            /></label>
-          </div>
-          <h3>测试功能</h3>
-          <div class="form-grid">
-            <label class="field inbound-switch"
-              ><span>测试功能</span
-              ><span
-                ><input
-                  v-model="form.test_enabled"
-                  type="checkbox"
-                  role="switch"
-                />
-                {{ form.test_enabled ? "是" : "否" }}</span
-              ></label
-            >
-            <label v-if="form.test_enabled" class="field"
-              ><span>测试月份 *</span
-              ><input
-                v-model="form.test_days"
-                type="number"
-                min="0"
-                max="365"
-                step="1"
-                required
-            /></label>
-            <label v-if="form.test_enabled" class="field"
-              ><span>测试流量（MB）</span><input value="6" readonly /><small
-                >按原项目规则固定为6MB。</small
-              ></label
-            >
-          </div>
-          <h3>卡板费用</h3>
-          <div class="form-grid">
-            <label class="field"
-              ><span>卡板单价（元/张）</span
-              ><input
-                v-model="form.card_price"
-                type="number"
-                min="0"
-                max="9999999999.99"
-                step="0.01"
-                placeholder="选填"
-            /></label>
-            <label class="field"
-              ><span>卡板总金额（元）</span
-              ><input
-                v-model="form.total_card_price"
-                type="number"
-                min="0"
-                max="9999999999.99"
-                step="0.01"
-                placeholder="留空按单价 × 实际新增张数计算"
-              /><small
-                >可手工维护整批总金额；重复卡不计入自动计算张数。</small
-              ></label
-            >
-          </div>
-          <h3>其他属性</h3>
-          <label class="field"
-            ><span>备注</span
-            ><textarea
-              v-model="form.remarks"
-              maxlength="500"
-              rows="2"
-              placeholder="选填"
-            />
-          </label>
-        </fieldset>
-        <div v-if="formError" class="alert error" role="alert">
-          {{ formError }}
-        </div>
-        <div v-if="validation" class="alert" role="status">
-          校验完成：共 {{ validation.total }} 张，可入库
-          {{ validation.success }} 张，重复跳过
-          {{ validation.duplicates }} 张。尚未写入库存。
-          <details v-if="validation.duplicate_iccids?.length">
-            <summary>查看已存在卡号</summary>
-            <p class="card-numbers">
-              {{ validation.duplicate_iccids.join("、") }}
-            </p>
-          </details>
-        </div>
+      <template #actions="{ formId }">
         <div class="form-actions">
           <button
             class="button"
             type="button"
             :disabled="busy"
             @click="editing = false"
+            :form="`${formId}-1`"
           >
             取消
           </button>
@@ -829,14 +532,322 @@ async function runQuery(sync: boolean) {
             type="button"
             :disabled="busy"
             @click="inbound(true)"
+            :form="`${formId}-1`"
           >
             仅校验
           </button>
-          <button class="button primary" type="submit" :disabled="busy">
+          <button
+            class="button primary"
+            type="submit"
+            :disabled="busy"
+            :form="`${formId}-1`"
+          >
             {{ busy ? "正在处理…" : "确认入库" }}
           </button>
         </div>
-      </form>
+      </template>
+      <template #default="{ formId }">
+        <form @submit.prevent="inbound(false)" :id="`${formId}-1`">
+          <fieldset :disabled="busy" class="inbound-fields">
+            <h3>卡号信息</h3>
+            <label class="field"
+              ><span>卡片数据 *（每批最多500张）</span>
+              <textarea
+                v-model="form.card_text"
+                required
+                rows="5"
+                maxlength="100000"
+                placeholder="输入 ICCID / 手机号码 / IMSI；支持空格、逗号、分号、顿号和换行。Excel 可复制四列：卡号、手机号码、IMSI、开卡日期。"
+              />
+              <small
+                >同批使用同一种卡号类型。号码按文本保存，不能使用科学计数法；多列使用
+                Tab 或逗号分隔，可带表头，日期用 YYYY-MM-DD。</small
+              >
+            </label>
+            <label class="field"
+              ><span>上传 Excel 文件</span
+              ><input
+                type="file"
+                accept=".xlsx,.xls,.csv,.txt,.tsv"
+                @change="readFile"
+              />
+              <small>{{
+                fileName
+                  ? `已读取：${fileName}，内容已填入上方卡片数据。`
+                  : "支持 .xlsx / .xls（首个工作表，最多4列），以及 CSV / TXT / TSV。文件读取后可在上方核对。"
+              }}</small>
+            </label>
+            <h3>物料属性</h3>
+            <div class="form-grid">
+              <label class="field"
+                ><span>卡片材质 *</span
+                ><select v-model="form.card_material" required>
+                  <option value="" disabled>请选择卡片材质</option>
+                  <option v-for="m in materials" :key="m" :value="m">
+                    {{ m }}
+                  </option>
+                </select></label
+              >
+              <label class="field"
+                ><span>卡片尺寸 *</span
+                ><select
+                  v-model="form.card_size"
+                  required
+                  :disabled="busy || !sizeOptions.length"
+                >
+                  <option value="" disabled>请先选择材质，再选择尺寸</option>
+                  <option v-for="z in sizeOptions" :key="z" :value="z">
+                    {{ z }}
+                  </option>
+                </select></label
+              >
+            </div>
+            <h3>运营商属性</h3>
+            <div class="form-grid">
+              <label class="field"
+                ><span>供应商 *</span
+                ><select v-model="form.supplier_id" required>
+                  <option value="" disabled>请选择供应商</option>
+                  <option v-for="s in suppliers" :key="s.id" :value="s.id">
+                    {{ s.name }}
+                  </option>
+                </select></label
+              >
+              <label class="field"
+                ><span>运营商账户 *</span
+                ><select
+                  v-model="form.carrier_account_id"
+                  required
+                  :disabled="busy || !form.supplier_id"
+                >
+                  <option value="" disabled>请选择运营商账户</option>
+                  <option v-for="a in accountOptions" :key="a.id" :value="a.id">
+                    {{ a.name }} · {{ a.carrier_type }}
+                  </option>
+                </select></label
+              >
+            </div>
+            <h3>套餐属性</h3>
+            <div class="form-grid">
+              <label class="field"
+                ><span>运营商套餐 *</span
+                ><select
+                  v-model="form.carrier_product_id"
+                  required
+                  :disabled="busy || !form.carrier_account_id"
+                >
+                  <option value="" disabled>请选择运营商套餐</option>
+                  <option
+                    v-for="p in productOptions"
+                    :key="`${p.id}-${p.binding_account_id}`"
+                    :value="p.id"
+                  >
+                    {{ p.name }} · {{ p.billing_mode }}
+                  </option>
+                </select></label
+              >
+              <label class="field"
+                ><span>计费模式</span
+                ><input
+                  :value="selectedProduct?.billing_mode || ''"
+                  readonly
+                  placeholder="选择运营商套餐后自动带出"
+              /></label>
+              <label class="field"
+                ><span>运营商资费</span
+                ><select
+                  v-model="form.carrier_product_tier_id"
+                  :disabled="busy || !form.carrier_product_id"
+                >
+                  <option value="">请选择（选填）</option>
+                  <option v-for="t in tierOptions" :key="t.id" :value="t.id">
+                    {{ t.period_count }}周期 · ¥{{ money(t.price) }}
+                  </option>
+                </select></label
+              >
+              <label class="field"
+                ><span>服务周期</span
+                ><input
+                  :value="
+                    selectedProduct
+                      ? `${selectedProduct.service_cycle_value ?? 1}${selectedProduct.service_cycle_type || '自然月'}`
+                      : ''
+                  "
+                  readonly
+                  placeholder="选择运营商套餐后自动带出"
+              /></label>
+              <label class="field"
+                ><span>流量属性</span
+                ><input
+                  :value="
+                    selectedProduct
+                      ? selectedProduct.flow_attribute || '通用流量'
+                      : ''
+                  "
+                  readonly
+                  placeholder="选择运营商套餐后自动带出"
+              /></label>
+              <label class="field"
+                ><span>周期数量</span
+                ><input
+                  v-model="form.cycle_quantity"
+                  type="number"
+                  min="1"
+                  max="10000"
+                  step="1"
+                  required
+              /></label>
+              <label class="field"
+                ><span>APN参数</span
+                ><input
+                  v-model="form.apn_params"
+                  maxlength="500"
+                  placeholder="选填"
+              /></label>
+              <label class="field"
+                ><span>其他服务</span
+                ><input
+                  v-model="form.other_services"
+                  maxlength="500"
+                  placeholder="选填"
+              /></label>
+              <label class="field inbound-switch"
+                ><span>超套停</span
+                ><span
+                  ><input
+                    v-model="form.overspeed_stop"
+                    type="checkbox"
+                    role="switch"
+                  />
+                  {{ form.overspeed_stop ? "启用" : "关闭" }}</span
+                ></label
+              >
+            </div>
+            <details v-if="form.carrier_account_id" class="inventory-product">
+              <summary>维护本账户的运营商套餐</summary>
+              <p>保存套餐名称和计费模式供入库选择。资费价格不在此维护。</p>
+              <div class="form-grid">
+                <label class="field"
+                  ><span>套餐名称</span
+                  ><input v-model="productName" maxlength="200" /></label
+                ><label class="field"
+                  ><span>套餐计费模式</span
+                  ><select v-model="productMode">
+                    <option>预付</option>
+                    <option>后付</option>
+                  </select></label
+                >
+              </div>
+              <button
+                class="button"
+                type="button"
+                :disabled="busy || !productName.trim()"
+                @click="addProduct"
+              >
+                保存运营商套餐
+              </button>
+            </details>
+            <h3>沉默期属性</h3>
+            <div class="form-grid">
+              <label class="field"
+                ><span>开卡日期</span
+                ><input v-model="form.open_card_date" type="date" /><small
+                  >选填，默认当天；每卡附带的开卡时间优先。</small
+                ></label
+              >
+              <label class="field"
+                ><span>运营商沉默期（月）</span
+                ><input
+                  v-model="form.silence_period"
+                  type="number"
+                  min="0"
+                  max="1200"
+                  step="1"
+                  placeholder="选填"
+              /></label>
+            </div>
+            <h3>测试功能</h3>
+            <div class="form-grid">
+              <label class="field inbound-switch"
+                ><span>测试功能</span
+                ><span
+                  ><input
+                    v-model="form.test_enabled"
+                    type="checkbox"
+                    role="switch"
+                  />
+                  {{ form.test_enabled ? "是" : "否" }}</span
+                ></label
+              >
+              <label v-if="form.test_enabled" class="field"
+                ><span>测试月份 *</span
+                ><input
+                  v-model="form.test_days"
+                  type="number"
+                  min="0"
+                  max="365"
+                  step="1"
+                  required
+              /></label>
+              <label v-if="form.test_enabled" class="field"
+                ><span>测试流量（MB）</span><input value="6" readonly /><small
+                  >按原项目规则固定为6MB。</small
+                ></label
+              >
+            </div>
+            <h3>卡板费用</h3>
+            <div class="form-grid">
+              <label class="field"
+                ><span>卡板单价（元/张）</span
+                ><input
+                  v-model="form.card_price"
+                  type="number"
+                  min="0"
+                  max="9999999999.99"
+                  step="0.01"
+                  placeholder="选填"
+              /></label>
+              <label class="field"
+                ><span>卡板总金额（元）</span
+                ><input
+                  v-model="form.total_card_price"
+                  type="number"
+                  min="0"
+                  max="9999999999.99"
+                  step="0.01"
+                  placeholder="留空按单价 × 实际新增张数计算"
+                /><small
+                  >可手工维护整批总金额；重复卡不计入自动计算张数。</small
+                ></label
+              >
+            </div>
+            <h3>其他属性</h3>
+            <label class="field"
+              ><span>备注</span
+              ><textarea
+                v-model="form.remarks"
+                maxlength="500"
+                rows="2"
+                placeholder="选填"
+              />
+            </label>
+          </fieldset>
+          <div v-if="formError" class="alert error" role="alert">
+            {{ formError }}
+          </div>
+          <div v-if="validation" class="alert" role="status">
+            校验完成：共 {{ validation.total }} 张，可入库
+            {{ validation.success }} 张，重复跳过
+            {{ validation.duplicates }} 张。尚未写入库存。
+            <details v-if="validation.duplicate_iccids?.length">
+              <summary>查看已存在卡号</summary>
+              <p class="card-numbers">
+                {{ validation.duplicate_iccids.join("、") }}
+              </p>
+            </details>
+          </div>
+        </form>
+      </template>
     </Modal>
     <Modal
       :open="!!stockDetail"
@@ -863,12 +874,7 @@ async function runQuery(sync: boolean) {
         </div>
       </div>
     </Modal>
-    <Modal
-      :open="batchesOpen"
-      title="入库批次"
-      wide
-      @close="batchesOpen = false"
-    >
+    <Modal :open="batchesOpen" title="入库批次" wide @close="batchesOpen = false">
       <form
         class="list-filters"
         @submit.prevent="
@@ -896,7 +902,7 @@ async function runQuery(sync: boolean) {
       </div>
       <p v-if="batchesBusy">正在读取批次…</p>
       <div v-else class="list-table table-wrap">
-        <table>
+        <ColumnTable list-key="Inventory-1">
           <thead>
             <tr>
               <th class="field-basic">批次号</th>
@@ -941,7 +947,7 @@ async function runQuery(sync: boolean) {
               <td colspan="10">暂无入库批次</td>
             </tr>
           </tbody>
-        </table>
+        </ColumnTable>
       </div>
       <div class="pagination">
         <span>共 {{ batchesTotal }} 批，第 {{ batchesPage }} 页</span>
@@ -982,60 +988,65 @@ async function runQuery(sync: boolean) {
       :busy="querying"
       @close="selected = null"
     >
-      <p>
-        ICCID：{{ selected?.iccid }}；账户：{{ selected?.carrier_account_name }}
-      </p>
-      <p>
-        分别查询三码、基本信息、卡状态和当月流量。各项独立报告失败；写入时只更新成功返回的字段，不改变库存归属和业务状态。
-      </p>
-      <div class="form-actions">
-        <button class="button" :disabled="querying" @click="runQuery(false)">
-          仅查询预览</button
-        ><button
-          v-if="canSync"
-          class="button primary"
-          :disabled="querying"
-          @click="runQuery(true)"
-        >
-          查询并写入本地
-        </button>
-      </div>
-      <p v-if="querying" role="status">正在请求中国移动接口，请稍候…</p>
-      <div v-if="queryError" class="alert error" role="alert">
-        {{ queryError }}
-      </div>
-      <template v-if="result">
-        <div class="alert" role="status">
-          {{
-            result.complete
-              ? "各项查询已完成。"
-              : "部分查询失败，成功返回的字段如下。"
-          }}{{
-            result.synced ? "已写入本地卡片及库存记录。" : "未写入本地数据。"
-          }}
-        </div>
-        <div
-          v-for="(message, field) in result.errors"
-          :key="field"
-          class="alert error"
-        >
-          {{ errorNames[String(field)] || field }}：{{ message }}
-        </div>
-        <dl class="detail-grid">
-          <template v-for="(value, field) in result.reading" :key="field"
-            ><div>
-              <dt>{{ fieldNames[String(field)] || field }}</dt>
-              <dd>
-                <StatusBadge
-                  v-if="isStatusField(String(field))"
-                  :value="value"
-                /><template v-else>{{
-                  value == null ? "—" : String(value).replace("T", " ")
-                }}</template>
-              </dd>
-            </div></template
+      <template #actions>
+        <div class="form-actions">
+          <button class="button" :disabled="querying" @click="runQuery(false)">
+            仅查询预览</button
+          ><button
+            v-if="canSync"
+            class="button primary"
+            :disabled="querying"
+            @click="runQuery(true)"
           >
-        </dl>
+            查询并写入本地
+          </button>
+        </div>
+      </template>
+      <template #default>
+        <p>
+          ICCID：{{ selected?.iccid }}；账户：{{ selected?.carrier_account_name }}
+        </p>
+        <p>
+          分别查询三码、基本信息、卡状态和当月流量。各项独立报告失败；写入时只更新成功返回的字段，不改变库存归属和业务状态。
+        </p>
+
+        <p v-if="querying" role="status">正在请求中国移动接口，请稍候…</p>
+        <div v-if="queryError" class="alert error" role="alert">
+          {{ queryError }}
+        </div>
+        <template v-if="result">
+          <div class="alert" role="status">
+            {{
+              result.complete
+                ? "各项查询已完成。"
+                : "部分查询失败，成功返回的字段如下。"
+            }}{{
+              result.synced ? "已写入本地卡片及库存记录。" : "未写入本地数据。"
+            }}
+          </div>
+          <div
+            v-for="(message, field) in result.errors"
+            :key="field"
+            class="alert error"
+          >
+            {{ errorNames[String(field)] || field }}：{{ message }}
+          </div>
+          <dl class="detail-grid">
+            <template v-for="(value, field) in result.reading" :key="field"
+              ><div>
+                <dt>{{ fieldNames[String(field)] || field }}</dt>
+                <dd>
+                  <StatusBadge
+                    v-if="isStatusField(String(field))"
+                    :value="value"
+                  /><template v-else>{{
+                    value == null ? "—" : String(value).replace("T", " ")
+                  }}</template>
+                </dd>
+              </div></template
+            >
+          </dl>
+        </template>
       </template>
     </Modal>
   </template>

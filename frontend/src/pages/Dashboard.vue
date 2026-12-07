@@ -306,7 +306,7 @@ const ring = computed(() => {
           ><span>新的业务订单会显示在这里</span>
         </div>
         <div v-else class="list-table table-wrap">
-          <table>
+          <ColumnTable list-key="Dashboard-1">
             <thead>
               <tr>
                 <th>订单编号</th>
@@ -334,7 +334,7 @@ const ring = computed(() => {
                 <td class="muted">{{ date(order.createdAt) }}</td>
               </tr>
             </tbody>
-          </table>
+          </ColumnTable>
         </div>
       </section></template
     >

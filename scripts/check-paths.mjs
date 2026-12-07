@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const ignored = new Set(['.git', 'node_modules', 'target', 'dist', 'test-results', 'test-artifacts', 'playwright-report', 'coverage', '__pycache__'])
-const textExtensions = /\.(?:java|sql|vue|ts|js|mjs|json|yml|yaml|xml|html|css|md|conf|properties|example)$/i
+const textExtensions = /\.(?:java|sql|vue|[cm]?tsx?|[cm]?jsx?|json|yml|yaml|xml|html|css|md|conf|properties|example|py|sh|bash|zsh|toml|ini|txt)$/i
 // Web-root URLs and paths inside containers are valid. Host-specific file references are not.
 const hostPath = /(?:\/(?:Users|home|workspace|Volumes|mnt|tmp)\/[^\s"'<>`]+|(?:^|[\s"'=])[a-zA-Z]:[\\/][^\s"'<>`]+|file:\/\/)/
 let files = 0

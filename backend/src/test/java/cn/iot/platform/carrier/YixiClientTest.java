@@ -68,6 +68,7 @@ class YixiClientTest {
     var row =
         Map.<String, Object>of(
             "api_server_domain", "http://127.0.0.1:" + server.getAddress().getPort());
+    client.endpointPolicy(new SupplierEndpointPolicy(row.get("api_server_domain").toString()));
     try {
       for (var entry : YixiClient.METHODS.entrySet()) {
         var response =

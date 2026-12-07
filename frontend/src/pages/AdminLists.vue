@@ -149,16 +149,21 @@ async function importProducts() {
     :busy="busy"
     title="客户端登录"
     @close="login = null"
-    ><p>
-      以客户「{{
-        login.name
-      }}」身份打开客户端。后续操作使用该客户权限，并记录本次登录操作。
-    </p>
-    <p v-if="error" class="alert error">{{ error }}</p>
-    <button class="button primary" :disabled="busy" @click="loginAs">
-      打开客户端
-    </button></Modal
   >
+    <template #actions>
+      <button class="button primary" :disabled="busy" @click="loginAs">
+        打开客户端
+      </button>
+    </template>
+    <template #default
+      ><p>
+        以客户「{{
+          login.name
+        }}」身份打开客户端。后续操作使用该客户权限，并记录本次登录操作。
+      </p>
+      <p v-if="error" class="alert error">{{ error }}</p>
+    </template>
+  </Modal>
   <Modal
     v-if="reset"
     :open="true"
@@ -168,22 +173,29 @@ async function importProducts() {
       reset = null;
       password = '';
     "
-    ><form @submit.prevent="resetPassword">
-      <p>{{ reset.name }}（{{ reset.login_account }}）</p>
-      <label class="field"
-        >新密码<input
-          v-model="password"
-          type="password"
-          minlength="12"
-          maxlength="72"
-          required
-          autocomplete="new-password"
-        /><span>至少12个字符；保存后该账号原登录凭证失效。</span></label
-      >
-      <p v-if="error" class="alert error">{{ error }}</p>
-      <button class="button primary" :disabled="busy">确认重置</button>
-    </form></Modal
   >
+    <template #actions="{ formId }">
+      <button class="button primary" :disabled="busy" :form="`${formId}-1`">
+        确认重置
+      </button>
+    </template>
+    <template #default="{ formId }"
+      ><form @submit.prevent="resetPassword" :id="`${formId}-1`">
+        <p>{{ reset.name }}（{{ reset.login_account }}）</p>
+        <label class="field"
+          >新密码<input
+            v-model="password"
+            type="password"
+            minlength="12"
+            maxlength="72"
+            required
+            autocomplete="new-password"
+          /><span>至少12个字符；保存后该账号原登录凭证失效。</span></label
+        >
+        <p v-if="error" class="alert error">{{ error }}</p>
+      </form>
+    </template>
+  </Modal>
   <Modal
     v-if="importing"
     :open="true"
@@ -191,56 +203,65 @@ async function importProducts() {
     title="导入通用套餐"
     wide
     @close="importing = false"
-    ><form @submit.prevent="importProducts">
-      <p>
-        将选中套餐及套餐价、超额价、功能费、卡板价复制到客户；已有的关联会跳过，不覆盖客户已维护的价格。
-      </p>
-      <label class="field"
-        >客户<select v-model="agent" required>
-          <option value="">请选择客户</option>
-          <option v-for="a in agents" :value="String(a.id)" :key="a.id">
-            {{ a.name }}（{{ a.id }}）
-          </option>
-        </select></label
+  >
+    <template #actions="{ formId }">
+      <button
+        class="button primary"
+        :disabled="busy || !agent || !ids.length"
+        :form="`${formId}-1`"
       >
-      <label class="field"
-        >搜索套餐<input v-model="keyword" placeholder="套餐名称"
-      /></label>
-      <div class="list-table table-scroll" style="max-height: 350px">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th class="list-selection-heading">选择</th>
-              <th>套餐名称</th>
-              <th class="field-business">运营商</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="p in products.filter((p) =>
-                String(p.name).includes(keyword),
-              )"
-              :key="p.id"
-            >
-              <td>
-                <input
-                  v-model="ids"
-                  type="checkbox"
-                  class="row-selection"
-                  :value="Number(p.id)"
-                  :aria-label="`选择${p.name}`"
-                />
-              </td>
-              <td>{{ p.name }}</td>
-              <td>{{ p.carrier_type }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <p v-if="error" class="alert error">{{ error }}</p>
-      <button class="button primary" :disabled="busy || !agent || !ids.length">
         确认导入 {{ ids.length }} 个套餐
       </button>
-    </form></Modal
-  >
+    </template>
+    <template #default="{ formId }"
+      ><form @submit.prevent="importProducts" :id="`${formId}-1`">
+        <p>
+          将选中套餐及套餐价、超额价、功能费、卡板价复制到客户；已有的关联会跳过，不覆盖客户已维护的价格。
+        </p>
+        <label class="field"
+          >客户<select v-model="agent" required>
+            <option value="">请选择客户</option>
+            <option v-for="a in agents" :value="String(a.id)" :key="a.id">
+              {{ a.name }}（{{ a.id }}）
+            </option>
+          </select></label
+        >
+        <label class="field"
+          >搜索套餐<input v-model="keyword" placeholder="套餐名称"
+        /></label>
+        <div class="list-table table-scroll" style="max-height: 350px">
+          <ColumnTable list-key="AdminLists-1" class="data-table">
+            <thead>
+              <tr>
+                <th class="list-selection-heading">选择</th>
+                <th>套餐名称</th>
+                <th class="field-business">运营商</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="p in products.filter((p) =>
+                  String(p.name).includes(keyword),
+                )"
+                :key="p.id"
+              >
+                <td>
+                  <input
+                    v-model="ids"
+                    type="checkbox"
+                    class="row-selection"
+                    :value="Number(p.id)"
+                    :aria-label="`选择${p.name}`"
+                  />
+                </td>
+                <td>{{ p.name }}</td>
+                <td>{{ p.carrier_type }}</td>
+              </tr>
+            </tbody>
+          </ColumnTable>
+        </div>
+        <p v-if="error" class="alert error">{{ error }}</p>
+      </form>
+    </template>
+  </Modal>
 </template>

@@ -240,8 +240,6 @@ public class CarrierTrafficPools {
     actor.require(MODULE, "view");
     actor.require(MODULE, "export");
     var q = query(keyword, status, supplierId, accountId);
-    if (db.count("SELECT COUNT(*) " + q.from(), q.args()) > 100000)
-      throw Api.bad("单次最多导出10万条，请缩小筛选范围");
     return withUsage(
         db.rows("SELECT " + COLUMNS + " " + q.from() + " ORDER BY p.id DESC", q.args()));
   }

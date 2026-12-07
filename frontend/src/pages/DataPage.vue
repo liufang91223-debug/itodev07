@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { fetchListRows, saveListCsv } from "../listExport";
 import { filtersFor } from "../listFilters";
 import DateRangePicker from "../components/DateRangePicker.vue";
 import { columnGroup } from "../columnColors";
 import PaymentConfirmation from "../components/PaymentConfirmation.vue";
 import { isStatusField } from "../status";
 import StatusBadge from "../components/StatusBadge.vue";
+import HolderBadge from "../components/HolderBadge.vue";
 import {
   computed,
   onMounted,
@@ -33,6 +35,7 @@ import {
 import { useSession, permissionKey } from "../stores/session";
 import { request, download, money, date, type Row } from "../api/http";
 import Modal from "../components/Modal.vue";
+import PermissionMatrix from "../components/PermissionMatrix.vue";
 import DeleteConfirmation from "../components/DeleteConfirmation.vue";
 import ProductPricing from "../components/ProductPricing.vue";
 import CustomerForm from "../components/CustomerForm.vue";
@@ -86,6 +89,9 @@ const columns = computed(() => {
   const primary = visible.find((c) => c.key === primaryKeys[key]);
   return primary ? [primary, ...visible.filter((c) => c !== primary)] : visible;
 });
+const newColumnsAfter = key === "card-transfers"
+  ? { anchor: "key:iccid", keys: ["key:msisdn", "key:imsi"] }
+  : undefined;
 const rows = ref<Row[]>([]),
   total = ref(0),
   page = ref(1),
@@ -187,7 +193,7 @@ const primaryFilterCount = computed(() => key === "agents" && session.actor === 
 const moreFilters = ref(false);
 const defaultFilters = (): Record<string, string> => key === "agents" && session.actor === "admin"
   ? { status: "1", agent_level: "1" }
-  : {};
+  : key === "business-persons" ? { status: "1" } : {};
 const filterValues = ref<Record<string, string>>(
   { ...defaultFilters(), ...Object.fromEntries(
     listFilters.value
@@ -284,8 +290,10 @@ async function load() {
   busy.value = true;
   error.value = "";
   try {
-    const result = await request(`/${config.endpoint || key}?${query()}`);
+    const requestedQuery = query();
+    const result = await request(`/${config.endpoint || key}?${requestedQuery}`);
     if (version !== loadVersion) return;
+    appliedQuery.value = requestedQuery;
     rows.value = result.items;
     for (const field of scopedFilters.value) {
       const name = result.items[0]?.[field.rowName || field.key];
@@ -349,6 +357,7 @@ function showValue(row: Row, column: Column) {
       ({ 0: "无效", 1: "正常", 2: "冻结" } as Record<number, string>)[v] ||
       String(v)
     );
+  if (column.key === "login_account") return String(v);
   return labels[String(v)] || String(v);
 }
 const detail = ref<Row | null>(null);
@@ -1057,23 +1066,27 @@ async function executeAction() {
   }
 }
 const exportBusy = ref(false);
+const appliedQuery = ref<string | null>(null);
 async function exportRows() {
+  if (exportBusy.value || busy.value || appliedQuery.value === null) return;
   exportBusy.value = true;
   error.value = "";
+  const filters = new URLSearchParams(appliedQuery.value);
+  filters.delete("page");
+  filters.delete("size");
+  const exportColumns = columns.value;
   try {
     if (key === "base-carrier-products") {
       await download(`/${key}/export`, `${config.title}.xlsx`, {
         method: "POST",
-        body: JSON.stringify({
-          name: filterValues.value.name || "",
-          ...carrierFilters.value,
-        }),
+        body: JSON.stringify(Object.fromEntries(filters)),
       });
-    } else
-      await download(
-        `/${key}/export?${query()}`,
-        `${config.title}-${new Date().toISOString().slice(0, 10)}.csv`,
-      );
+    } else {
+      const exportedRows = config.export
+        ? (await request<Row[]>(`/${key}/export-data?${filters}`)).data
+        : await fetchListRows(`/${config.endpoint || key}`, filters);
+      saveListCsv(`${config.title}-${new Date().toISOString().slice(0, 10)}.csv`, exportedRows, exportColumns, showValue);
+    }
     notice.value = "导出文件已下载";
   } catch (e) {
     error.value = (e as Error).message;
@@ -1145,28 +1158,32 @@ onMounted(load);
     title="确认批量操作"
     @close="!saving && (batchAction = '')"
   >
-    <p>
-      确认对选中的 {{ selectedRows.length }} 条记录执行{{
-        batchAction === "delete"
-          ? "删除"
-          : batchAction === "enable"
-            ? "生效"
-            : key === "agents"
-              ? "冻结"
-              : "失效"
-      }}？
-    </p>
-    <p v-if="key === 'agents' && batchAction === 'delete'">
-      删除客户将同时删除其全部下级单位的账号，请确认客户范围。
-    </p>
-    <div v-if="formError" class="alert error">{{ formError }}</div>
-    <div class="modal-footer">
-      <button class="button" :disabled="saving" @click="batchAction = ''">
-        取消</button
-      ><button class="button primary" :disabled="saving" @click="runBatch">
-        确认执行
-      </button>
-    </div>
+    <template #actions>
+      <div class="modal-footer">
+        <button class="button" :disabled="saving" @click="batchAction = ''">
+          取消</button
+        ><button class="button primary" :disabled="saving" @click="runBatch">
+          确认执行
+        </button>
+      </div>
+    </template>
+    <template #default>
+      <p>
+        确认对选中的 {{ selectedRows.length }} 条记录执行{{
+          batchAction === "delete"
+            ? "删除"
+            : batchAction === "enable"
+              ? "生效"
+              : key === "agents"
+                ? "冻结"
+                : "失效"
+        }}？
+      </p>
+      <p v-if="key === 'agents' && batchAction === 'delete'">
+        删除客户将同时删除其全部下级单位的账号，请确认客户范围。
+      </p>
+      <div v-if="formError" class="alert error">{{ formError }}</div>
+    </template>
   </Modal>
   <section class="data-page" :class="{ 'client-card-list': key === 'cards' && session.actor === 'client' }">
     <div class="page-heading">
@@ -1177,6 +1194,7 @@ onMounted(load);
       </div>
       <div class="heading-actions">
         <slot name="heading-actions" />
+        <span id="list-column-tools" />
         <div
           v-if="accessible && batchSupported"
           class="heading-actions list-batch-actions"
@@ -1214,9 +1232,9 @@ onMounted(load);
         />
         </div>
         <button
-          v-if="config.export && can('export')"
+          v-if="accessible && (session.actor === 'client' || session.can(key, 'export'))"
           class="button"
-          :disabled="exportBusy"
+          :disabled="exportBusy || busy || appliedQuery === null"
           @click="exportRows"
         >
           <Download :size="16" />{{
@@ -1342,28 +1360,105 @@ onMounted(load);
           </div>
         </form>
         </div>
-        <Modal v-if="moreFilters" :open="true" title="更多查询" wide draggable @close="moreFilters = false">
-          <form class="advanced-filter-form" @submit.prevent="search(); moreFilters = false">
-            <div class="advanced-filter-grid">
-              <label v-for="field in listFilters" v-show="field.key !== 'to_date'" :key="field.key" class="field">
-                <span>{{ field.key === "from_date" ? "日期" : field.label }}</span>
-                <DateRangePicker v-if="field.key === 'from_date'" v-model:start="filterValues.from_date" v-model:end="filterValues.to_date" label="日期" />
-                <select v-else-if="field.type === 'select'" v-model="filterValues[field.key]" :aria-label="field.label + '筛选'" @change="editNameFilter(field.key)">
-                  <option value="">全部</option>
-                  <option v-for="option in field.options" :key="option[0]" :value="String(option[0])">{{ labels[String(option[0])] || option[1] }}</option>
-                </select>
-                <input v-else v-model="filterValues[field.key]" :type="field.inputType || 'text'" :aria-label="field.label + '筛选'" :placeholder="field.label" maxlength="200" @input="editNameFilter(field.key)" />
-              </label>
-              <label v-for="field in carrierFilterFields" :key="field.key" class="field">
-                <span>{{ field.label }}筛选</span>
-                <select v-model="carrierFilters[field.key]" :aria-label="field.label + '筛选'">
-                  <option value="">全部</option>
-                  <option v-for="option in field.options" :key="option[0]" :value="String(option[0])">{{ option[1] }}</option>
-                </select>
-              </label>
+        <Modal
+          v-if="moreFilters"
+          :open="true"
+          title="更多查询"
+          wide
+          draggable
+          @close="moreFilters = false"
+        >
+          <template #actions="{ formId }">
+            <div class="advanced-filter-actions">
+              <button
+                class="button"
+                type="button"
+                :disabled="busy"
+                @click="resetFilters"
+                :form="`${formId}-1`"
+              >
+                重置</button
+              ><button
+                class="button primary"
+                type="submit"
+                :disabled="busy"
+                :form="`${formId}-1`"
+              >
+                查询
+              </button>
             </div>
-            <div class="advanced-filter-actions"><button class="button" type="button" :disabled="busy" @click="resetFilters">重置</button><button class="button primary" type="submit" :disabled="busy">查询</button></div>
-          </form>
+          </template>
+          <template #default="{ formId }">
+            <form
+              class="advanced-filter-form"
+              @submit.prevent="
+                search();
+                moreFilters = false;
+              "
+              :id="`${formId}-1`"
+            >
+              <div class="advanced-filter-grid">
+                <label
+                  v-for="field in listFilters"
+                  v-show="field.key !== 'to_date'"
+                  :key="field.key"
+                  class="field"
+                >
+                  <span>{{ field.key === "from_date" ? "日期" : field.label }}</span>
+                  <DateRangePicker
+                    v-if="field.key === 'from_date'"
+                    v-model:start="filterValues.from_date"
+                    v-model:end="filterValues.to_date"
+                    label="日期"
+                  />
+                  <select
+                    v-else-if="field.type === 'select'"
+                    v-model="filterValues[field.key]"
+                    :aria-label="field.label + '筛选'"
+                    @change="editNameFilter(field.key)"
+                  >
+                    <option value="">全部</option>
+                    <option
+                      v-for="option in field.options"
+                      :key="option[0]"
+                      :value="String(option[0])"
+                    >
+                      {{ labels[String(option[0])] || option[1] }}
+                    </option>
+                  </select>
+                  <input
+                    v-else
+                    v-model="filterValues[field.key]"
+                    :type="field.inputType || 'text'"
+                    :aria-label="field.label + '筛选'"
+                    :placeholder="field.label"
+                    maxlength="200"
+                    @input="editNameFilter(field.key)"
+                  />
+                </label>
+                <label
+                  v-for="field in carrierFilterFields"
+                  :key="field.key"
+                  class="field"
+                >
+                  <span>{{ field.label }}筛选</span>
+                  <select
+                    v-model="carrierFilters[field.key]"
+                    :aria-label="field.label + '筛选'"
+                  >
+                    <option value="">全部</option>
+                    <option
+                      v-for="option in field.options"
+                      :key="option[0]"
+                      :value="String(option[0])"
+                    >
+                      {{ option[1] }}
+                    </option>
+                  </select>
+                </label>
+              </div>
+            </form>
+          </template>
         </Modal>
         <div v-if="busy && !rows.length" class="empty-state">
           <LoaderCircle class="spinning" :size="30" /><span>正在读取数据…</span>
@@ -1379,14 +1474,18 @@ onMounted(load);
           }}</span>
         </div>
         <div
-          v-else
+          v-show="busy || rows.length"
           class="list-table table-wrap"
           :class="{ 'is-loading': busy }"
           tabindex="0"
           role="region"
           :aria-label="config.title + '列表，可横向滚动'"
         >
-          <table>
+          <ColumnTable
+            list-key="DataPage-main"
+            tools-target="#list-column-tools"
+            :new-columns-after="newColumnsAfter"
+          >
             <thead>
               <tr>
                 <th v-if="hasSelection">
@@ -1460,7 +1559,10 @@ onMounted(load);
                   >
                     {{ detailLabel(row, c) }}
                   </button>
-                  <StatusBadge
+                  <HolderBadge
+                    v-else-if="['current_holder_name', 'from_agent_name', 'to_agent_name'].includes(c.key)"
+                    :value="row[c.key]"
+                  /><StatusBadge
                     v-else-if="c.format === 'status' || isStatusField(c.key)"
                     :value="row[c.key]"
                     :label="showValue(row, c)"
@@ -1563,7 +1665,7 @@ onMounted(load);
                 </td>
               </tr>
             </tbody>
-          </table>
+          </ColumnTable>
         </div>
         <div class="pagination">
           <span>共 {{ total.toLocaleString() }} 条记录</span>
@@ -1601,141 +1703,161 @@ onMounted(load);
       :title="`${config.title} · 记录详情`"
       wide
       @close="detail = null"
-      ><dl v-if="detail" class="detail-grid">
-        <div
-          v-for="c in detailColumns"
-          :key="c.key"
-          :class="{
-            'full-width': [
-              'content',
-              'remark',
-              'remarks',
-              'description',
-            ].includes(c.key),
-          }"
-        >
-          <dt>{{ c.label }}</dt>
-          <dd>
-            <StatusBadge
-              v-if="c.format === 'status' || isStatusField(c.key)"
-              :value="detail[c.key]"
-              :label="showValue(detail, c)"
-            />
-            <template v-else>{{ showValue(detail, c) }}</template>
-          </dd>
-        </div>
-      </dl>
-      <section v-if="paymentHistory.length" class="customer-section">
-        <h3>支付确认历史</h3>
-        <div class="list-table table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th class="field-finance">金额</th>
-                <th class="field-finance">支付状态</th>
-                <th>备注</th>
-                <th>确认人</th>
-                <th class="field-state">确认时间</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="entry in paymentHistory" :key="entry.id">
-                <td>¥{{ money(entry.amount) }}</td>
-                <td>
-                  <StatusBadge
-                    :value="entry.payment_status"
-                    :label="
-                      ({paid:'已支付',pending_confirm:'待确认',rejected:'已驳回'} as Record<string,string>)[entry.payment_status] || '—'
-                    "
-                  />
-                </td>
-                <td>{{ entry.payment_note || "—" }}</td>
-                <td>{{ entry.actor_name }}</td>
-                <td>{{ date(entry.created_at) }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-      <section v-if="key === 'agents'" class="customer-section">
-        <div class="section-heading"><h3>客户联系人</h3></div>
-        <p v-if="!detail?.contacts?.length" class="muted">暂无联系人</p>
-        <div v-else class="list-table table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>联系人</th>
-                <th>联系电话</th>
-                <th>座机</th>
-                <th>部门</th>
-                <th>邮箱</th>
-                <th>地址</th>
-                <th>默认</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="c in detail?.contacts" :key="c.id">
-                <td>{{ c.name }}</td>
-                <td>{{ c.phone || "—" }}</td>
-                <td>{{ c.landline || "—" }}</td>
-                <td>{{ c.department || "—" }}</td>
-                <td>{{ c.email || "—" }}</td>
-                <td>
-                  {{
-                    [
-                      c.province_name,
-                      c.city_name === c.province_name ? "" : c.city_name,
-                      c.district_name,
-                      c.address,
-                    ]
-                      .filter(Boolean)
-                      .join(" ") || "—"
-                  }}
-                </td>
-                <td>{{ Number(c.is_default) === 1 ? "是" : "否" }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-      <div
-        v-if="key === 'orders' && detail?.items?.length"
-        class="list-table table-wrap"
-      >
-        <table>
-          <thead>
-            <tr>
-              <th>套餐 / 卡片规格</th>
-              <th>数量</th>
-              <th class="field-state">周期</th>
-              <th class="field-finance">套餐费</th>
-              <th class="field-finance">卡板费</th>
-              <th class="field-finance">功能费</th>
-              <th class="field-finance">小计</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="item in detail.items" :key="item.id">
-              <td>
-                {{ item.product_name
-                }}<small class="cell-subtext">{{ item.card_type_desc }}</small>
-              </td>
-              <td>{{ item.quantity }}</td>
-              <td>{{ item.period_count }}</td>
-              <td>¥{{ money(item.package_fee) }}</td>
-              <td>¥{{ money(item.card_fee) }}</td>
-              <td>¥{{ money(item.function_fee_total) }}</td>
-              <td class="amount">¥{{ money(item.subtotal) }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div class="form-actions">
-        <slot v-if="detail" name="detail-actions" :row="detail" />
-        <button v-if="detail && availableActions(detail).delete" class="button danger" @click="confirmAction('delete', detail)">删除</button>
-        <button class="button" @click="detail = null">关闭</button>
-      </div></Modal
     >
+      <template #actions>
+        <div class="form-actions">
+          <slot v-if="detail" name="detail-actions" :row="detail" />
+          <button
+            v-if="detail && availableActions(detail).delete"
+            class="button danger"
+            @click="confirmAction('delete', detail)"
+          >
+            删除
+          </button>
+          <button class="button" @click="detail = null">关闭</button>
+        </div>
+      </template>
+      <template #default
+        ><dl v-if="detail" class="detail-grid">
+          <div
+            v-for="c in detailColumns"
+            :key="c.key"
+            :class="{
+              'full-width': [
+                'content',
+                'remark',
+                'remarks',
+                'description',
+              ].includes(c.key),
+            }"
+          >
+            <dt>{{ c.label }}</dt>
+            <dd>
+              <HolderBadge
+                v-if="
+                  [
+                    'current_holder_name',
+                    'from_agent_name',
+                    'to_agent_name',
+                  ].includes(c.key)
+                "
+                :value="detail[c.key]"
+              /><StatusBadge
+                v-else-if="c.format === 'status' || isStatusField(c.key)"
+                :value="detail[c.key]"
+                :label="showValue(detail, c)"
+              />
+              <template v-else>{{ showValue(detail, c) }}</template>
+            </dd>
+          </div>
+        </dl>
+        <section v-if="paymentHistory.length" class="customer-section">
+          <h3>支付确认历史</h3>
+          <div class="list-table table-wrap">
+            <ColumnTable list-key="DataPage-2">
+              <thead>
+                <tr>
+                  <th class="field-finance">金额</th>
+                  <th class="field-finance">支付状态</th>
+                  <th>备注</th>
+                  <th>确认人</th>
+                  <th class="field-state">确认时间</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="entry in paymentHistory" :key="entry.id">
+                  <td>¥{{ money(entry.amount) }}</td>
+                  <td>
+                    <StatusBadge
+                      :value="entry.payment_status"
+                      :label="
+                        ({paid:'已支付',pending_confirm:'待确认',rejected:'已驳回'} as Record<string,string>)[entry.payment_status] || '—'
+                      "
+                    />
+                  </td>
+                  <td>{{ entry.payment_note || "—" }}</td>
+                  <td>{{ entry.actor_name }}</td>
+                  <td>{{ date(entry.created_at) }}</td>
+                </tr>
+              </tbody>
+            </ColumnTable>
+          </div>
+        </section>
+        <section v-if="key === 'agents'" class="customer-section">
+          <div class="section-heading"><h3>客户联系人</h3></div>
+          <p v-if="!detail?.contacts?.length" class="muted">暂无联系人</p>
+          <div v-else class="list-table table-wrap">
+            <ColumnTable list-key="DataPage-3">
+              <thead>
+                <tr>
+                  <th>联系人</th>
+                  <th>联系电话</th>
+                  <th>座机</th>
+                  <th>部门</th>
+                  <th>邮箱</th>
+                  <th>地址</th>
+                  <th>默认</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="c in detail?.contacts" :key="c.id">
+                  <td>{{ c.name }}</td>
+                  <td>{{ c.phone || "—" }}</td>
+                  <td>{{ c.landline || "—" }}</td>
+                  <td>{{ c.department || "—" }}</td>
+                  <td>{{ c.email || "—" }}</td>
+                  <td>
+                    {{
+                      [
+                        c.province_name,
+                        c.city_name === c.province_name ? "" : c.city_name,
+                        c.district_name,
+                        c.address,
+                      ]
+                        .filter(Boolean)
+                        .join(" ") || "—"
+                    }}
+                  </td>
+                  <td>{{ Number(c.is_default) === 1 ? "是" : "否" }}</td>
+                </tr>
+              </tbody>
+            </ColumnTable>
+          </div>
+        </section>
+        <div
+          v-if="key === 'orders' && detail?.items?.length"
+          class="list-table table-wrap"
+        >
+          <ColumnTable list-key="DataPage-4">
+            <thead>
+              <tr>
+                <th>套餐 / 卡片规格</th>
+                <th>数量</th>
+                <th class="field-state">周期</th>
+                <th class="field-finance">套餐费</th>
+                <th class="field-finance">卡板费</th>
+                <th class="field-finance">功能费</th>
+                <th class="field-finance">小计</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="item in detail.items" :key="item.id">
+                <td>
+                  {{ item.product_name
+                  }}<small class="cell-subtext">{{ item.card_type_desc }}</small>
+                </td>
+                <td>{{ item.quantity }}</td>
+                <td>{{ item.period_count }}</td>
+                <td>¥{{ money(item.package_fee) }}</td>
+                <td>¥{{ money(item.card_fee) }}</td>
+                <td>¥{{ money(item.function_fee_total) }}</td>
+                <td class="amount">¥{{ money(item.subtotal) }}</td>
+              </tr>
+            </tbody>
+          </ColumnTable>
+        </div>
+      </template>
+    </Modal>
     <ProductPricing
       v-if="pricing"
       :resource="key"
@@ -1759,147 +1881,158 @@ onMounted(load);
       :busy="saving"
       :wide="fields.length > 5"
       @close="editing = false"
-      ><form @submit.prevent="save">
-        <div v-if="key === 'orders'" class="alert">
-          新订单默认为待支付，可在订单列表登记线下付款。
-        </div>
-        <div v-if="key === 'agent-products' && editId" class="alert">
-          <p>客户：{{ model.agent_name }}</p>
-          <p>通用套餐：{{ model.product_name }}</p>
-          <small>客户和通用套餐关联创建后不能修改。</small>
-        </div>
-        <CustomerForm
-          v-if="key === 'agents'"
-          :fields="fields"
-          :model="model"
-          :regions="regions"
-          :busy="saving"
-          @toggle-account="toggleAccount"
-        />
-        <div v-else class="form-grid" :class="{ single: fields.length <= 5 }">
-          <label
-            v-for="f in fields"
-            :key="f.key"
-            class="field"
-            :class="{ 'full-width': f.type === 'textarea' }"
-            ><span
-              >{{ f.label }}<b v-if="f.required" class="required"> *</b></span
-            ><textarea
-              v-if="f.type === 'textarea'"
-              v-model="model[f.key]"
-              :required="f.required"
-              :maxlength="f.max"
-              rows="5"
-              :disabled="saving"
-            /><select
-              v-else-if="f.type === 'select'"
-              v-model="model[f.key]"
-              :required="f.required"
-              :disabled="saving"
-            >
-              <option value="" :disabled="!f.clearable">
-                {{ f.clearable ? "不选择" : "请选择" }}
-              </option>
-              <option
-                v-for="option in f.options"
-                :key="option[0]"
-                :value="option[0]"
-              >
-                {{ option[1] }}
-              </option></select
-            ><input
-              v-else
-              v-model="model[f.key]"
-              :type="
-                ['money', 'number'].includes(f.type || '')
-                  ? 'number'
-                  : f.type || 'text'
-              "
-              :required="
-                f.required ||
-                (key === 'admin-users' && f.key === 'password' && !editId)
-              "
-              :maxlength="f.max"
-              :step="
-                f.type === 'money'
-                  ? '0.01'
-                  : f.type === 'number'
-                    ? '1'
-                    : undefined
-              "
-              :min="['money', 'number'].includes(f.type || '') ? 0 : undefined"
-              :autocomplete="f.type === 'password' ? 'new-password' : 'off'"
-              :disabled="saving"
-            /><small v-if="f.hint">{{ f.hint }}</small></label
-          >
-        </div>
-        <PaymentConfirmation
-          v-if="
-            key === 'recharge-orders' &&
-            session.actor !== 'client'
-          "
-          v-model:status="paymentStatus"
-          v-model:note="paymentNote"
-          :amount="model.total_amount ?? model.amount"
-          :disabled="saving"
-        />
-        <p v-if="key === 'recharge-orders'" class="field-help">
-          {{
-            session.actor === "client"
-              ? "此处登记线下付款及付款约定，支持预付或后付，不影响订单流转。"
-              : "此处登记线下收款及审批情况，不增加可消费钱包余额，也不作为下单前提。"
-          }}
-        </p>
-        <label v-if="deepWarning" class="alert warning">
-          <input
-            v-model="deepConfirmed"
-            type="checkbox"
-            :disabled="saving"
-            required
-          />
-          {{ deepWarning }}勾选表示确认收回。
-        </label>
-        <div v-if="formError" class="alert error" role="alert">
-          {{ formError }}
-        </div>
+    >
+      <template #actions="{ formId }">
         <div class="form-actions">
           <button
             type="button"
             class="button"
             :disabled="saving"
             @click="editing = false"
+            :form="`${formId}-1`"
           >
             取消</button
-          ><button class="button primary" :disabled="saving">
+          ><button
+            class="button primary"
+            :disabled="saving"
+            :form="`${formId}-1`"
+          >
             {{ saving ? "正在保存…" : "确认保存" }}
           </button>
         </div>
-      </form></Modal
-    >
+      </template>
+      <template #default="{ formId }"
+        ><form @submit.prevent="save" :id="`${formId}-1`">
+          <div v-if="key === 'orders'" class="alert">
+            新订单默认为待支付，可在订单列表登记线下付款。
+          </div>
+          <div v-if="key === 'agent-products' && editId" class="alert">
+            <p>客户：{{ model.agent_name }}</p>
+            <p>通用套餐：{{ model.product_name }}</p>
+            <small>客户和通用套餐关联创建后不能修改。</small>
+          </div>
+          <CustomerForm
+            v-if="key === 'agents'"
+            :fields="fields"
+            :model="model"
+            :regions="regions"
+            :busy="saving"
+            @toggle-account="toggleAccount"
+          />
+          <div v-else class="form-grid" :class="{ single: fields.length <= 5 }">
+            <label
+              v-for="f in fields"
+              :key="f.key"
+              class="field"
+              :class="{ 'full-width': f.type === 'textarea' }"
+              ><span
+                >{{ f.label }}<b v-if="f.required" class="required"> *</b></span
+              ><textarea
+                v-if="f.type === 'textarea'"
+                v-model="model[f.key]"
+                :required="f.required"
+                :maxlength="f.max"
+                rows="3"
+                :disabled="saving"
+              /><select
+                v-else-if="f.type === 'select'"
+                v-model="model[f.key]"
+                :required="f.required"
+                :disabled="saving"
+              >
+                <option value="" :disabled="!f.clearable">
+                  {{ f.clearable ? "不选择" : "请选择" }}
+                </option>
+                <option
+                  v-for="option in f.options"
+                  :key="option[0]"
+                  :value="option[0]"
+                >
+                  {{ option[1] }}
+                </option></select
+              ><input
+                v-else
+                v-model="model[f.key]"
+                :type="
+                  ['money', 'number'].includes(f.type || '')
+                    ? 'number'
+                    : f.type || 'text'
+                "
+                :required="
+                  f.required ||
+                  (key === 'admin-users' && f.key === 'password' && !editId)
+                "
+                :maxlength="f.max"
+                :step="
+                  f.type === 'money'
+                    ? '0.01'
+                    : f.type === 'number'
+                      ? '1'
+                      : undefined
+                "
+                :min="['money', 'number'].includes(f.type || '') ? 0 : undefined"
+                :autocomplete="f.type === 'password' ? 'new-password' : 'off'"
+                :disabled="saving"
+              /><small v-if="f.hint">{{ f.hint }}</small></label
+            >
+          </div>
+          <PaymentConfirmation
+            v-if="key === 'recharge-orders' && session.actor !== 'client'"
+            v-model:status="paymentStatus"
+            v-model:note="paymentNote"
+            :amount="model.total_amount ?? model.amount"
+            :disabled="saving"
+          />
+          <p v-if="key === 'recharge-orders'" class="field-help">
+            {{
+              session.actor === "client"
+                ? "此处登记线下付款及付款约定，支持预付或后付，不影响订单流转。"
+                : "此处登记线下收款及审批情况，不增加可消费钱包余额，也不作为下单前提。"
+            }}
+          </p>
+          <label v-if="deepWarning" class="alert warning">
+            <input
+              v-model="deepConfirmed"
+              type="checkbox"
+              :disabled="saving"
+              required
+            />
+            {{ deepWarning }}勾选表示确认收回。
+          </label>
+          <div v-if="formError" class="alert error" role="alert">
+            {{ formError }}
+          </div>
+        </form>
+      </template>
+    </Modal>
     <Modal
       :open="confirmingAccountDisable"
       title="确认关闭账号"
       @close="confirmingAccountDisable = false"
     >
-      <p class="confirmation-text">
-        确认关闭该客户的登录账号？保存后，该账号将无法登录，已登录的会话也会失效。客户资料、业务数据及原有账号密码会保留，可重新开启。
-      </p>
-      <div class="form-actions">
-        <button
-          type="button"
-          class="button"
-          @click="confirmingAccountDisable = false"
-        >
-          取消
-        </button>
-        <button
-          type="button"
-          class="button primary"
-          @click="confirmAccountDisable"
-        >
-          确认关闭
-        </button>
-      </div>
+      <template #actions>
+        <div class="form-actions">
+          <button
+            type="button"
+            class="button"
+            @click="confirmingAccountDisable = false"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            class="button primary"
+            @click="confirmAccountDisable"
+          >
+            确认关闭
+          </button>
+        </div>
+      </template>
+      <template #default>
+        <p class="confirmation-text">
+          确认关闭该客户的登录账号？保存后，该账号将无法登录，已登录的会话也会失效。客户资料、业务数据及原有账号密码会保留，可重新开启。
+        </p>
+      </template>
     </Modal>
     <DeleteConfirmation
       :open="action?.type === 'delete'"
@@ -1914,137 +2047,189 @@ onMounted(load);
       :title="actionTitle"
       :busy="saving"
       @close="action = null"
-      ><form v-if="action" @submit.prevent="executeAction">
-        <template v-if="action.type === 'payment'">
-          <p>订单金额：¥{{ money(action.row.total_amount) }}；{{ session.actor === 'client' ? '已确认付款' : '已确认收款' }}：¥{{ money(action.row.confirmed_amount || 0) }}</p>
-          <label class="field">本次付款金额<input v-model="paymentAmount" type="number" step="0.01" min="0.01" required /></label>
-          <label class="field">线下付款信息<textarea v-model="paymentNote" maxlength="500" rows="3" /></label>
-          <label class="field">延期天数<input v-model="deferDays" type="number" min="1" max="3650" step="1" /></label>
-          <button type="button" class="button" :disabled="saving || !deferDays" @click="deferPayment">延期支付</button>
-        </template>
-        <p v-else-if="action.type === 'order-confirm' || action.type === 'order-reject'">待确认金额：¥{{ money(action.row.pending_payment_amount) }}</p>
-        <template v-else-if="['approve', 'pay'].includes(action.type)">
-          <PaymentConfirmation
-            v-model:status="paymentStatus"
-            v-model:note="paymentNote"
-            :amount="action.row.total_amount ?? action.row.amount"
-            :disabled="saving"
-          />
-          <p v-if="action.type === 'approve'" class="field-help">
-            收款登记可在未支付时通过审核；实际付款后再次确认即可。本操作不增加钱包余额。
-          </p>
-        </template>
-        <label v-else-if="action.type === 'request-payment'" class="field">
-          线下付款信息<textarea
-            v-model="paymentNote"
-            required
-            maxlength="500"
-            rows="4"
-            :disabled="saving"
-            placeholder="请填写付款时间、方式及凭证等信息"
-          />
-          <small>提交后仍为待支付，等待管理端核实确认。</small>
-        </label>
-        <p
-          v-else-if="
-            action.type === 'cancel-order' || action.type === 'return-order'
-          "
-        >
-          确认处理订单「{{
-            action.row.order_no
-          }}」？系统会检查是否已经划拨。已交付的订单无法在这里撤回，支付记录会保留。
-        </p>
-        <p v-if="['cancel-order', 'return-order'].includes(action.type) && Number(action.row.confirmed_amount) > 0">{{ session.actor === 'client' ? '已确认付款' : '已确认收款' }}：¥{{ money(action.row.confirmed_amount) }}；应退金额：¥{{ money(action.row.confirmed_amount) }}。<label><input type="checkbox" v-model="refundConfirmed" required /> 已线下退款</label></p>
-        <p v-if="action.type === 'to-cart'">
-          将可采购的套餐重新加入购物车，采用当前价格。再次操作会继续添加，请核对购物车数量。
-        </p>
-        <label
-          v-if="action.type === 'reject' || action.type === 'return-order' || action.type === 'order-reject'"
-          class="field"
-          >驳回原因<textarea
-            v-model="reason"
-            required
-            maxlength="500"
-            rows="4"
-            :disabled="saving"
-            placeholder="请填写明确的驳回原因"
-          />
-        </label>
-        <div v-if="formError" class="alert error" role="alert">
-          {{ formError }}
-        </div>
-        <div class="form-actions">
+    >
+      <template #actions="{ formId }">
+        <template v-if="action && action.type === 'payment'">
           <button
             type="button"
             class="button"
-            :disabled="saving"
-            @click="action = null"
+            :disabled="saving || !deferDays"
+            @click="deferPayment"
+            :form="`${formId}-1`"
           >
-            取消</button
-          ><button
-            class="button"
-            :class="
-              action.type === 'delete' || action.type === 'reject'
-                ? 'danger'
-                : 'primary'
-            "
-            :disabled="saving"
-          >
-            {{ saving ? "处理中…" : "确认" }}
+            延期支付
           </button>
-        </div>
-      </form></Modal
-    >
+        </template>
+        <template v-if="action">
+          <div class="form-actions">
+            <button
+              type="button"
+              class="button"
+              :disabled="saving"
+              @click="action = null"
+              :form="`${formId}-1`"
+            >
+              取消</button
+            ><button
+              class="button"
+              :class="
+                action.type === 'delete' || action.type === 'reject'
+                  ? 'danger'
+                  : 'primary'
+              "
+              :disabled="saving"
+              :form="`${formId}-1`"
+            >
+              {{ saving ? "处理中…" : "确认" }}
+            </button>
+          </div>
+        </template>
+      </template>
+      <template #default="{ formId }"
+        ><form v-if="action" @submit.prevent="executeAction" :id="`${formId}-1`">
+          <template v-if="action.type === 'payment'">
+            <p>
+              订单金额：¥{{ money(action.row.total_amount) }}；{{
+                session.actor === "client" ? "已确认付款" : "已确认收款"
+              }}：¥{{ money(action.row.confirmed_amount || 0) }}
+            </p>
+            <label class="field"
+              >本次付款金额<input
+                v-model="paymentAmount"
+                type="number"
+                step="0.01"
+                min="0.01"
+                required
+            /></label>
+            <label class="field"
+              >线下付款信息<textarea
+                v-model="paymentNote"
+                maxlength="500"
+                rows="3"
+              />
+            </label>
+            <label class="field"
+              >延期天数<input
+                v-model="deferDays"
+                type="number"
+                min="1"
+                max="3650"
+                step="1"
+            /></label>
+          </template>
+          <p
+            v-else-if="
+              action.type === 'order-confirm' || action.type === 'order-reject'
+            "
+          >
+            待确认金额：¥{{ money(action.row.pending_payment_amount) }}
+          </p>
+          <template v-else-if="['approve', 'pay'].includes(action.type)">
+            <PaymentConfirmation
+              v-model:status="paymentStatus"
+              v-model:note="paymentNote"
+              :amount="action.row.total_amount ?? action.row.amount"
+              :disabled="saving"
+            />
+            <p v-if="action.type === 'approve'" class="field-help">
+              收款登记可在未支付时通过审核；实际付款后再次确认即可。本操作不增加钱包余额。
+            </p>
+          </template>
+          <label v-else-if="action.type === 'request-payment'" class="field">
+            线下付款信息<textarea
+              v-model="paymentNote"
+              required
+              maxlength="500"
+              rows="4"
+              :disabled="saving"
+              placeholder="请填写付款时间、方式及凭证等信息"
+            />
+            <small>提交后仍为待支付，等待管理端核实确认。</small>
+          </label>
+          <p
+            v-else-if="
+              action.type === 'cancel-order' || action.type === 'return-order'
+            "
+          >
+            确认处理订单「{{
+              action.row.order_no
+            }}」？系统会检查是否已经划拨。已交付的订单无法在这里撤回，支付记录会保留。
+          </p>
+          <p
+            v-if="
+              ['cancel-order', 'return-order'].includes(action.type) &&
+              Number(action.row.confirmed_amount) > 0
+            "
+          >
+            {{ session.actor === "client" ? "已确认付款" : "已确认收款" }}：¥{{
+              money(action.row.confirmed_amount)
+            }}；应退金额：¥{{ money(action.row.confirmed_amount) }}。<label
+              ><input type="checkbox" v-model="refundConfirmed" required />
+              已线下退款</label
+            >
+          </p>
+          <p v-if="action.type === 'to-cart'">
+            将可采购的套餐重新加入购物车，采用当前价格。再次操作会继续添加，请核对购物车数量。
+          </p>
+          <label
+            v-if="
+              action.type === 'reject' ||
+              action.type === 'return-order' ||
+              action.type === 'order-reject'
+            "
+            class="field"
+            >驳回原因<textarea
+              v-model="reason"
+              required
+              maxlength="500"
+              rows="4"
+              :disabled="saving"
+              placeholder="请填写明确的驳回原因"
+            />
+          </label>
+          <div v-if="formError" class="alert error" role="alert">
+            {{ formError }}
+          </div>
+        </form>
+      </template>
+    </Modal>
     <Modal
       :open="!!permissionRole"
       :title="`${permissionRole?.name || ''} · 菜单权限`"
       :busy="saving"
       wide
       @close="permissionRole = null"
-      ><form @submit.prevent="savePermissions">
-        <p class="muted permission-hint">
-          选择此角色允许访问的菜单与操作，保存后立即生效。
-        </p>
-        <div class="table-wrap">
-          <table class="permission-table">
-            <thead>
-              <tr>
-                <th>菜单</th>
-                <th v-for="a in permissionActions" :key="a[0]">{{ a[1] }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="m in permissionMenus" :key="m.key">
-                <th>{{ m.title }}</th>
-                <td v-for="a in permissionActions" :key="a[0]">
-                  <input
-                    v-if="tree[permissionKey(m.key)]"
-                    v-model="tree[permissionKey(m.key)]![a[0]]"
-                    type="checkbox"
-                    :aria-label="`${m.title} ${a[1]}`"
-                    :disabled="saving"
-                  />
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <div v-if="formError" class="alert error" role="alert">
-          {{ formError }}
-        </div>
+    >
+      <template #actions="{ formId }">
         <div class="form-actions">
           <button
             type="button"
             class="button"
             :disabled="saving"
             @click="permissionRole = null"
+            :form="`${formId}-1`"
           >
             取消</button
-          ><button class="button primary" :disabled="saving">
+          ><button
+            class="button primary"
+            :disabled="saving"
+            :form="`${formId}-1`"
+          >
             {{ saving ? "正在保存…" : "保存权限" }}
           </button>
         </div>
-      </form></Modal
-    >
+      </template>
+      <template #default="{ formId }"
+        ><form @submit.prevent="savePermissions" :id="`${formId}-1`">
+          <p class="muted permission-hint">
+            选择此角色允许访问的菜单与操作，保存后立即生效。
+          </p>
+          <PermissionMatrix v-if="permissionRole" v-model="tree" :menus="permissionMenus" :actions="permissionActions" :disabled="saving" />
+          <div v-if="formError" class="alert error" role="alert">
+            {{ formError }}
+          </div>
+        </form>
+      </template>
+    </Modal>
   </section>
 </template>

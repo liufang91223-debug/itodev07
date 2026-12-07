@@ -87,116 +87,127 @@ async function save() {
     wide
     @close="emit('close')"
   >
-    <p v-if="loading" role="status">正在读取套餐资费…</p>
-    <form v-else @submit.prevent="save">
-      <div v-if="error" class="alert error" role="alert">{{ error }}</div>
-      <fieldset :disabled="busy || readonly || !loaded" class="pricing-fields">
-        <div v-if="binding" class="form-grid">
-          <label class="field"
-            >运营商套餐ID<input
-              v-model="model.operator_product_id"
-              maxlength="100"
-          /></label>
-          <label class="field"
-            >流量属性<select v-model="model.traffic_attribute">
-              <option value="">未设置</option>
-              <option>通用流量</option>
-              <option>定向流量</option>
-            </select></label
-          >
-          <label class="field"
-            >停机保号费（元/月）<input
-              v-model="model.suspend_fee"
-              type="number"
-              min="0"
-              step="0.01"
-          /></label>
-          <label class="field"
-            >状态<select v-model="model.status">
-              <option :value="1">有效</option>
-              <option :value="0">无效</option>
-            </select></label
-          >
-        </div>
-        <p>资费按周期数量维护。已被入库记录引用的档位需保留。</p>
-        <div
-          v-for="(tier, index) in model.tiers"
-          :key="tier.id || `new-${index}`"
-          class="tier-row"
-        >
-          <label class="field"
-            >周期数量<input
-              v-model="tier.period_count"
-              type="number"
-              required
-              min="1"
-              max="10000"
-          /></label>
-          <label class="field"
-            >套餐价格（元）<input
-              v-model="tier.price"
-              type="number"
-              required
-              min="0"
-              step="0.01"
-          /></label>
-          <label class="field"
-            >功能费（元/周期）<input
-              v-model="tier.function_fee"
-              type="number"
-              min="0"
-              step="0.01"
-          /></label>
-          <label class="field"
-            >超额资费（元）<input
-              v-model="tier.overspeed_fee"
-              type="number"
-              min="0"
-              step="0.01"
-          /></label>
-          <label class="field"
-            >超额资费单位<input
-              v-model="tier.overspeed_unit"
-              maxlength="50"
-              placeholder="如：元/MB"
-          /></label>
+    <template #actions="{ formId }">
+      <template v-if="!loading">
+        <div class="form-actions">
           <button
-            v-if="!readonly"
             type="button"
-            class="button danger"
-            @click="removeIndex = index"
+            class="button"
+            :disabled="busy"
+            @click="emit('close')"
+            :form="`${formId}-1`"
           >
-            移除档位 {{ Number(index) + 1 }}
+            {{ readonly ? "关闭" : "取消" }}</button
+          ><button
+            v-if="!readonly"
+            class="button primary"
+            :disabled="busy || !loaded"
+            :form="`${formId}-1`"
+          >
+            {{ busy ? "保存中…" : "保存配置" }}
           </button>
         </div>
-        <p v-if="!model.tiers?.length">暂无资费档位。</p>
-        <button
-          v-if="!readonly"
-          class="button"
-          type="button"
-          :disabled="model.tiers?.length >= 100"
-          @click="add"
+      </template>
+    </template>
+    <template #default="{ formId }">
+      <p v-if="loading" role="status">正在读取套餐资费…</p>
+      <form v-else @submit.prevent="save" :id="`${formId}-1`">
+        <div v-if="error" class="alert error" role="alert">{{ error }}</div>
+        <fieldset
+          :disabled="busy || readonly || !loaded"
+          class="pricing-fields"
         >
-          添加资费档位
-        </button>
-      </fieldset>
-      <div class="form-actions">
-        <button
-          type="button"
-          class="button"
-          :disabled="busy"
-          @click="emit('close')"
-        >
-          {{ readonly ? "关闭" : "取消" }}</button
-        ><button
-          v-if="!readonly"
-          class="button primary"
-          :disabled="busy || !loaded"
-        >
-          {{ busy ? "保存中…" : "保存配置" }}
-        </button>
-      </div>
-    </form>
+          <div v-if="binding" class="form-grid">
+            <label class="field"
+              >运营商套餐ID<input
+                v-model="model.operator_product_id"
+                maxlength="100"
+            /></label>
+            <label class="field"
+              >流量属性<select v-model="model.traffic_attribute">
+                <option value="">未设置</option>
+                <option>通用流量</option>
+                <option>定向流量</option>
+              </select></label
+            >
+            <label class="field"
+              >停机保号费（元/月）<input
+                v-model="model.suspend_fee"
+                type="number"
+                min="0"
+                step="0.01"
+            /></label>
+            <label class="field"
+              >状态<select v-model="model.status">
+                <option :value="1">有效</option>
+                <option :value="0">无效</option>
+              </select></label
+            >
+          </div>
+          <p>资费按周期数量维护。已被入库记录引用的档位需保留。</p>
+          <div
+            v-for="(tier, index) in model.tiers"
+            :key="tier.id || `new-${index}`"
+            class="tier-row"
+          >
+            <label class="field"
+              >周期数量<input
+                v-model="tier.period_count"
+                type="number"
+                required
+                min="1"
+                max="10000"
+            /></label>
+            <label class="field"
+              >套餐价格（元）<input
+                v-model="tier.price"
+                type="number"
+                required
+                min="0"
+                step="0.01"
+            /></label>
+            <label class="field"
+              >功能费（元/周期）<input
+                v-model="tier.function_fee"
+                type="number"
+                min="0"
+                step="0.01"
+            /></label>
+            <label class="field"
+              >超额资费（元）<input
+                v-model="tier.overspeed_fee"
+                type="number"
+                min="0"
+                step="0.01"
+            /></label>
+            <label class="field"
+              >超额资费单位<input
+                v-model="tier.overspeed_unit"
+                maxlength="50"
+                placeholder="如：元/MB"
+            /></label>
+            <button
+              v-if="!readonly"
+              type="button"
+              class="button danger"
+              @click="removeIndex = index"
+            >
+              移除档位 {{ Number(index) + 1 }}
+            </button>
+          </div>
+          <p v-if="!model.tiers?.length">暂无资费档位。</p>
+          <button
+            v-if="!readonly"
+            class="button"
+            type="button"
+            :disabled="model.tiers?.length >= 100"
+            @click="add"
+          >
+            添加资费档位
+          </button>
+        </fieldset>
+      </form>
+    </template>
   </Modal>
   <DeleteConfirmation
     :open="removeIndex !== null"

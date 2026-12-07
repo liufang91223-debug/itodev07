@@ -72,6 +72,14 @@ public class CarrierTrafficPoolController {
     return service.cards(Actor.current(), id, page, size, keyword);
   }
 
+  @GetMapping("/export-data")
+  Object exportData(@RequestParam(required = false) String keyword,
+      @RequestParam(required = false) String status,
+      @RequestParam(name = "supplier_id", required = false) Long supplierId,
+      @RequestParam(name = "carrier_account_id", required = false) Long accountId) {
+    return cn.iot.platform.common.Api.ok(service.export(Actor.current(), keyword, status, supplierId, accountId));
+  }
+
   @GetMapping("/export")
   ResponseEntity<String> export(
       @RequestParam(required = false) String keyword,

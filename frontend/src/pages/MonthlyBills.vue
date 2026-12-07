@@ -12,6 +12,7 @@ const session = useSession(),
   page = ref(1),
   total = ref(0),
   keyword = ref(""),
+  appliedKeyword = ref(""),
   busy = ref(false),
   error = ref("");
 const fields = [
@@ -35,9 +36,11 @@ async function load(id = detail.value?.id) {
   busy.value = true;
   error.value = "";
   try {
+    const queriedKeyword = keyword.value;
     const result = await request(
-      `/monthly-bills/${id}/details?page=${page.value}&size=20&keyword=${encodeURIComponent(keyword.value)}`,
+      `/monthly-bills/${id}/details?page=${page.value}&size=20&keyword=${encodeURIComponent(queriedKeyword)}`,
     );
+    appliedKeyword.value = queriedKeyword;
     detail.value = (result as any).bill;
     rows.value = result.items;
     total.value = result.total;
@@ -57,7 +60,7 @@ async function excel(row: Row) {
   error.value = "";
   try {
     await download(
-      `/monthly-bills/${row.id}/excel?keyword=${encodeURIComponent(detail.value?.id === row.id ? keyword.value : "")}`,
+      `/monthly-bills/${row.id}/excel?keyword=${encodeURIComponent(detail.value?.id === row.id ? appliedKeyword.value : "")}`,
       `账单-${row.bill_month}-${row.id}.xlsx`,
     );
   } catch (e) {
@@ -190,7 +193,7 @@ async function printBill(row: Row) {
       </button>
     </form>
     <div class="list-table table-scroll">
-      <table class="data-table">
+      <ColumnTable list-key="MonthlyBills-1" class="data-table">
         <thead>
           <tr>
             <th v-for="[key, label] in fields" :key="key" :class="columnGroup({ key, label })">{{ label }}</th>
@@ -204,7 +207,7 @@ async function printBill(row: Row) {
             <td :colspan="fields.length">暂无卡片详单记录</td>
           </tr>
         </tbody>
-      </table>
+      </ColumnTable>
     </div>
     <div class="pagination">
       <span>共{{ total }}条</span>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { saveListCsv } from "../listExport";
 import { isStatusField } from "../status";
 import { columnGroup } from "../columnColors";
 import StatusBadge from "../components/StatusBadge.vue";
@@ -157,7 +158,8 @@ async function exportRows() {
   exporting.value = true;
   error.value = "";
   try {
-    await download(`/${module}/export?${applied.value}`, "运营商流量池.csv");
+    const result = await request<Row[]>(`/${module}/export-data?${applied.value}`);
+    saveListCsv("运营商流量池.csv", result.data, columns, (row, column) => display(row, column.key));
   } catch (e) {
     error.value = (e as Error).message;
   } finally {
@@ -377,7 +379,8 @@ onMounted(() => {
         <h1>运营商流量池<span class="heading-dot">.</span></h1>
         <p>查看运营商流量池、所属账户与池内卡片。</p>
       </div>
-      <div class="pool-buttons">
+      <div class="pool-buttons heading-actions">
+        <div v-if="accessible" id="carrier-pool-column-tools"></div>
         <button
           v-if="accessible && session.can(module, 'edit')"
           class="button primary"
@@ -466,11 +469,11 @@ onMounted(() => {
           ><span v-if="!error">可调整筛选条件后查询。</span>
         </div>
         <div
-          v-else
+          v-show="rows.length"
           class="list-table table-wrap pool-table"
           :class="{ 'is-loading': busy }"
         >
-          <table aria-label="运营商流量池列表">
+          <ColumnTable list-key="CarrierTrafficPools-1" tools-target="#carrier-pool-column-tools" aria-label="运营商流量池列表">
             <thead>
               <tr>
                 <th v-for="c in columns" :key="c.key" :class="columnGroup(c)">{{ c.label }}</th>
@@ -556,7 +559,7 @@ onMounted(() => {
                 </td>
               </tr>
             </tbody>
-          </table>
+          </ColumnTable>
         </div>
         <div class="pagination">
           <span>共 {{ total.toLocaleString() }} 条记录</span>
@@ -603,71 +606,83 @@ onMounted(() => {
       :busy="saving"
       @close="editRow = null"
     >
-      <form v-if="editRow" @submit.prevent="saveEdit">
-        <p class="pool-note">
-          {{ editRow.name }}。容量以 MB
-          保存，下次上游同步会更新容量；超卖比例、资费名称和状态保留本地设置。
-        </p>
-        <div v-if="editError" class="alert error" role="alert">
-          {{ editError }}
-        </div>
-        <fieldset class="pool-edit-fields" :disabled="saving">
-          <label class="field"
-            >套餐容量(MB)<input
-              v-model="editRow.capacity"
-              type="number"
-              required
-              min="0"
-              max="9999999999.99"
-              step="0.01"
-          /></label>
-          <label class="field"
-            >资费名称<input
-              v-model="editRow.tariff_name"
-              maxlength="200"
-              placeholder="留空时显示关联运营商产品名称"
-          /></label>
-          <label class="field"
-            >账面超卖比例<input
-              v-model="editRow.oversell_ratio_book"
-              type="number"
-              required
-              min="0.01"
-              max="999.99"
-              step="0.01"
-          /></label>
-          <label class="field"
-            >入池超卖比例<input
-              v-model="editRow.oversell_ratio_pool"
-              type="number"
-              required
-              min="0.01"
-              max="999.99"
-              step="0.01"
-          /></label>
-          <label class="field"
-            >状态<select v-model="editRow.status" aria-label="状态">
-              <option>正常</option>
-              <option>已用尽</option>
-              <option>已停用</option>
-            </select></label
-          >
+      <template #actions="{ formId }">
+        <template v-if="editRow">
           <div class="pool-buttons">
-            <button class="button primary" type="submit">
+            <button
+              class="button primary"
+              type="submit"
+              :form="`${formId}-1`"
+              :disabled="saving"
+            >
               {{ saving ? "正在保存…" : "保存" }}</button
-            ><button class="button" type="button" @click="editRow = null">
+            ><button
+              class="button"
+              type="button"
+              @click="editRow = null"
+              :form="`${formId}-1`"
+              :disabled="saving"
+            >
               取消
             </button>
           </div>
-        </fieldset>
-      </form>
+        </template>
+      </template>
+      <template #default="{ formId }">
+        <form v-if="editRow" @submit.prevent="saveEdit" :id="`${formId}-1`">
+          <p class="pool-note">
+            {{ editRow.name }}。容量以 MB
+            保存，下次上游同步会更新容量；超卖比例、资费名称和状态保留本地设置。
+          </p>
+          <div v-if="editError" class="alert error" role="alert">
+            {{ editError }}
+          </div>
+          <fieldset class="pool-edit-fields" :disabled="saving">
+            <label class="field"
+              >套餐容量(MB)<input
+                v-model="editRow.capacity"
+                type="number"
+                required
+                min="0"
+                max="9999999999.99"
+                step="0.01"
+            /></label>
+            <label class="field"
+              >资费名称<input
+                v-model="editRow.tariff_name"
+                maxlength="200"
+                placeholder="留空时显示关联运营商产品名称"
+            /></label>
+            <label class="field"
+              >账面超卖比例<input
+                v-model="editRow.oversell_ratio_book"
+                type="number"
+                required
+                min="0.01"
+                max="999.99"
+                step="0.01"
+            /></label>
+            <label class="field"
+              >入池超卖比例<input
+                v-model="editRow.oversell_ratio_pool"
+                type="number"
+                required
+                min="0.01"
+                max="999.99"
+                step="0.01"
+            /></label>
+            <label class="field"
+              >状态<select v-model="editRow.status" aria-label="状态">
+                <option>正常</option>
+                <option>已用尽</option>
+                <option>已停用</option>
+              </select></label
+            >
+          </fieldset>
+        </form>
+      </template>
     </Modal>
-    <Modal
-      :open="detailOpen"
-      title="运营商流量池详情"
-      wide
-      @close="closeDetail"
-    >
+    <Modal :open="detailOpen" title="运营商流量池详情" wide @close="closeDetail">
       <p v-if="detailLoading" role="status">正在读取详情…</p>
       <div v-if="detailError" class="alert error" role="alert">
         {{ detailError
@@ -723,10 +738,12 @@ onMounted(() => {
           class="list-table table-wrap"
           :class="{ 'is-loading': cardBusy }"
         >
-          <table aria-label="池内卡片列表">
+          <ColumnTable list-key="CarrierTrafficPools-2" aria-label="池内卡片列表">
             <thead>
               <tr>
-                <th v-for="c in cardColumns" :key="c.key" :class="columnGroup(c)">{{ c.label }}</th>
+                <th v-for="c in cardColumns" :key="c.key" :class="columnGroup(c)">
+                  {{ c.label }}
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -740,7 +757,7 @@ onMounted(() => {
                 </td>
               </tr>
             </tbody>
-          </table>
+          </ColumnTable>
         </div>
         <div class="pagination">
           <span>共 {{ cardTotal.toLocaleString() }} 张卡片</span>

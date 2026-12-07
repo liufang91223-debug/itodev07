@@ -40,6 +40,7 @@ class CarrierJobsDatabaseTest {
     String base="http://127.0.0.1:"+server.getAddress().getPort();
     var logs=new JdbcCarrierCallLogs(db,json);var client=new CmccClient(json,new JdbcCmccTokens(db),base+"/v5/ec",base,Clock.system(CmccClient.ZONE),logs);
     var ct=new CtClient(json,logs,base);var supplierClient=new LegacySupplierClient(json,db,logs);var audit=new Audit(db);
+    supplierClient.endpointPolicy(new SupplierEndpointPolicy(base));
     var quota=new CarrierSharedQuota(db,manager);client.sharedQuota(quota);
     var gateway=new CarrierGateway(db,client,ct,supplierClient,new CmccQueryPersistence(db,audit),json,manager);
     var actor=new Actor(1,"admin","fixture","Fixture","SUPER_ADMIN",Map.of());

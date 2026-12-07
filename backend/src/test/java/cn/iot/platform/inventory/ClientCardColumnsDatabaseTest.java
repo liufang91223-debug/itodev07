@@ -90,6 +90,9 @@ class ClientCardColumnsDatabaseTest {
         assertEquals(new BigDecimal("200.00"), poolRow.get("used_capacity_mb"));
         assertEquals(new BigDecimal("1951.25"), poolRow.get("remaining_capacity_mb"));
         assertEquals(1, ((Number) ((Map<String, Object>) pools.cards(pool, 1, 20, iccid)).get("total")).intValue());
+        var poolCard = ((List<Map<String,Object>>) ((Map<String,Object>) pools.cards(pool, 1, 20, iccid)).get("items")).getFirst();
+        assertEquals(0, ((Number)poolCard.get("customer_used_mb")).intValue());
+        assertEquals(new BigDecimal("2688.25"), new BigDecimal(poolCard.get("cycle_remaining").toString()).setScale(2));
         assertEquals(0, ((Number) ((Map<String, Object>) pools.cards(pool, 1, 20, "9999")).get("total")).intValue());
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(new Actor(outsider, "client", "other", "other", "", Map.of()), null, List.of()));
         assertEquals(0, ((Number)((Map<String,Object>)expiry.list(1,20,null)).get("total")).intValue());
@@ -110,11 +113,12 @@ class ClientCardColumnsDatabaseTest {
         assertEquals(new BigDecimal("128.25"), row.get("current_topup"));
         assertEquals(LocalDateTime.of(2026, 11, 2, 10, 0), row.get("customer_open_card_date"));
         assertEquals(LocalDateTime.of(2026, 11, 3, 11, 22, 33), row.get("activation_time"));
-        assertEquals("active", row.get("status"));
-        assertNull(row.get("online_status"));
+        assertEquals("停机", row.get("status"));
+        assertEquals("停机", row.get("online_status"));
         assertEquals("停机", row.get("carrier_network_status"));
         var detail = (Map<String, Object>) ((Map<String, Object>) controller.detail(card)).get("data");
         assertEquals(row.get("iccid"), detail.get("iccid"));
+        assertEquals(row.get("status"), detail.get("status"));
         assertNull(detail.get("purchase_order"));
         assertEquals(false, detail.get("activation_pending"));
         assertThrows(Api.Failure.class, () -> controller.detail(hidden));
@@ -133,12 +137,20 @@ class ClientCardColumnsDatabaseTest {
         db.update("UPDATE cards SET customer_open_card_date=NULL,carrier_card_status='' WHERE id=:id", Map.of("id", card));
         row = (Map<String, Object>) ((Map<String, Object>) controller.detail(card)).get("data");
         assertEquals(LocalDateTime.of(2026, 10, 1, 12, 0), row.get("customer_open_card_date"));
-        assertEquals("在用", row.get("online_status"));
+        assertEquals("正常", row.get("online_status"));
+        assertEquals("已激活", row.get("status"));
+        for (var entry : Map.of("可测试", "正常", "已激活", "正常", "手动断网", "停机", "到期断网", "停机", "停机保号", "停机").entrySet()) {
+          db.update("UPDATE agent_sim_cards SET network_status=:network WHERE iccid=:iccid", Map.of("network", entry.getKey(), "iccid", iccid));
+          var listed = (Map<String,Object>) ((List<?>) ((Map<?,?>) controller.list(1,20,iccid,null,null)).get("items")).getFirst();
+          var detailed = (Map<String,Object>) ((Map<?,?>) controller.detail(card)).get("data");
+          assertEquals(entry.getValue(), listed.get("online_status"));
+          assertEquals(entry.getValue(), detailed.get("online_status"));
+        }
         var options = (Map<String,Object>) ((Map<String,Object>) controller.options()).get("data");
         assertTrue(((List<Map<String,Object>>) options.get("carriers")).stream().anyMatch(x -> "中国移动".equals(x.get("name"))));
         assertEquals(1, ((Number)((Map<String,Object>)controller.list(1,20,iccid,null,null,Map.of("carrier","中国移动"))).get("total")).intValue());
         assertEquals(0, ((Number)((Map<String,Object>)controller.list(1,20,iccid,null,null,Map.of("carrier","不存在"))).get("total")).intValue());
-        db.update("UPDATE cards SET status='pending' WHERE id=:id",Map.of("id",card));
+        db.update("UPDATE cards SET status='testable' WHERE id=:id",Map.of("id",card));
         var requests = new ClientActivationController(db,new Audit(db),new CardCustomerDates(db,new AdminCardList(db,new com.fasterxml.jackson.databind.ObjectMapper())));
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(new Actor(outsider, "client", "other", "other", "", Map.of()), null, List.of()));
         assertThrows(Api.Failure.class, () -> requests.create(card));
