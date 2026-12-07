@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import IcpFooter from "../components/IcpFooter.vue";
 import StatusBadge from "../components/StatusBadge.vue";
 import { computed, onMounted, ref } from "vue";
 import {
@@ -338,5 +339,6 @@ const ring = computed(() => {
         </div>
       </section></template
     >
+    <IcpFooter />
   </section>
 </template>

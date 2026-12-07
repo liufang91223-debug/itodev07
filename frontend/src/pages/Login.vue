@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import IcpFooter from "../components/IcpFooter.vue";
 import { ref, computed, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
@@ -158,6 +159,7 @@ async function submit() {
         <p class="login-hint">
           <ShieldCheck :size="15" /> 账号由平台管理员开通，如需帮助请联系管理员
         </p>
+        <IcpFooter />
       </form>
     </section>
   </main>
