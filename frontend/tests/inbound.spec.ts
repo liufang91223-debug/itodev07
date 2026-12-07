@@ -7,7 +7,7 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test("采购订单选择客户创建手工记录，禁止通用编辑与删除", async ({ page }) => {
+test("销售订单选择客户创建手工记录，禁止通用编辑与删除", async ({ page }) => {
   const agents = Array.from({ length: 26 }, (_, i) => ({
     id: i + 1,
     name: `测试客户${i + 1}`,
@@ -42,16 +42,13 @@ test("采购订单选择客户创建手工记录，禁止通用编辑与删除",
   });
   await page.goto("/admin/orders");
   await page.getByRole("button", { name: "新增", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "新增采购订单" });
-  await expect(dialog).toContainText("未支付先下单");
+  const dialog = page.getByRole("dialog", { name: "新增销售订单" });
+  await expect(dialog).toContainText("新订单默认为待支付");
   const customer = dialog.getByRole("combobox", { name: /^客户/ });
   await expect(customer.locator("option")).toHaveCount(27);
   await customer.selectOption({ label: "测试客户26" });
   await dialog.getByLabel(/^总张数/).fill("2");
   await dialog.getByLabel(/^总金额/).fill("12.34");
-  await dialog
-    .getByLabel("是否已支付 *", { exact: true })
-    .selectOption("unpaid");
   await dialog.getByRole("button", { name: "确认保存" }).click();
   await expect(dialog).not.toBeVisible();
   expect(saved).toMatchObject({
@@ -443,7 +440,9 @@ test("只读库存权限没有入库和运营商调用入口", async ({ page }) 
   expect(
     calls.every(
       (path) =>
-        path.endsWith("/auth/me") || path.endsWith("/sim-card-inventories"),
+        path.endsWith("/auth/me") ||
+        path.endsWith("/sim-card-inventories") ||
+        path.endsWith("/list-preferences"),
     ),
   ).toBe(true);
 });
