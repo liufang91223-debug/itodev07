@@ -71,27 +71,33 @@ public class FinanceService {
         BigDecimal.ZERO);
   }
 
-  public Map<String, Object> creditLogs(Actor actor, int page, int size) {
+  public Map<String, Object> creditLogs(Actor actor, int page, int size) { return creditLogs(actor, page, size, Map.of()); }
+  public Map<String, Object> creditLogs(Actor actor, int page, int size, Map<String, String> filters) {
     policy.requireFinance(actor);
+    var args = new HashMap<String, Object>(); args.put("agent", actor.id());
+    var f = new ListFilters(filters, args).like("business_no", "COALESCE(l.business_no,CAST(l.id AS CHAR))").like("remark", "l.remark");
     return db.paginate(
         "FROM wallet_logs l JOIN wallets w ON w.id=l.wallet_id WHERE w.agent_id=:agent AND"
             + " l.log_type IN"
-            + " ('admin','order_deduct','order_refund','bill_payment','credit_repay')",
+            + " ('admin','order_deduct','order_refund','bill_payment','credit_repay')" + f,
         "l.id,COALESCE(l.business_no,CAST(l.id AS CHAR)) business_no,l.log_type,l.log_type AS"
             + " type,l.amount,l.balance_before,l.balance_after,l.credit_used_before,l.credit_used_after,l.remark,l.created_at",
         "l.id DESC",
-        Map.of("agent", actor.id()),
+        args,
         page,
         size);
   }
 
-  public Map<String, Object> creditRecords(Actor actor, int page, int size) {
+  public Map<String, Object> creditRecords(Actor actor, int page, int size) { return creditRecords(actor, page, size, Map.of()); }
+  public Map<String, Object> creditRecords(Actor actor, int page, int size, Map<String, String> filters) {
     policy.requireFinance(actor);
+    var args = new HashMap<String, Object>(); args.put("agent", actor.id());
+    var f = new ListFilters(filters, args).like("allocator", "allocator").like("remarks", "remarks");
     return db.paginate(
-        "FROM credit_records WHERE agent_id=:agent",
+        "FROM credit_records WHERE agent_id=:agent" + f,
         "id,credit_limit,push_amount,available_balance,allocator,remarks,created_at,updated_at",
         "id DESC",
-        Map.of("agent", actor.id()),
+        args,
         page,
         size);
   }

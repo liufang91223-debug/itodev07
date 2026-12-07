@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 const titles =
-  "ICCID,MSISDN,IMSI,运营商,靓号,运营商产品,运营商SIM卡状态,运营商状态变更时间,运营商开卡时间,运营商激活时间,管理停机,测试期,沉默期,APN 信息,归属群组,管理单位,PCCcode,供应商,网络状态,关停处置,复通处置,已用数据,客户名称,当前持有单位,业务套餐,客户SIM卡状态,客户开卡时间,客户卡激活时间,客户测试期,客户沉默期,客户联网状态,共享类型,客户流量池,套餐流量,客户已用数据,套餐到期时间,剩余周期,机卡分离状态,开关机状态".split(
+  "ICCID,手机号码,IMSI,运营商,靓号,运营商产品,运营商SIM卡状态,运营商状态变更时间,运营商开卡时间,运营商激活时间,管理停机,测试期,沉默期,APN 信息,归属群组,管理单位,PCCcode,供应商,网络状态,关停处置,复通处置,已用数据,客户名称,当前持有单位,业务套餐,客户SIM卡状态,客户开卡时间,客户卡激活时间,客户测试期,客户沉默期,客户联网状态,共享类型,客户流量池,套餐流量,客户已用数据,套餐到期时间,剩余周期,机卡分离状态,开关机状态".split(
     ",",
   );
 const keys =
@@ -8,7 +8,7 @@ const keys =
     ",",
   );
 const iccid = "89860893162690510000";
-async function fixture(page: Page) {
+async function fixture(page: Page, rowCount = 1) {
   const calls: { path: string; method: string; body: any; url: URL }[] = [];
   await page.addInitScript(() => {
     sessionStorage.setItem("iot_token", "admin-card-fixture");
@@ -70,6 +70,7 @@ async function fixture(page: Page) {
       data = {
         suppliers: [{ id: 8, name: "测试供应商" }],
         statuses: { active: "已激活", pending: "待激活" },
+        carrier_statuses: ["已激活", "待激活"],
       };
     else if (path === "/cards/column-config") data = null;
     else if (path === "/cards/actions/catalog")
@@ -85,10 +86,9 @@ async function fixture(page: Page) {
       await route.fulfill({
         json: {
           code: 0,
-          items: [
-            {
-              id: 1,
-              iccid,
+          items: Array.from({ length: rowCount }, (_, index) => ({
+              id: index + 1,
+              iccid: index ? `${iccid}${index}` : iccid,
               msisdn: "1064823456789",
               imsi: "460130478058669",
               g2_package: "运营商30M",
@@ -97,9 +97,8 @@ async function fixture(page: Page) {
               g3_flow: 0,
               g3_test: 0,
               g3_pool: "客户池",
-            },
-          ],
-          total: 1,
+            })),
+          total: rowCount,
         },
       });
       return;
@@ -145,9 +144,51 @@ async function fixture(page: Page) {
     await route.fulfill({ json: { code: 0, data } });
   });
   await page.goto("/admin/cards");
-  await expect(page.locator(".card-table tbody tr")).toHaveCount(1);
+  await expect(page.locator(".card-table tbody tr")).toHaveCount(rowCount);
   return calls;
 }
+test("管理端卡号列表勾选高亮包含固定列", async ({ page }) => {
+  await fixture(page, 2);
+  const rows = page.locator(".card-table tbody tr");
+  await rows.first().locator("input.row-selection").check();
+  const colors = await rows.first().locator("td").evaluateAll(cells => cells.map(cell => getComputedStyle(cell).backgroundColor));
+  expect(colors.every(color => color === "rgb(220, 238, 255)")).toBe(true);
+  await page.getByLabel("全选本页").check();
+  await expect.poll(() => rows.nth(1).locator("td").first().evaluate(cell => getComputedStyle(cell).backgroundColor)).toBe("rgb(220, 238, 255)");
+  await page.getByLabel("全选本页").uncheck();
+  await expect.poll(() => rows.first().locator("td").first().evaluate(cell => getComputedStyle(cell).backgroundColor)).not.toBe("rgb(220, 238, 255)");
+});
+test("管理端卡号列表默认紧凑显示 20 条，操作收纳在工具栏", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await fixture(page, 20);
+  const heading = page.locator(".page-heading");
+  await expect(heading.getByText("更多操作", { exact: true })).toBeVisible();
+  await expect(heading.getByRole("button", { name: "列设置" })).toBeVisible();
+  await expect(heading.getByRole("button", { name: "导出", exact: true })).toBeVisible();
+  await expect(heading.getByLabel("批量操作")).toBeVisible();
+  await expect(page.getByRole("button", { name: "更多查询 ▼" })).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("button", { name: "导入靓号" })).toBeHidden();
+  const layout = await page.locator(".card-table tbody tr").evaluateAll(rows => ({
+    firstHeight: rows[0]!.getBoundingClientRect().height,
+    lastBottom: rows.at(-1)!.getBoundingClientRect().bottom,
+    viewportHeight: window.innerHeight,
+  }));
+  expect(layout.firstHeight).toBeLessThanOrEqual(30);
+  expect(layout.lastBottom).toBeLessThanOrEqual(layout.viewportHeight);
+});
+test("卡号列表使用统一分页栏并支持翻页和调整每页条数", async ({ page }) => {
+  const calls = await fixture(page, 21);
+  const pagination = page.locator(".pagination");
+  await expect(pagination).toContainText("共 21 条记录");
+  await expect(pagination.locator(".page-number")).toHaveText("1 / 2");
+  await expect(pagination.getByRole("button", { name: "上一页" })).toBeDisabled();
+  await pagination.getByRole("button", { name: "下一页" }).click();
+  await expect(pagination.locator(".page-number")).toHaveText("2 / 2");
+  await expect.poll(() => calls.filter(c => c.path === "/cards").at(-1)?.url.searchParams.get("page")).toBe("2");
+  await pagination.getByLabel("每页条数").selectOption("50");
+  await expect(pagination.locator(".page-number")).toHaveText("1 / 1");
+  await expect.poll(() => calls.filter(c => c.path === "/cards").at(-1)?.url.searchParams.get("size")).toBe("50");
+});
 test("管理端39列顺序、客户零值、筛选、列设置和导出范围一致", async ({
   page,
 }) => {
@@ -158,14 +199,14 @@ test("管理端39列顺序、客户零值、筛选、列设置和导出范围一
   await expect(page.locator(".card-table tbody")).toContainText("0 MB");
   await expect(page.locator(".card-table tbody")).toContainText("0个月");
   await expect(page.getByLabel("操作", { exact: true })).toBeDisabled();
-  await page
-    .getByLabel("ICCID / MSISDN / IMSI", { exact: true })
-    .fill("898608");
+  await page.getByLabel("ICCID", { exact: true }).fill("898608");
   await page.getByLabel("靓号（模糊）", { exact: true }).fill("888");
   await page.getByLabel("供应商", { exact: true }).selectOption("8");
-  await page.getByRole("button", { name: "更多条件 ▼", exact: true }).click();
-  await page.getByLabel("客户名称", { exact: true }).fill("客户A");
-  await page.getByRole("button", { name: "查询", exact: true }).click();
+  await page.getByRole("button", { name: "更多查询 ▼", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "更多查询" });
+  await dialog.getByLabel("客户名称", { exact: true }).fill("客户A");
+  await dialog.getByLabel("运营商SIM卡状态", { exact: true }).selectOption("已激活");
+  await dialog.getByRole("button", { name: "查询", exact: true }).click();
   await expect
     .poll(() =>
       calls
@@ -179,10 +220,11 @@ test("管理端39列顺序、客户零值、筛选、列设置和导出范围一
   await downloading;
   const exp = calls.find((c) => c.path === "/cards/export")!;
   expect(exp.body.filters).toMatchObject({
-    keyword: "898608",
+    iccid: "898608",
     pretty_number: "888",
     supplier_id: 8,
     customer_name: "客户A",
+    carrier_status: "已激活",
   });
   expect(exp.body.columns).toHaveLength(39);
   await page.getByRole("button", { name: "列设置", exact: true }).click();
@@ -207,6 +249,7 @@ test("导入必须预览，选中刷新和运营商操作提交真实范围并�
   page,
 }) => {
   const calls = await fixture(page);
+  await page.getByText("更多操作", { exact: true }).click();
   await page.getByRole("button", { name: "导入靓号", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "确认导入有效行" }),
@@ -224,6 +267,7 @@ test("导入必须预览，选中刷新和运营商操作提交真实范围并�
   await expect(page.getByRole("dialog")).toContainText("成功 1 张");
   await page.getByRole("button", { name: "关闭弹窗" }).click();
   await page.getByLabel("选择 " + iccid, { exact: true }).check();
+  await page.getByText("更多操作", { exact: true }).click();
   await page.getByRole("button", { name: "刷新APN信息", exact: true }).click();
   await page.getByRole("button", { name: "确认开始刷新" }).click();
   await expect(page.getByRole("dialog")).toContainText("已创建 1 个任务");
@@ -280,12 +324,14 @@ test("人工处置提醒在同页切换时应用实际筛选", async ({ page }) 
         ?.url.searchParams.get("disconnect_state"),
     )
     .toBe("pending");
+  await page.getByRole("button", { name: "更多查询 ▼" }).click();
   await expect(
     page
-      .locator(".more-filters label")
+      .getByRole("dialog", { name: "更多查询" }).locator("label")
       .filter({ hasText: "关停处置" })
       .locator("select"),
   ).toHaveValue("pending");
+  await page.getByRole("dialog", { name: "更多查询" }).getByRole("button", { name: "关闭弹窗" }).click();
   await page.getByRole("button", { name: "人工处置提醒" }).click();
   await page.getByText("1 张卡复通待人工处理").click();
   await expect
@@ -302,16 +348,19 @@ test("人工处置提醒在同页切换时应用实际筛选", async ({ page }) 
       .at(-1)
       ?.url.searchParams.has("disconnect_state"),
   ).toBe(false);
+  await page.getByRole("button", { name: "更多查询 ▼" }).click();
   await expect(
     page
-      .locator(".more-filters label")
+      .getByRole("dialog", { name: "更多查询" }).locator("label")
       .filter({ hasText: "复通处置" })
       .locator("select"),
   ).toHaveValue("pending");
+  await page.getByRole("dialog", { name: "更多查询" }).getByRole("button", { name: "关闭弹窗" }).click();
   await page.getByRole("button", { name: "人工处置提醒" }).click();
   await page.getByText("1 张卡预销户已满三个月").click();
   await expect
     .poll(() => calls.filter((c) => c.path === "/cards").at(-1)?.url.searchParams.get("pre_cancelled_matured"))
     .toBe("1");
-  await expect(page.getByLabel("预销户满期")).toHaveValue("1");
+  await page.getByRole("button", { name: "更多查询 ▼" }).click();
+  await expect(page.getByRole("dialog", { name: "更多查询" }).getByLabel("预销户满期")).toHaveValue("1");
 });

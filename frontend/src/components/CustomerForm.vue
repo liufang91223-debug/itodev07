@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
-import { Plus, Trash2, UsersRound } from "lucide-vue-next";
+import { Plus, UsersRound } from "lucide-vue-next";
 import type { Field } from "../resources";
 import type { Row } from "../api/http";
 import CustomerFields from "./CustomerFields.vue";
 import DeleteConfirmation from "./DeleteConfirmation.vue";
+import Modal from "./Modal.vue";
 const props = defineProps<{
   fields: Field[];
   model: Row;
@@ -39,6 +40,7 @@ function addContact() {
   });
 }
 const deletingContact = ref<Row | null>(null);
+const contactDetail = ref<Row | null>(null);
 watch(
   () => props.model,
   () => (deletingContact.value = null),
@@ -48,6 +50,7 @@ function removeContact() {
   const index = props.model.contacts.indexOf(deletingContact.value);
   if (index >= 0) props.model.contacts.splice(index, 1);
   deletingContact.value = null;
+  contactDetail.value = null;
 }
 function defaultContact(index: number) {
   props.model.contacts.forEach(
@@ -254,12 +257,12 @@ function provinceChanged(row: Row) {
                 <div class="row-actions">
                   <button
                     type="button"
-                    class="button danger contact-remove"
-                    :aria-label="`删除联系人${index + 1}`"
+                    class="button"
+                    :aria-label="`查看联系人${index + 1}详情`"
                     :disabled="busy"
-                    @click="deletingContact = contact"
+                    @click="contactDetail = contact"
                   >
-                    <Trash2 :size="15" />删除
+                    查看详情
                   </button>
                 </div>
               </td>
@@ -318,6 +321,10 @@ function provinceChanged(row: Row) {
         :busy="busy"
       />
     </section>
+    <Modal :open="!!contactDetail" title="联系人详情" @close="contactDetail = null">
+      <dl v-if="contactDetail" class="detail-grid"><div><dt>姓名</dt><dd>{{ contactDetail.name || '未填写姓名' }}</dd></div><div><dt>电话</dt><dd>{{ contactDetail.phone || '—' }}</dd></div></dl>
+      <div class="form-actions"><button class="button danger" :disabled="busy" @click="deletingContact = contactDetail">删除</button><button class="button" @click="contactDetail = null">关闭</button></div>
+    </Modal>
     <DeleteConfirmation
       :open="!!deletingContact"
       :message="`确认删除联系人「${deletingContact?.name || '未填写姓名'}」？${deletingContact?.is_default ? '该联系人为默认联系人，删除后可重新指定默认联系人。' : ''}删除将在保存客户信息后生效。`"

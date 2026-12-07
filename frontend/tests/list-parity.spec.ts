@@ -55,7 +55,7 @@ test("新增列表元数据在真实接口保存、筛选和编辑", async ({ pa
     person = (await p.json()).data.id;
     await page.goto("/admin/business-persons");
     await page.getByLabel("部门筛选").fill("%_");
-    await page.getByRole("button", { name: "应用筛选", exact: true }).click();
+    await page.getByRole("button", { name: "查询", exact: true }).click();
     const personRow = page.locator("tbody tr").filter({ hasText: marker });
     await expect(personRow).toContainText("销售%_部门");
     await personRow.getByRole("button", { name: "编辑", exact: true }).click();
@@ -166,7 +166,7 @@ test("客户套餐导入、独立零售价格和批量事务通过真实接口�
     product = listed.items[0].id;
     expect(listed.items[0].retail_price).toBeNull();
     await page.getByLabel("客户名称筛选").fill(marker);
-    await page.getByRole("button", { name: "应用筛选", exact: true }).click();
+    await page.getByRole("button", { name: "查询", exact: true }).click();
     const row = page.locator("tbody tr").filter({ hasText: marker });
     await row.getByRole("button", { name: "编辑", exact: true }).click();
     await dialog.getByLabel("零售价格").fill("8.76");

@@ -14,7 +14,7 @@ final class CardInput {
     if (value.matches("[0-9A-Za-z]{18,20}")) return "iccid";
     if (value.matches("[0-9]{15}")) return "imsi";
     if (value.matches("[0-9]{11,13}")) return "msisdn";
-    throw Api.bad("卡号需为18至20位 ICCID、11至13位 MSISDN 或15位 IMSI；请按文本保存，不能使用科学计数法");
+    throw Api.bad("卡号需为18至20位 ICCID、11至13位手机号码 或15位 IMSI；请按文本保存，不能使用科学计数法");
   }
   static String header(String value) {
     return switch(value.trim().toLowerCase(Locale.ROOT).replace(" ", "")) {
@@ -46,7 +46,7 @@ final class CardInput {
       if (result.isEmpty() && headers==null && !header(cells[0]).isEmpty()) {
         headers=Arrays.stream(cells).map(CardInput::header).toArray(String[]::new);
         if (Arrays.stream(headers).anyMatch(String::isEmpty) || new HashSet<>(Arrays.asList(headers)).size()!=headers.length)
-          throw Api.bad("表头支持 ICCID、MSISDN、IMSI、开卡日期，不能重复");
+          throw Api.bad("表头支持 ICCID、手机号码、IMSI、开卡日期，不能重复");
         primary=headers[0];
         if(primary.equals("open_date")) throw Api.bad("第一列必须是卡号");
         continue;
@@ -84,7 +84,7 @@ final class CardInput {
             row.put(field,d);
           } catch(DateTimeException e) { throw Api.bad("第"+line+"行开卡日期格式不正确，请使用 YYYY-MM-DD 或 YYYY-MM-DD HH:mm:ss"); }
         } else {
-          if(!type(cells[i]).equals(field)) throw Api.bad("第"+line+"行 "+field.toUpperCase(Locale.ROOT)+" 格式不正确");
+          if(!type(cells[i]).equals(field)) throw Api.bad("第"+line+"行 "+(field.equals("msisdn") ? "手机号码" : field.toUpperCase(Locale.ROOT))+" 格式不正确");
           row.put(field,cells[i]);
         }
       }
@@ -103,7 +103,7 @@ final class CardInput {
       var formatter=new DataFormatter(Locale.ROOT);
       var text=new StringBuilder();
       for(var row:sheet) {
-        if(row.getLastCellNum()>4) throw Api.bad("Excel 最多4列：卡号、MSISDN、IMSI、开卡日期");
+        if(row.getLastCellNum()>4) throw Api.bad("Excel 最多4列：卡号、手机号码、IMSI、开卡日期");
         var cells=new ArrayList<String>();
         for(int i=0;i<Math.max(1,row.getLastCellNum());i++) {
           var cell=row.getCell(i);

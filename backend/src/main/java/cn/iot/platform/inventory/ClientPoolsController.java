@@ -12,9 +12,12 @@ public class ClientPoolsController {
   private final PoolUsageSnapshots snapshots;
   public ClientPoolsController(Db db, PoolUsageSnapshots snapshots) { this.db = db; this.snapshots = snapshots; }
 
+  Object list(int page, int size, String keyword) { return list(page, size, keyword, null); }
+
   @GetMapping
   Object list(@RequestParam(defaultValue="1") int page, @RequestParam(defaultValue="20") int size,
-              @RequestParam(required=false) String keyword) {
+              @RequestParam(required=false) String keyword, @RequestParam(required=false) String pool_name) {
+    if (pool_name != null && !pool_name.isBlank()) keyword = pool_name;
     var actor = Actor.current(); actor.requireClient();
     var args = new HashMap<String,Object>(); args.put("viewer",actor.id());
     String from = "FROM agent_traffic_pools p LEFT JOIN base_products b ON b.id=p.base_product_id"
@@ -33,9 +36,11 @@ public class ClientPoolsController {
         + "s.total_cards,s.activated_cards,s.total_capacity_mb,s.actual_capacity_mb,s.topup_capacity_mb,s.used_capacity_mb,s.remaining_capacity_mb,s.computed_at", "p.id DESC",args,page,size);
   }
 
+  Object cards(long id, int page, int size, String keyword) { return cards(id, page, size, keyword, Map.of()); }
+
   @GetMapping("/{id}/cards")
   Object cards(@PathVariable long id, @RequestParam(defaultValue="1") int page,
-               @RequestParam(defaultValue="20") int size, @RequestParam(required=false) String keyword) {
+               @RequestParam(defaultValue="20") int size, @RequestParam(required=false) String keyword, @RequestParam Map<String,String> filters) {
     var actor=Actor.current(); actor.requireClient();
     db.one("SELECT id FROM agent_traffic_pools WHERE id=:id AND agent_id=:viewer",Map.of("id",id,"viewer",actor.id()));
     var args=new HashMap<String,Object>(); args.put("pool",id);
@@ -45,6 +50,7 @@ public class ClientPoolsController {
       if(term.length()<3||term.length()>100||!term.matches("[0-9A-Za-z]+"))throw Api.bad("卡号搜索请输入3至100位字母或数字");
       args.put("keyword",term+"%"); from+=" AND (c.iccid LIKE :keyword OR c.msisdn LIKE :keyword OR c.imsi LIKE :keyword)";
     }
-    return db.paginate(from,"c.id,c.iccid,c.msisdn,c.imsi,c.status,c.customer_flow_used,c.customer_activate_time,c.expire_time","c.id DESC",args,page,size);
+    var independent = new ListFilters(filters, args).like("iccid", "c.iccid").like("msisdn", "c.msisdn").like("imsi", "c.imsi");
+    return db.paginate(from + independent,"c.id,c.iccid,c.msisdn,c.imsi,c.status,c.customer_flow_used,c.customer_activate_time,c.expire_time","c.id DESC",args,page,size);
   }
 }

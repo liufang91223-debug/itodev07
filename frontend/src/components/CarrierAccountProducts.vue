@@ -132,24 +132,21 @@ async function unbind() {
     busy.value = false;
   }
 }
-async function batch(status?: number) {
+async function batch(status: number) {
   if (busy.value || !batchSelected.value.length) return;
   busy.value = true;
   error.value = "";
-  const remove = status === undefined;
   try {
     await request(
-      `${base.value}/products/${remove ? "batch-delete" : "batch-toggle-status"}`,
+      `${base.value}/products/batch-toggle-status`,
       {
         method: "POST",
         body: JSON.stringify(
-          remove
-            ? { binding_ids: batchSelected.value }
-            : { ids: batchSelected.value, status },
+          { ids: batchSelected.value, status },
         ),
       },
     );
-    notice.value = `已${remove ? "移除" : status === 1 ? "生效" : "失效"} ${batchSelected.value.length} 个账户套餐。`;
+    notice.value = `已${status === 1 ? "生效" : "失效"} ${batchSelected.value.length} 个账户套餐。`;
     deletingBatch.value = false;
     batchSelected.value = [];
     await load();
@@ -263,15 +260,6 @@ function switchTab(value: string) {
         @click="batch(0)"
       >
         批量失效</button
-      ><button
-        class="button danger"
-        :disabled="busy || loading || !batchSelected.length"
-        @click="
-          error = '';
-          deletingBatch = true;
-        "
-      >
-        批量移除
       </button>
     </div>
     <p v-if="loading" role="status">正在加载…</p>
@@ -296,6 +284,7 @@ function switchTab(value: string) {
               <input
                 v-model="batchSelected"
                 type="checkbox"
+                class="row-selection"
                 :value="Number(r.id)"
                 :disabled="busy || loading"
                 :aria-label="`选择账户套餐 ${r.name}`"
@@ -417,6 +406,7 @@ function switchTab(value: string) {
                 ><input
                   v-model="selected"
                   type="checkbox"
+                  class="row-selection"
                   :value="Number(p.id)"
                   :disabled="!!Number(p.already_bound) || busy || loading"
                   :aria-label="`选择 ${p.name}`"
@@ -486,7 +476,7 @@ function switchTab(value: string) {
       deleting = null;
       deletingBatch = false;
     "
-    @confirm="deletingBatch ? batch() : unbind()"
+    @confirm="unbind()"
   />
 </template>
 <style scoped>

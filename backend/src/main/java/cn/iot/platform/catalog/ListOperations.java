@@ -29,8 +29,8 @@ public class ListOperations {
         .contains(resource)) throw Api.bad("不支持的批量操作");
     Values.only(body, Set.of("ids", "action"));
     String action = Values.text(body, "action", 20, true);
-    if (!Set.of("enable", "disable", "delete").contains(action)) throw Api.bad("批量操作不正确");
-    actor.require(resource, action.equals("delete") ? "delete" : "edit");
+    if (!Set.of("enable", "disable").contains(action)) throw Api.bad("批量操作不正确");
+    actor.require(resource, "edit");
     actor.require(resource, "view");
     if (!(body.get("ids") instanceof List<?> raw) || raw.isEmpty() || raw.size() > 500)
       throw Api.bad("每次请选择1至500条");

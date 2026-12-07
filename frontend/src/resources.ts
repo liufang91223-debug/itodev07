@@ -385,7 +385,7 @@ export const resources: Record<string, Resource> = {
     search: "输入至少6位卡号前缀",
     clientColumns: [
       col("iccid", "ICCID"),
-      col("msisdn", "MSISDN"),
+      col("msisdn", "手机号码"),
       col("imsi", "IMSI"),
       col("carrier", "运营商"),
       col("current_holder_name", "当前持有单位"),
@@ -407,7 +407,7 @@ export const resources: Record<string, Resource> = {
     ],
     columns: [
       col("iccid", "ICCID"),
-      col("msisdn", "MSISDN"),
+      col("msisdn", "手机号码"),
       col("agent_name", "所属客户"),
       col("package_name", "当前套餐"),
       col("flow_used", "运营商用量（MB）"),

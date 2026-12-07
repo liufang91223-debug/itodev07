@@ -37,7 +37,8 @@ public class Administration {
       args.put("q", "%" + keyword + "%");
     }
     var f = new ListFilters(filters, args).equal("status", roles ? "r.status" : "a.status");
-    if (!roles) f.equal("role_id", "a.role_id").like("role_name", "r.name");
+    if (!roles) f.equal("role_id", "a.role_id").like("role_name", "r.name").like("name", "a.name").like("login_account", "a.login_account");
+    else f.like("name", "r.name");
     return db.paginate(
         from + f,
         roles

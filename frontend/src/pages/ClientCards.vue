@@ -155,7 +155,7 @@ async function submitTransfer(deep = false) {
       ></template
     >
     <template #table-actions="{ selected }"
-      ><div class="heading-actions" style="padding: 16px">
+      ><div class="heading-actions">
         <button
           v-if="Number(session.user?.agent_level) < 3"
           class="button primary"
@@ -185,7 +185,7 @@ async function submitTransfer(deep = false) {
     @close="!busy && (importing = false)"
   >
     <p>
-      Excel首行包含ICCID（或MSISDN/IMSI）和备注列；号码使用文本格式，最多5000行，空备注会清除原值。预览全部通过后才能保存。
+      Excel首行包含ICCID（或手机号码/IMSI）和备注列；号码使用文本格式，最多5000行，空备注会清除原值。预览全部通过后才能保存。
     </p>
     <input
       type="file"
@@ -255,7 +255,7 @@ async function submitTransfer(deep = false) {
         </select></label
       >
       <label class="field wide"
-        >卡号（ICCID / MSISDN / IMSI）<textarea
+        >卡号（ICCID / 手机号码 / IMSI）<textarea
           v-model="numbers"
           required
           rows="6"

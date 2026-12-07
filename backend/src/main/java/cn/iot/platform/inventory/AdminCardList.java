@@ -19,7 +19,7 @@ public class AdminCardList {
   public static final List<Column> COLUMNS =
       List.of(
           col("iccid", "ICCID", "g1", "text", "cards.iccid"),
-          col("msisdn", "MSISDN", "g1", "text", "cards.msisdn"),
+          col("msisdn", "手机号码", "g1", "text", "cards.msisdn"),
           col("imsi", "IMSI", "g1", "text", "cards.imsi"),
           col(
               "operator",
@@ -286,6 +286,7 @@ public class AdminCardList {
         }
       } else like(sql, args, "a.name", "keyword", keyword);
     }
+    for (String key : List.of("iccid", "msisdn", "imsi")) like(sql, args, "c." + key, key, value(f, key));
     like(sql, args, "c.pretty_number", "pretty_number", value(f, "pretty_number"));
     like(sql, args, "a.name", "customer_name", value(f, "customer_name"));
     like(sql, args, "b.batch_no", "batch_no", value(f, "batch_no"));

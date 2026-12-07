@@ -61,12 +61,12 @@ public class ClientCardOperations {
           for (var cell : row) {
             String s =
                 format.formatCellValue(cell).replace("\uFEFF", "").trim().toUpperCase(Locale.ROOT);
-            if (Set.of("ICCID", "MSISDN", "IMSI", "卡号", "号码").contains(s))
+            if (Set.of("ICCID", "MSISDN", "IMSI", "卡号", "号码", "手机号码", "手机号").contains(s))
               idCol = cell.getColumnIndex();
             if (Set.of("备注", "REMARK", "REMARKS").contains(s)) valueCol = cell.getColumnIndex();
           }
           if (idCol < 0 || remarks && valueCol < 0)
-            throw Api.bad(remarks ? "首行需要ICCID（或MSISDN/IMSI）和备注列" : "首行需要ICCID（或MSISDN/IMSI）列");
+            throw Api.bad(remarks ? "首行需要ICCID（或手机号码/IMSI）和备注列" : "首行需要ICCID（或手机号码/IMSI）列");
           header = true;
           continue;
         }

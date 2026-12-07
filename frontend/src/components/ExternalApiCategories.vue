@@ -13,6 +13,7 @@ const rows = ref<Row[]>([]),
   selected = ref<Row | null>(null),
   form = ref<Row | null>(null),
   removing = ref<Row | null>(null),
+  detail = ref<Row | null>(null),
   catalog = ref<Row | null>(null);
 const busy = ref(false),
   error = ref(""),
@@ -97,6 +98,7 @@ async function remove() {
   try {
     await request(`${base}/${removing.value.id}`, { method: "DELETE" });
     removing.value = null;
+    detail.value = null;
     notice.value = "分类已删除。";
     emit("changed");
     await load();
@@ -161,8 +163,7 @@ onMounted(async () => {
           <tr v-for="row in filtered" :key="row.id">
             <td>{{ row.code }}</td>
             <td>
-              {{ row.name
-              }}<small v-if="Number(row.builtin) === 1">（内置）</small>
+              <button class="record-link" @click="detail = row">{{ row.name }}</button><small v-if="Number(row.builtin) === 1">（内置）</small>
             </td>
             <td>{{ row.handler }}</td>
             <td>{{ row.account_type }}</td>
@@ -187,20 +188,7 @@ onMounted(async () => {
                   @click="edit(row)"
                 >
                   编辑分类</button
-                ><button
-                  v-if="
-                    session.can('carrier-accounts', 'delete') &&
-                    Number(row.builtin) !== 1
-                  "
-                  class="text-button danger-text"
-                  :disabled="busy || Number(row.account_count) > 0"
-                  @click="
-                    removing = row;
-                    error = '';
-                  "
                 >
-                  删除分类
-                </button>
               </div>
             </td>
           </tr>
@@ -263,6 +251,18 @@ onMounted(async () => {
         </div>
       </fieldset>
     </form>
+    <Modal :open="!!detail" title="分类详情" @close="detail = null">
+      <dl v-if="detail" class="detail-grid">
+        <div><dt>分类编码</dt><dd>{{ detail.code }}</dd></div>
+        <div><dt>分类名称</dt><dd>{{ detail.name }}</dd></div>
+        <div><dt>协议处理器</dt><dd>{{ detail.handler }}</dd></div>
+        <div><dt>引用账户</dt><dd>{{ detail.account_count }}</dd></div>
+      </dl>
+      <div class="form-actions">
+        <button v-if="detail && session.can('carrier-accounts', 'delete') && Number(detail.builtin) !== 1" class="button danger" :disabled="busy || Number(detail.account_count) > 0" @click="removing = detail; error = ''">删除分类</button>
+        <button class="button" @click="detail = null">关闭</button>
+      </div>
+    </Modal>
     <Modal
       v-if="catalog"
       open

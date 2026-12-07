@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
+import { ChevronLeft, ChevronRight } from "lucide-vue-next";
 import { request, download, date, type Row } from "../api/http";
 import { useSession } from "../stores/session";
 import ClientCards from "./ClientCards.vue";
 import Modal from "../components/Modal.vue";
+import DateRangePicker from "../components/DateRangePicker.vue";
 import StatusBadge from "../components/StatusBadge.vue";
 import { labels } from "../resources";
 const statusKeys = new Set([
@@ -42,7 +44,7 @@ const columns = ref<Column[]>([]),
   visibleKeys = ref<string[]>([]),
   columnDraft = ref<string[]>([]),
   rows = ref<Row[]>([]),
-  options = ref<Row>({ suppliers: [], statuses: {} });
+  options = ref<Row>({ suppliers: [], statuses: {}, carrier_statuses: [] });
 const filters = ref<Row>({}),
   applied = ref<Row>({}),
   more = ref(false),
@@ -432,7 +434,6 @@ watch(
     filters.value = next;
     applied.value = { ...next };
     page.value = 1;
-    if (Object.keys(next).length) more.value = true;
     if (initialized && allowed.value) void load();
   },
   { immediate: true },
@@ -484,110 +485,10 @@ onBeforeUnmount(() => {
         <h1>卡号列表</h1>
         <p>查看运营商信息与客户业务信息</p>
       </div>
-    </div>
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <p v-if="notice" class="success" role="status">{{ notice }}</p>
-    <section class="panel card-filters">
-      <form @submit.prevent="search()" class="filter-line">
-        <input
-          v-model="filters.keyword"
-          aria-label="ICCID / MSISDN / IMSI"
-          placeholder="ICCID / MSISDN / IMSI"
-        />
-        <input
-          v-model="filters.pretty_number"
-          aria-label="靓号（模糊）"
-          placeholder="靓号（模糊）"
-        />
-        <select v-model="filters.status" aria-label="客户SIM卡状态">
-          <option :value="undefined">客户SIM卡状态（全部）</option>
-          <option value="">全部</option>
-          <option
-            v-for="(label, key) in options.statuses"
-            :key="key"
-            :value="key"
-          >
-            {{ label }}
-          </option>
-        </select>
-        <select v-model="filters.supplier_id" aria-label="供应商">
-          <option :value="undefined">供应商（全部）</option>
-          <option value="">全部</option>
-          <option v-for="s in options.suppliers" :key="s.id" :value="s.id">
-            {{ s.name }}
-          </option>
-        </select>
-        <button class="button primary" :disabled="busy">查询</button
-        ><button
-          type="button"
-          class="button"
-          :disabled="busy"
-          @click="search(true)"
-        >
-          重置</button
-        ><button
-          type="button"
-          class="button text"
-          :aria-expanded="more"
-          @click="more = !more"
-        >
-          {{ more ? "收起条件 ▲" : "更多条件 ▼" }}
-        </button>
-        <div v-if="more" class="more-filters list-filters">
-          <label class="field">预销户满期<select v-model="filters.pre_cancelled_matured"><option value="">全部</option><option value="1">已满三个月</option></select></label>
-          <label class="field"
-            >客户名称<input v-model="filters.customer_name" /></label
-          ><label class="field"
-            >入库批次<input v-model="filters.batch_no" /></label
-          ><label class="field"
-            >运营商SIM卡状态<input
-              v-model="filters.carrier_status"
-              placeholder="如：已激活"
-          /></label>
-          <label class="field"
-            >管理停机<select v-model="filters.frozen_status">
-              <option :value="undefined">全部</option>
-              <option value="">全部</option>
-              <option value="1">是</option>
-              <option value="0">否</option>
-              <option value="none">未核查</option>
-            </select></label
-          >
-          <label
-            v-for="[key, label] in [
-              ['disconnect_state', '关停处置'],
-              ['reconnect_state', '复通处置'],
-            ]"
-            :key="key"
-            class="field"
-            >{{ label
-            }}<select v-model="filters[key]">
-              <option :value="undefined">全部</option>
-              <option value="">全部</option>
-              <option value="pending">待人工处理</option>
-              <option value="confirmed">已确认/已处理</option>
-              <option value="rejected">已拒绝/不处理</option>
-            </select></label
-          >
-          <template
-            v-for="[key, label] in [
-              ['inbound_time', '入库日期'],
-              ['activate_time', '运营商激活日期'],
-              ['customer_activate', '客户激活日期'],
-            ]"
-            :key="key"
-            ><label class="field"
-              >{{ label }}从<input
-                v-model="filters[key + '_from']"
-                type="date" /></label
-            ><label class="field"
-              >{{ label }}至<input
-                v-model="filters[key + '_to']"
-                type="date" /></label
-          ></template>
-        </div>
-      </form>
-      <div class="action-line">
+        <div class="heading-actions card-heading-actions">
+        <details class="card-more-actions">
+        <summary class="button">更多操作</summary>
+        <div class="card-more-actions-menu" @click="($event.currentTarget as HTMLElement).parentElement?.removeAttribute('open')">
         <button class="button" @click="loadActivationRequests">客户激活申请</button>
         <button class="button" :disabled="busy" @click="load">刷新</button
         ><template v-if="canEdit"
@@ -609,21 +510,8 @@ onBeforeUnmount(() => {
             {{ label }}
           </button></template
         >
-      </div>
-    </section>
-    <section class="panel">
-      <div class="table-tools">
-        <div class="legend">
-          <span v-for="[key, label] in groups" :key="key" :class="key">{{
-            label
-          }}</span
-          ><span
-            >共 {{ total }} 条<span v-if="selected.length"
-              >，已选 {{ selected.length }} 条</span
-            ></span
-          >
         </div>
-        <div class="action-line">
+        </details>
           <button
             class="button"
             @click="
@@ -677,6 +565,134 @@ onBeforeUnmount(() => {
             </option></select
           ><button class="button" @click="showHistory">操作记录</button>
         </div>
+    </div>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <p v-if="notice" class="success" role="status">{{ notice }}</p>
+    <section class="panel card-filters">
+      <form @submit.prevent="search()" class="filter-line">
+        <label v-for="field in ['iccid', 'msisdn', 'imsi']" :key="field" class="card-keyword-field">{{ (field === 'msisdn' ? '手机号码' : field.toUpperCase()) }}<input v-model="filters[field]" :aria-label="(field === 'msisdn' ? '手机号码' : field.toUpperCase())" :placeholder="(field === 'msisdn' ? '手机号码' : field.toUpperCase())" /></label>
+        <label class="card-keyword-field">靓号<input v-model="filters.pretty_number" aria-label="靓号（模糊）" placeholder="靓号（模糊）" /></label>
+        <label class="card-keyword-field">客户SIM卡状态<select v-model="filters.status" aria-label="客户SIM卡状态">
+          <option :value="undefined">客户SIM卡状态（全部）</option>
+          <option value="">全部</option>
+          <option
+            v-for="(label, key) in options.statuses"
+            :key="key"
+            :value="key"
+          >
+            {{ label }}
+          </option>
+        </select></label>
+        <label class="card-keyword-field">供应商<select v-model="filters.supplier_id" aria-label="供应商">
+          <option :value="undefined">供应商（全部）</option>
+          <option value="">全部</option>
+          <option v-for="s in options.suppliers" :key="s.id" :value="s.id">
+            {{ s.name }}
+          </option>
+        </select></label>
+        <button class="button primary" :disabled="busy">查询</button
+        ><button
+          type="button"
+          class="button"
+          :disabled="busy"
+          @click="search(true)"
+        >
+          重置</button
+        ><button
+          type="button"
+          class="button text"
+          :aria-expanded="more"
+          @click="more = true"
+        >
+          更多查询 ▼
+        </button>
+      </form>
+      <Modal v-if="more" :open="true" title="更多查询" wide draggable @close="more = false">
+        <form class="advanced-filter-form" @submit.prevent="search(); more = false">
+          <div class="advanced-filter-grid">
+        <label v-for="field in ['iccid', 'msisdn', 'imsi']" :key="field" class="field">{{ (field === 'msisdn' ? '手机号码' : field.toUpperCase()) }}<input v-model="filters[field]" :aria-label="(field === 'msisdn' ? '手机号码' : field.toUpperCase())" :placeholder="(field === 'msisdn' ? '手机号码' : field.toUpperCase())" /></label>
+        <label class="field">靓号<input v-model="filters.pretty_number" aria-label="靓号（模糊）" placeholder="靓号（模糊）" /></label>
+        <label class="field">客户SIM卡状态<select v-model="filters.status" aria-label="客户SIM卡状态">
+          <option :value="undefined">客户SIM卡状态（全部）</option>
+          <option value="">全部</option>
+          <option
+            v-for="(label, key) in options.statuses"
+            :key="key"
+            :value="key"
+          >
+            {{ label }}
+          </option>
+        </select></label>
+        <label class="field">供应商<select v-model="filters.supplier_id" aria-label="供应商">
+          <option :value="undefined">供应商（全部）</option>
+          <option value="">全部</option>
+          <option v-for="s in options.suppliers" :key="s.id" :value="s.id">
+            {{ s.name }}
+          </option>
+        </select></label>
+          </div>
+        <div class="advanced-filter-grid">
+          <label class="field">预销户满期<select v-model="filters.pre_cancelled_matured"><option value="">全部</option><option value="1">已满三个月</option></select></label>
+          <label class="field"
+            >客户名称<input v-model="filters.customer_name" /></label
+          ><label class="field"
+            >入库批次<input v-model="filters.batch_no" /></label
+          ><label class="field"
+            >运营商SIM卡状态<select v-model="filters.carrier_status" aria-label="运营商SIM卡状态">
+            <option value="">全部</option>
+            <option v-for="status in options.carrier_statuses" :key="status" :value="status">{{ status }}</option>
+          </select></label>
+          <label class="field"
+            >管理停机<select v-model="filters.frozen_status">
+              <option :value="undefined">全部</option>
+              <option value="">全部</option>
+              <option value="1">是</option>
+              <option value="0">否</option>
+              <option value="none">未核查</option>
+            </select></label
+          >
+          <label
+            v-for="[key, label] in [
+              ['disconnect_state', '关停处置'],
+              ['reconnect_state', '复通处置'],
+            ]"
+            :key="key"
+            class="field"
+            >{{ label
+            }}<select v-model="filters[key]">
+              <option :value="undefined">全部</option>
+              <option value="">全部</option>
+              <option value="pending">待人工处理</option>
+              <option value="confirmed">已确认/已处理</option>
+              <option value="rejected">已拒绝/不处理</option>
+            </select></label
+          >
+          <template
+            v-for="[key, label] in [
+              ['inbound_time', '入库日期'],
+              ['activate_time', '运营商激活日期'],
+              ['customer_activate', '客户激活日期'],
+            ]"
+            :key="key"
+            ><label class="field"><span>{{ label }}</span><DateRangePicker v-model:start="filters[key + '_from']" v-model:end="filters[key + '_to']" :label="label" /></label></template>
+        </div>
+          <div class="advanced-filter-actions"><button class="button" type="button" :disabled="busy" @click="search(true)">重置</button><button class="button primary" type="submit" :disabled="busy">查询</button></div>
+        </form>
+      </Modal>
+    </section>
+    <section class="panel">
+      <div class="table-tools">
+        <div class="legend">
+          <span v-for="[key, label] in groups" :key="key" :class="key">{{
+            label
+          }}</span
+          ><span
+            >共 {{ total }} 条<span v-if="selected.length"
+              >，已选 {{ selected.length }} 条</span
+            ></span
+          >
+        </div>
+
       </div>
       <div class="card-table" :aria-busy="busy">
         <table>
@@ -709,6 +725,7 @@ onBeforeUnmount(() => {
                 <input
                   v-model="selected"
                   type="checkbox"
+                  class="row-selection"
                   :value="r.iccid"
                   :aria-label="'选择 ' + r.iccid"
                   :disabled="busy || !canEdit"
@@ -744,24 +761,21 @@ onBeforeUnmount(() => {
         </table>
       </div>
       <div class="pagination">
-        <span>第 {{ page }} / {{ pages }} 页</span
-        ><select v-model.number="size" aria-label="每页条数" @change="flip(1)">
-          <option :value="20">20条/页</option>
-          <option :value="50">50条/页</option>
-          <option :value="100">100条/页</option></select
-        ><button
-          class="button"
-          :disabled="busy || page === 1"
-          @click="flip(page - 1)"
-        >
-          上一页</button
-        ><button
-          class="button"
-          :disabled="busy || page >= pages"
-          @click="flip(page + 1)"
-        >
-          下一页
-        </button>
+        <span>共 {{ total.toLocaleString() }} 条记录</span>
+        <div>
+          <select v-model.number="size" aria-label="每页条数" :disabled="busy" @change="flip(1)">
+            <option :value="20">20 条 / 页</option>
+            <option :value="50">50 条 / 页</option>
+            <option :value="100">100 条 / 页</option>
+          </select>
+          <button class="icon-button" aria-label="上一页" :disabled="busy || page <= 1" @click="flip(page - 1)">
+            <ChevronLeft :size="17" />
+          </button>
+          <span class="page-number">{{ page }} / {{ pages }}</span>
+          <button class="icon-button" aria-label="下一页" :disabled="busy || page >= pages" @click="flip(page + 1)">
+            <ChevronRight :size="17" />
+          </button>
+        </div>
       </div>
     </section>
     <Modal
@@ -825,7 +839,7 @@ onBeforeUnmount(() => {
         }}。运营商日期通过运营商刷新获取。
       </p>
       <p>
-        上传Excel（2MB以内，号码列必须为文本），或粘贴每行“ICCID/MSISDN/IMSI,
+        上传Excel（2MB以内，号码列必须为文本），或粘贴每行“ICCID/手机号码/IMSI,
         {{
           importType === "pretty_number" ? "靓号" : "YYYY-MM-DD"
         }}”。最多10000行，同卡重复采用最后一行。先预览再提交有效行。
@@ -1023,7 +1037,7 @@ onBeforeUnmount(() => {
           }}
         </p>
         <label v-if="batch" class="field"
-          >输入ICCID / MSISDN / IMSI（空格、逗号或换行分隔）<textarea
+          >输入ICCID / 手机号码 / IMSI（空格、逗号或换行分隔）<textarea
             v-model="identifiers"
             rows="7"
             :disabled="working"
@@ -1101,8 +1115,8 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 .card-filters {
-  padding: 20px;
-  margin-bottom: 18px;
+  padding: 8px 12px;
+  margin-bottom: 6px;
 }
 .filter-line,
 .action-line,
@@ -1120,6 +1134,7 @@ onBeforeUnmount(() => {
   max-width: 220px;
 }
 .filter-line > input,
+.filter-line > .card-keyword-field > input,
 .filter-line > select,
 .table-tools select {
   min-width: 0;
@@ -1302,10 +1317,28 @@ onBeforeUnmount(() => {
 .job-result pre {
   white-space: pre-wrap;
 }
-.pagination {
-  padding: 16px;
-  gap: 10px;
+.filter-line { align-items: end; gap: 6px 10px; }
+.filter-line > input, .filter-line > select, .filter-line > .card-keyword-field > input, .table-tools select {
+  min-height: 28px; height: 28px; padding: 3px 8px;
 }
+.filter-line > input { width: 150px; }
+.filter-line > select { width: 165px; }
+.filter-line .button, .table-tools .button { height: 28px; min-height: 28px; padding: 3px 10px; }
+.more-filters { margin-top: 0; gap: 6px 10px; }
+.more-filters .field { margin-bottom: 0; }
+.table-tools { padding: 5px 12px; gap: 6px; }
+.table-tools .action-line { gap: 6px; }
+.legend { gap: 4px; }
+.legend > span { padding: 2px 5px; }
+.card-more-actions { position: relative; }
+.card-more-actions summary { list-style: none; cursor: pointer; }
+.card-more-actions summary::-webkit-details-marker { display: none; }
+.card-more-actions-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; display: grid; gap: 3px; min-width: 180px; padding: 6px; background: white; border: 1px solid #dfe5e8; border-radius: 6px; box-shadow: 0 6px 20px #172b4d22; }
+.card-more-actions-menu .button { justify-content: flex-start; width: 100%; }
+.card-table { max-height: none; overflow-x: auto; overflow-y: visible; }
+.card-table th, .card-table td { height: 28px; padding: 2px 10px; line-height: 1.25; }
+.card-table th, .card-table th.sticky, .card-table th.selection { background: #f1f2f4; color: #303133; font-weight: 600; text-align: center; }
+.card-table .selection { padding: 1px 10px; }
 .success {
   color: #1d7b50;
 }

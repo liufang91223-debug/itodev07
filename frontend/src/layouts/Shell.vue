@@ -269,9 +269,6 @@ function logout() {
       <main class="page-content">
         <RouterView :key="route.fullPath.split('?')[0]" />
       </main>
-      <footer class="page-footer">
-        砚云物联<span>让连接简单，让运营从容。</span>
-      </footer>
     </div>
   </div>
 </template>

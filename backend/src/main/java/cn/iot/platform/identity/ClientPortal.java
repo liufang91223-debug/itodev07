@@ -55,7 +55,8 @@ public class ClientPortal {
     audit.record(actor, "update_profile", "agents", actor.id());
   }
 
-  public Map<String, Object> units(Actor actor, int page, int size, String keyword) {
+  public Map<String, Object> units(Actor actor, int page, int size, String keyword) { return units(actor, page, size, keyword, Map.of()); }
+  public Map<String, Object> units(Actor actor, int page, int size, String keyword, Map<String, String> filters) {
     policy.account(actor);
     var args = new HashMap<String, Object>();
     args.put("id", actor.id());
@@ -65,8 +66,9 @@ public class ClientPortal {
       from += " AND (a.name LIKE :q OR a.login_account LIKE :q OR a.phone LIKE :q)";
       args.put("q", "%" + keyword.trim() + "%");
     }
+    var independent = new ListFilters(filters, args).like("name", "a.name").like("login_account", "a.login_account").like("phone", "a.phone");
     return db.paginate(
-        from,
+        from + independent,
         "a.id,a.name,a.phone,a.agent_level,a.status,a.login_account,a.remark,a.created_at,(SELECT"
             + " COUNT(*) FROM agent_sim_cards c WHERE c.agent_id=a.id) card_count",
         "a.id DESC",
@@ -114,7 +116,8 @@ public class ClientPortal {
   }
 
   public Map<String, Object> notifications(
-      Actor actor, int page, int size, Integer isRead, String keyword) {
+      Actor actor, int page, int size, Integer isRead, String keyword) { return notifications(actor, page, size, isRead, keyword, Map.of()); }
+  public Map<String, Object> notifications(Actor actor, int page, int size, Integer isRead, String keyword, Map<String, String> filters) {
     actor.requireClient();
     var args = new HashMap<String, Object>();
     args.put("agent", actor.id());
@@ -132,7 +135,7 @@ public class ClientPortal {
     var result =
         new LinkedHashMap<String, Object>(
             db.paginate(
-                from,
+                from + new ListFilters(filters, args).like("content", "n.content"),
                 "n.id,n.notify_type,n.content,n.is_read,n.created_at",
                 "n.created_at DESC,n.id DESC",
                 args,

@@ -62,6 +62,25 @@ async function fixture(page: Page, area: "admin" | "client") {
 }
 
 for (const area of ["admin", "client"] as const) {
+  test(`${area} 列表勾选和全选时整行及固定列高亮`, async ({ page }) => {
+    await fixture(page, area);
+    await page.goto(`/${area}/${area === "admin" ? "agents" : "cards"}`);
+    const table = page.locator(".list-table table").first();
+    const rows = table.locator("tbody tr");
+    await expect(rows.first()).toBeVisible();
+    const row = rows.first();
+    const checkbox = row.locator("input.row-selection");
+    await checkbox.check();
+    const selectedColors = await row.locator("td").evaluateAll(cells =>
+      cells.map(cell => getComputedStyle(cell).backgroundColor),
+    );
+    expect(selectedColors.every(color => color === "rgb(220, 238, 255)")).toBe(true);
+    await checkbox.uncheck();
+    await expect.poll(() => row.locator("td").first().evaluate(cell => getComputedStyle(cell).backgroundColor)).not.toBe("rgb(220, 238, 255)");
+    await table.locator('thead input[type="checkbox"]').check();
+    await expect(rows.nth(1).locator("input.row-selection")).toBeChecked();
+    await expect.poll(() => rows.nth(1).locator("td").last().evaluate(cell => getComputedStyle(cell).backgroundColor)).toBe("rgb(220, 238, 255)");
+  });
   test(`${area} 列表横向和纵向滚动时关键列、表头和操作列保持固定`, async ({
     page,
   }) => {

@@ -36,13 +36,13 @@ public class CardListImports {
         if (!header) {
           for (Cell c : row) {
             String v = formatter.formatCellValue(c).replace("\uFEFF", "").trim();
-            if (Set.of("ICCID", "MSISDN", "IMSI", "卡号", "号码").contains(v.toUpperCase(Locale.ROOT)))
+            if (Set.of("ICCID", "MSISDN", "IMSI", "卡号", "号码", "手机号码", "手机号").contains(v.toUpperCase(Locale.ROOT)))
               idCol = c.getColumnIndex();
             if (Set.of("靓号", "日期", "开卡时间", "激活时间", "客户开卡时间", "客户卡激活时间", "DATE", "PRETTY_NUMBER")
                 .contains(v.toUpperCase(Locale.ROOT))) valCol = c.getColumnIndex();
           }
           if (idCol < 0 || valCol < 0 || idCol == valCol)
-            throw Api.bad("首行需包含ICCID（或MSISDN/IMSI）和靓号/日期列");
+            throw Api.bad("首行需包含ICCID（或手机号码/IMSI）和靓号/日期列");
           header = true;
           continue;
         }

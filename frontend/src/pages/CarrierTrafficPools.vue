@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { isStatusField } from "../status";
+import { columnGroup } from "../columnColors";
 import StatusBadge from "../components/StatusBadge.vue";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
@@ -41,7 +42,7 @@ const detailColumns = [
 ];
 const cardColumns = [
   { key: "iccid", label: "ICCID" },
-  { key: "msisdn", label: "MSISDN" },
+  { key: "msisdn", label: "手机号码" },
   { key: "status", label: "平台状态" },
   { key: "carrier_card_status", label: "运营商状态" },
   { key: "flow_total", label: "总流量(MB)" },
@@ -450,16 +451,8 @@ onMounted(() => {
               </select></label
             >
             <div class="pool-buttons">
-              <button class="button" type="submit">查询</button
-              ><button class="button" type="button" @click="reset">重置</button
-              ><button
-                class="icon-button"
-                type="button"
-                aria-label="刷新列表"
-                @click="load"
-              >
-                <RefreshCw :size="17" :class="{ spinning: busy }" />
-              </button>
+              <button class="button primary" type="submit">查询</button
+              ><button class="button" type="button" @click="reset">重置</button>
             </div>
           </fieldset>
         </form>
@@ -480,7 +473,7 @@ onMounted(() => {
           <table aria-label="运营商流量池列表">
             <thead>
               <tr>
-                <th v-for="c in columns" :key="c.key">{{ c.label }}</th>
+                <th v-for="c in columns" :key="c.key" :class="columnGroup(c)">{{ c.label }}</th>
                 <th class="table-actions-heading">操作</th>
               </tr>
             </thead>
@@ -703,7 +696,7 @@ onMounted(() => {
           <input
             v-model="cardKeyword"
             aria-label="搜索池内卡片"
-            placeholder="ICCID / MSISDN"
+            placeholder="ICCID / 手机号码"
             maxlength="200"
             :disabled="cardBusy"
           />
@@ -733,7 +726,7 @@ onMounted(() => {
           <table aria-label="池内卡片列表">
             <thead>
               <tr>
-                <th v-for="c in cardColumns" :key="c.key">{{ c.label }}</th>
+                <th v-for="c in cardColumns" :key="c.key" :class="columnGroup(c)">{{ c.label }}</th>
               </tr>
             </thead>
             <tbody>
@@ -915,21 +908,21 @@ onMounted(() => {
   margin: 0 0 18px;
 }
 .pool-filters {
-  padding: 20px 22px;
+  padding: 6px 16px;
 }
 .pool-filters fieldset {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
-  gap: 14px;
+  gap: 6px 10px;
   margin: 0;
   padding: 0;
   border: 0;
   min-width: 0;
 }
 .pool-filters .field {
-  flex: 0 1 200px;
-  width: 200px;
+  flex: 0 1 auto;
+  width: auto;
   margin-bottom: 0;
   min-width: 0;
 }

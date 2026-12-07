@@ -102,7 +102,7 @@ public class CardController {
       args.put("agent", agent_id);
     }
     var f = new ListFilters(filters, args);
-    f.like("pretty_number", "c.pretty_number").like("remark", "COALESCE(sc.remarks,c.remark)").equal("carrier", "o.name");
+    f.like("iccid", "c.iccid").like("msisdn", "c.msisdn").like("imsi", "c.imsi").like("pretty_number", "c.pretty_number").like("remark", "COALESCE(sc.remarks,c.remark)").equal("carrier", "o.name");
     var result = db.paginate(from + f, cardColumns(actor), "c.id DESC", args, page, size);
     enrich((List<Map<String, Object>>) result.get("items"));
     return result;
@@ -200,6 +200,7 @@ public class CardController {
     }
     var inventoryFilters = new ListFilters(filters, args);
     inventoryFilters
+        .like("iccid", "c.iccid").like("msisdn", "c.msisdn").like("imsi", "c.imsi")
         .equal("supplier_id", "i.supplier_id")
         .equal("carrier_account_id", "i.carrier_account_id")
         .like("supplier_name", "s.name")

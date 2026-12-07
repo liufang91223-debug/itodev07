@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { filtersFor } from "../listFilters";
+import DateRangePicker from "../components/DateRangePicker.vue";
+import { columnGroup } from "../columnColors";
 import PaymentConfirmation from "../components/PaymentConfirmation.vue";
 import { isStatusField } from "../status";
 import StatusBadge from "../components/StatusBadge.vue";
@@ -14,9 +16,7 @@ import {
 import { useRoute } from "vue-router";
 import {
   Plus,
-  Search,
   Download,
-  RefreshCw,
   ChevronLeft,
   ChevronRight,
   PackageOpen,
@@ -103,7 +103,7 @@ const batchSupported = computed(
       "agent-products",
       "base-carrier-products",
     ].includes(key) &&
-    (can("edit") || can("delete")),
+    can("edit"),
 );
 const hasSelection = computed(() => !!props.selectable || batchSupported.value);
 function isSelectable(row: Row) {
@@ -183,12 +183,17 @@ const listFilters = ref(
         : config.fields?.find((x) => x.key === f.key)?.options || f.options,
   })),
 );
+const primaryFilterCount = computed(() => key === "agents" && session.actor === "admin" ? 4 : batchSupported.value || slots["table-actions"] ? 1 : 2);
+const moreFilters = ref(false);
+const defaultFilters = (): Record<string, string> => key === "agents" && session.actor === "admin"
+  ? { status: "1", agent_level: "1" }
+  : {};
 const filterValues = ref<Record<string, string>>(
-  Object.fromEntries(
+  { ...defaultFilters(), ...Object.fromEntries(
     listFilters.value
       .filter((f) => typeof route.query[f.key] === "string")
       .map((f) => [f.key, String(route.query[f.key])]),
-  ),
+  ) },
 );
 // Keep exact scopes from linked pages; users edit names rather than database IDs.
 const exactFilters = ref<Record<string, string>>(
@@ -213,15 +218,21 @@ function clearScope(field: string) {
 }
 function resetFilters() {
   keyword.value = "";
-  filterValues.value = {};
+  filterValues.value = defaultFilters();
   exactFilters.value = {};
   for (const name of Object.keys(carrierFilters.value))
     carrierFilters.value[name] = "";
   search();
 }
 async function loadFilterOptions() {
-  if (key !== "cards" || session.actor !== "client") return;
   try {
+    if (listFilters.value.some((f) => f.activeBusinessPerson)) {
+      const people = (await request("/business-person-options")).data as Row[];
+      const options: [string, string][] = [...new Set(people.map((p) => String(p.name)))].map((name) => [name, name]);
+      for (const field of listFilters.value)
+        if (field.activeBusinessPerson) field.options = options;
+    }
+    if (key !== "cards" || session.actor !== "client") return;
     const options = (await request("/cards/filter-options")).data;
     const carrier = listFilters.value.find((f) => f.key === "carrier");
     if (carrier) carrier.options = (options.carriers || []).map((c: Row) => [c.name, c.name]);
@@ -256,11 +267,6 @@ function query() {
     page: String(page.value),
     size: String(size.value),
   });
-  if (keyword.value.trim())
-    q.set(
-      key === "recharge-orders" ? "trade_no" : "keyword",
-      keyword.value.trim(),
-    );
   if (key === "sim-card-inventories")
     q.set("scope", inventoryHistory.value ? "history" : "stock");
   if (key === "base-carrier-products")
@@ -308,6 +314,8 @@ function changePage(delta: number) {
 function showValue(row: Row, column: Column) {
   const v = row[column.key];
   if (v == null || v === "") return "—";
+  if (key === "agents" && column.key === "agent_level")
+    return ({ "1": "一级客户", "2": "二级客户", "3": "三级客户" } as Record<string, string>)[String(v)] || String(v);
   if (["orders", "recharge-orders"].includes(key) && column.key === "payment_status")
     return ({ unpaid: "待支付", deferred: "延期支付", partial: "部分支付", pending_confirm: "待确认", paid: "已支付" } as Record<string,string>)[String(v)] || String(v);
   if (column.key === "overspeed_stop")
@@ -348,7 +356,9 @@ const paymentHistory = ref<Row[]>([]);
 const paymentStatus = ref("");
 const paymentNote = ref("");
 const pricing = ref<Row | null>(null);
-const detailKey = config.detailKey || config.columns[0]?.key;
+const detailKey = ["agents", "contracting-parties"].includes(key)
+  ? "name"
+  : config.detailKey || config.columns[0]?.key;
 function detailLabel(row: Row, column: Column) {
   return row[column.key] == null || row[column.key] === ""
     ? `#${row.id}`
@@ -408,7 +418,7 @@ const showActions = computed(
   () =>
     !!slots["row-actions"] ||
     rows.value.some((row) =>
-      Object.values(availableActions(row)).some(Boolean),
+      Object.entries(availableActions(row)).some(([name, enabled]) => name !== "delete" && enabled),
     ),
 );
 async function openDetail(row: Row) {
@@ -1031,6 +1041,7 @@ async function executeAction() {
               }
             : {}),
     });
+    if (type === "delete") detail.value = null;
     action.value = null;
     notice.value =
       type === "request-payment"
@@ -1052,7 +1063,7 @@ async function exportRows() {
       await download(`/${key}/export`, `${config.title}.xlsx`, {
         method: "POST",
         body: JSON.stringify({
-          keyword: keyword.value,
+          name: filterValues.value.name || "",
           ...carrierFilters.value,
         }),
       });
@@ -1156,7 +1167,7 @@ onMounted(load);
     </div>
   </Modal>
   <section class="data-page" :class="{ 'client-card-list': key === 'cards' && session.actor === 'client' }">
-    <div v-if="!(key === 'cards' && session.actor === 'client')" class="page-heading">
+    <div class="page-heading">
       <div>
         <span class="eyebrow">{{ config.group }}</span>
         <h1>{{ config.title }}<span class="heading-dot">.</span></h1>
@@ -1164,6 +1175,42 @@ onMounted(load);
       </div>
       <div class="heading-actions">
         <slot name="heading-actions" />
+        <div
+          v-if="accessible && batchSupported"
+          class="heading-actions list-batch-actions"
+        >
+          <span>已选 {{ selectedRows.length }} 条</span>
+          <button
+            v-if="can('edit')"
+            class="button"
+            :disabled="busy || !selectedRows.length"
+            @click="
+              batchAction = 'enable';
+              formError = '';
+            "
+          >
+            批量生效
+          </button>
+          <button
+            v-if="can('edit')"
+            class="button"
+            :disabled="busy || !selectedRows.length"
+            @click="
+              batchAction = 'disable';
+              formError = '';
+            "
+          >
+            {{ key === "agents" ? "批量冻结" : "批量失效" }}
+          </button>
+        </div>
+        <div v-if="accessible" class="list-extra-actions">
+        <slot
+          name="table-actions"
+          :selected="selectedRows"
+          :busy="busy"
+          :refresh="load"
+        />
+        </div>
         <button
           v-if="config.export && can('export')"
           class="button"
@@ -1201,93 +1248,7 @@ onMounted(load);
         </button>
       </div>
       <section class="panel data-panel">
-        <div class="table-toolbar">
-          <div class="table-title">
-            <span class="live-dot" />
-            <h2>{{ config.title }}</h2>
-            <span class="count-tag">{{ total.toLocaleString() }} 条</span>
-          </div>
-          <form class="search-bar" @submit.prevent="search">
-            <div class="search-input">
-              <Search :size="17" /><input
-                v-model="keyword"
-                aria-label="搜索关键词"
-                :placeholder="
-                  config.search ||
-                  (key === 'recharge-orders' ? '搜索交易流水号' : '搜索关键词…')
-                "
-                maxlength="200"
-              /><button
-                v-if="keyword"
-                type="button"
-                class="icon-button"
-                aria-label="清空搜索"
-                @click="
-                  keyword = '';
-                  search();
-                "
-              >
-                <X :size="14" />
-              </button>
-            </div>
-            <button class="button" type="submit" :disabled="busy">查询</button
-            ><button
-              class="icon-button refresh-button"
-              type="button"
-              aria-label="刷新列表"
-              :disabled="busy"
-              @click="load"
-            >
-              <RefreshCw :size="17" :class="{ spinning: busy }" />
-            </button>
-          </form>
-        </div>
-        <div
-          v-if="batchSupported"
-          class="heading-actions"
-          style="padding: 16px"
-        >
-          <span>已选 {{ selectedRows.length }} 条</span>
-          <button
-            v-if="can('edit')"
-            class="button"
-            :disabled="busy || !selectedRows.length"
-            @click="
-              batchAction = 'enable';
-              formError = '';
-            "
-          >
-            批量生效
-          </button>
-          <button
-            v-if="can('edit')"
-            class="button"
-            :disabled="busy || !selectedRows.length"
-            @click="
-              batchAction = 'disable';
-              formError = '';
-            "
-          >
-            {{ key === "agents" ? "批量冻结" : "批量失效" }}
-          </button>
-          <button
-            v-if="can('delete')"
-            class="button danger"
-            :disabled="busy || !selectedRows.length"
-            @click="
-              batchAction = 'delete';
-              formError = '';
-            "
-          >
-            批量删除
-          </button>
-        </div>
-        <slot
-          name="table-actions"
-          :selected="selectedRows"
-          :busy="busy"
-          :refresh="load"
-        />
+        <div class="list-controls">
         <div
           v-if="scopedFilters.length"
           class="filter-scopes"
@@ -1308,14 +1269,11 @@ onMounted(load);
             <X :size="14" />
           </button>
         </div>
-        <form
-          v-if="listFilters.length"
-          class="list-filters carrier-filters"
-          @submit.prevent="search"
-        >
+        <form class="list-filters carrier-filters unified-list-filters" @submit.prevent="search">
           <label
-            v-for="field in listFilters"
+            v-for="(field, index) in listFilters"
             :key="field.key"
+            v-show="index < primaryFilterCount && field.key !== 'to_date'"
             class="field"
             :class="
               field.inputType
@@ -1325,11 +1283,13 @@ onMounted(load);
                   : 'filter-text'
             "
           >
-            {{ field.label }}
+            {{ field.key === "from_date" ? "日期" : field.label }}
+            <DateRangePicker v-if="field.key === 'from_date'" v-model:start="filterValues.from_date" v-model:end="filterValues.to_date" label="日期" />
             <select
-              v-if="field.type === 'select'"
+              v-else-if="field.type === 'select'"
               v-model="filterValues[field.key]"
               :aria-label="field.label + '筛选'"
+              @change="editNameFilter(field.key)"
             >
               <option value="">全部</option>
               <option
@@ -1354,22 +1314,10 @@ onMounted(load);
               @input="editNameFilter(field.key)"
             />
           </label>
-          <div class="heading-actions">
-            <button class="button" type="submit" :disabled="busy">
-              应用筛选</button
-            ><button class="button" type="button" @click="resetFilters">
-              重置
-            </button>
-          </div>
-        </form>
-        <form
-          v-if="carrierFilterFields.length"
-          class="list-filters carrier-filters"
-          @submit.prevent="search"
-        >
           <label
-            v-for="field in carrierFilterFields"
+            v-for="(field, index) in carrierFilterFields"
             :key="field.key"
+            v-show="index < 2"
             class="field"
             >{{ field.label }}筛选<select
               v-model="carrierFilters[field.key]"
@@ -1385,7 +1333,36 @@ onMounted(load);
               </option>
             </select></label
           >
+          <div class="heading-actions filter-actions">
+            <button class="button primary" type="submit" :disabled="busy">查询</button>
+            <button class="button" type="button" :disabled="busy" @click="resetFilters">重置</button>
+            <button v-if="listFilters.length > primaryFilterCount || carrierFilterFields.length > 2" class="button" type="button" :aria-expanded="moreFilters" @click="moreFilters = true">更多查询</button>
+          </div>
         </form>
+        </div>
+        <Modal v-if="moreFilters" :open="true" title="更多查询" wide draggable @close="moreFilters = false">
+          <form class="advanced-filter-form" @submit.prevent="search(); moreFilters = false">
+            <div class="advanced-filter-grid">
+              <label v-for="field in listFilters" v-show="field.key !== 'to_date'" :key="field.key" class="field">
+                <span>{{ field.key === "from_date" ? "日期" : field.label }}</span>
+                <DateRangePicker v-if="field.key === 'from_date'" v-model:start="filterValues.from_date" v-model:end="filterValues.to_date" label="日期" />
+                <select v-else-if="field.type === 'select'" v-model="filterValues[field.key]" :aria-label="field.label + '筛选'" @change="editNameFilter(field.key)">
+                  <option value="">全部</option>
+                  <option v-for="option in field.options" :key="option[0]" :value="String(option[0])">{{ labels[String(option[0])] || option[1] }}</option>
+                </select>
+                <input v-else v-model="filterValues[field.key]" :type="field.inputType || 'text'" :aria-label="field.label + '筛选'" :placeholder="field.label" maxlength="200" @input="editNameFilter(field.key)" />
+              </label>
+              <label v-for="field in carrierFilterFields" :key="field.key" class="field">
+                <span>{{ field.label }}筛选</span>
+                <select v-model="carrierFilters[field.key]" :aria-label="field.label + '筛选'">
+                  <option value="">全部</option>
+                  <option v-for="option in field.options" :key="option[0]" :value="String(option[0])">{{ option[1] }}</option>
+                </select>
+              </label>
+            </div>
+            <div class="advanced-filter-actions"><button class="button" type="button" :disabled="busy" @click="resetFilters">重置</button><button class="button primary" type="submit" :disabled="busy">查询</button></div>
+          </form>
+        </Modal>
         <div v-if="busy && !rows.length" class="empty-state">
           <LoaderCircle class="spinning" :size="30" /><span>正在读取数据…</span>
         </div>
@@ -1430,7 +1407,7 @@ onMounted(load);
                     "
                   />
                 </th>
-                <th v-for="c in columns" :key="c.key">{{ c.label }}</th>
+                <th v-for="c in columns" :key="c.key" :class="columnGroup(c)">{{ c.label }}</th>
                 <th
                   v-if="showActions"
                   class="table-actions-heading sticky-actions"
@@ -1444,6 +1421,7 @@ onMounted(load);
                 <td v-if="hasSelection">
                   <input
                     type="checkbox"
+                    class="row-selection"
                     :aria-label="`选择卡片 ${row.iccid || row.id}`"
                     :disabled="busy || !isSelectable(row)"
                     :checked="selectedIds.includes(Number(row.id))"
@@ -1578,13 +1556,7 @@ onMounted(load);
                       @click="confirmAction('pay', row)"
                     >
                       确认支付</button
-                    ><button
-                      v-if="availableActions(row).delete"
-                      class="text-button danger-text"
-                      @click="confirmAction('delete', row)"
                     >
-                      删除
-                    </button>
                   </div>
                 </td>
               </tr>
@@ -1757,6 +1729,8 @@ onMounted(load);
         </table>
       </div>
       <div class="form-actions">
+        <slot v-if="detail" name="detail-actions" :row="detail" />
+        <button v-if="detail && availableActions(detail).delete" class="button danger" @click="confirmAction('delete', detail)">删除</button>
         <button class="button" @click="detail = null">关闭</button>
       </div></Modal
     >

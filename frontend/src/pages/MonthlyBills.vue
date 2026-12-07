@@ -4,6 +4,7 @@ import DataPage from "./DataPage.vue";
 import Modal from "../components/Modal.vue";
 import { request, download, money, type Row } from "../api/http";
 import { useSession } from "../stores/session";
+import { columnGroup } from "../columnColors";
 const session = useSession(),
   detail = ref<Row | null>(null),
   rows = ref<Row[]>([]),
@@ -15,7 +16,7 @@ const session = useSession(),
   error = ref("");
 const fields = [
   ["iccid", "ICCID"],
-  ["msisdn", "MSISDN"],
+  ["msisdn", "手机号码"],
   ["order_no", "订单号"],
   ["package_name", "业务套餐"],
   ["pool_name", "客户流量池"],
@@ -176,7 +177,7 @@ async function printBill(row: Row) {
     >
       <input
         v-model="keyword"
-        placeholder="ICCID / MSISDN / 订单号"
+        placeholder="ICCID / 手机号码 / 订单号"
         aria-label="账单明细搜索"
       /><button class="button" :disabled="busy">查询明细</button
       ><button
@@ -192,7 +193,7 @@ async function printBill(row: Row) {
       <table class="data-table">
         <thead>
           <tr>
-            <th v-for="[key, label] in fields" :key="key">{{ label }}</th>
+            <th v-for="[key, label] in fields" :key="key" :class="columnGroup({ key, label })">{{ label }}</th>
           </tr>
         </thead>
         <tbody>

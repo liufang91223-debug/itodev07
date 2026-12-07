@@ -93,6 +93,7 @@ test("运营商原件筛选、资费ID保留、按当前条件导出Excel", asyn
   await dialog.getByRole("button", { name: "保存配置", exact: true }).click();
   await expect(dialog).not.toBeVisible();
   expect(writes[0].tiers[0]).toMatchObject({ id: 81, price: 12.5 });
+  await page.getByRole("button", { name: "更多查询", exact: true }).click();
   await page.getByRole("combobox", { name: "状态筛选" }).selectOption("1");
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: /导出/ }).click();

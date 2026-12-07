@@ -104,7 +104,7 @@ public class AgentService {
     var f = new ListFilters(filters, args);
     f.equal("agent_id", "a.id")
         .equal("parent_id", "a.parent_id")
-        .like("agent_name", "a.name")
+        .like("agent_name", "a.name").like("phone", "a.phone")
         .like("parent_name", "p.name")
         .like("city", "a.city")
         .like("contact_person", "a.contact_person")

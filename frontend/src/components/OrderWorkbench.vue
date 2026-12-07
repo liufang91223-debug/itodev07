@@ -24,6 +24,7 @@ const panel = ref<
   | "cards"
   | "funds"
   | "delete"
+  | "item-detail"
   | null
 >(null);
 const refundAction = ref<{path: string; method: string; body?: Row; amount: string} | null>(null);
@@ -483,6 +484,7 @@ const title = computed(
       cards: "本批交付卡片",
       funds: "确认订单金额",
       delete: "删除商品明细",
+      "item-detail": "商品明细详情",
     })[panel.value || "item"],
 );
 onMounted(load);
@@ -604,14 +606,14 @@ onMounted(load);
                   >
                     编辑</button
                   ><button
-                    class="text-button danger-text"
+                    class="text-button"
                     :disabled="busy"
                     @click="
                       itemId = Number(item.id);
-                      panel = 'delete';
+                      panel = 'item-detail';
                     "
                   >
-                    删除
+                    查看详情
                   </button>
                 </div>
               </td>
@@ -1177,6 +1179,7 @@ onMounted(load);
                     <td>
                       <input
                         type="checkbox"
+                        class="row-selection"
                         :aria-label="`选择 ${c.iccid}`"
                         :checked="selected.includes(Number(c.id))"
                         :disabled="busy"
@@ -1418,6 +1421,13 @@ onMounted(load);
           确认并继续
         </button>
       </footer>
+    </template>
+    <template v-else-if="panel === 'item-detail'">
+      <dl v-if="order?.items?.find((item: Row) => Number(item.id) === itemId)" class="detail-grid">
+        <div><dt>商品名称</dt><dd>{{ order.items.find((item: Row) => Number(item.id) === itemId)?.product_name }}</dd></div>
+        <div><dt>数量</dt><dd>{{ order.items.find((item: Row) => Number(item.id) === itemId)?.quantity }}</dd></div>
+      </dl>
+      <div class="form-actions"><button class="button danger" :disabled="busy" @click="panel = 'delete'">删除</button><button class="button" @click="panel = null">关闭</button></div>
     </template>
     <template v-else-if="panel === 'delete'"
       ><p>

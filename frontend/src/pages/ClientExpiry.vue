@@ -33,16 +33,23 @@ onMounted(load);
     <button class="button" :class="{ primary: !level }" :disabled="busy" @click="selectLevel('')">全部（{{ levels.reduce((a, b) => a + b, 0) }}）</button>
     <button v-for="(count, index) in levels" :key="index" class="button" :class="{ primary: level === String(index + 1) }" :disabled="busy" @click="selectLevel(String(index + 1))">{{ ['本月到期', '剩余1个月', '剩余2个月'][index] }}（{{ count }}）</button>
   </div>
-  <template v-if="!error"><h2>套餐统计</h2>
-  <div class="list-table table-scroll"><table class="data-table"><thead><tr><th>客户套餐</th><th>到期档位</th><th>卡数</th></tr></thead><tbody>
+  <template v-if="!error"><details class="expiry-summary"><summary>套餐统计</summary>
+  <div class="list-table table-scroll"><table class="data-table"><thead><tr><th class="field-business">客户套餐</th><th class="field-state">到期档位</th><th class="field-basic">卡数</th></tr></thead><tbody>
     <tr v-for="(group, index) in groups.filter(g => !level || Number(g.remaining_months) === Number(level))" :key="index"><td>{{ group.base_product_name || '—' }}</td><td>{{ ['本月到期', '剩余1个月', '剩余2个月'][group.remaining_months - 1] }}</td><td>{{ group.count }}</td></tr>
-  </tbody></table></div>
-  <h2>到期卡片明细</h2>
-  <button class="button" :disabled="busy" @click="exportCards">导出明细</button>
-  <div class="list-table table-scroll"><table class="data-table"><thead><tr><th>ICCID</th><th>MSISDN</th><th>IMSI</th><th>客户套餐</th><th>客户激活时间</th><th>套餐到期时间</th><th>到期档位</th></tr></thead><tbody>
+  </tbody></table></div></details>
+  <div class="expiry-detail-heading"><h2>到期卡片明细</h2>
+  <button class="button" :disabled="busy" @click="exportCards">导出明细</button></div>
+  <div class="list-table table-scroll"><table class="data-table"><thead><tr><th class="field-basic">ICCID</th><th class="field-basic">手机号码</th><th class="field-basic">IMSI</th><th class="field-business">客户套餐</th><th class="field-state">客户激活时间</th><th class="field-state">套餐到期时间</th><th class="field-state">到期档位</th></tr></thead><tbody>
     <tr v-for="row in rows" :key="row.id"><td>{{ row.iccid }}</td><td>{{ row.msisdn || '—' }}</td><td>{{ row.imsi || '—' }}</td><td>{{ row.base_product_name || '—' }}</td><td>{{ date(row.customer_activate_time) }}</td><td>{{ date(row.expire_time) }}</td><td>{{ ['本月到期', '剩余1个月', '剩余2个月'][row.remaining_months - 1] }}</td></tr>
   </tbody></table></div>
   <p v-if="!busy && !rows.length && !error">暂无到期卡片</p>
   <div class="modal-footer"><span>共 {{ total }} 张，第 {{ page }} 页</span><button class="button" :disabled="busy || page <= 1" @click="page--; load()">上一页</button><button class="button" :disabled="busy || page * 20 >= total" @click="page++; load()">下一页</button></div></template>
   <button v-if="error" class="button" @click="load">重试</button>
 </template>
+<style scoped>
+.expiry-summary { margin: 4px 0; }
+.expiry-summary summary { cursor: pointer; color: #087f73; font-weight: 600; }
+.expiry-detail-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0; }
+.expiry-detail-heading h2 { margin: 0; font-size: 16px; }
+.expiry-detail-heading .button { min-height: 28px; height: 28px; }
+</style>

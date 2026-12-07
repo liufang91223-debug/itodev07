@@ -61,6 +61,7 @@ test("库存列表展示完整入库和运营商字段，手机号与 IMSI 分�
   });
   await page.goto("/admin/sim-card-inventories");
   const table = page.locator(".data-panel table");
+  await expect(table).toBeVisible();
   const headers = await table.locator("thead th").allTextContents();
   const required = [
     "ICCID",

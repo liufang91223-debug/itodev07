@@ -26,7 +26,7 @@ public class CardTransferController {
       @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
           LocalDate from_date,
       @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
-          LocalDate to_date) {
+          LocalDate to_date, @RequestParam Map<String, String> filters) {
     return transfers.list(
         Actor.current(),
         page,
@@ -36,7 +36,7 @@ public class CardTransferController {
         transfer_type,
         operator_name,
         from_date,
-        to_date);
+        to_date, filters);
   }
 
   @PostMapping("/api/v1/client/card-transfers")

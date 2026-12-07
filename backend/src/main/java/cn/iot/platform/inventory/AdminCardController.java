@@ -49,8 +49,14 @@ public class AdminCardController {
   @GetMapping("/options")
   Object options() {
     Actor.current().require("cards", "view");
+    var carrierStatuses = new TreeSet<String>(AdminCardList.STATUSES.values());
+    for (var row : db.rows("SELECT DISTINCT " + AdminCardList.CARRIER_STATUS + " AS status FROM cards c ORDER BY status", Map.of())) {
+      var value = Objects.toString(row.get("status"), "").trim();
+      if (!value.isEmpty()) carrierStatuses.add(value);
+    }
     return Api.ok(
         Map.of(
+            "carrier_statuses", carrierStatuses,
             "suppliers",
             db.rows("SELECT id,name FROM suppliers ORDER BY name,id", Map.of()),
             "statuses",

@@ -151,8 +151,9 @@ test("客户端采购订单展示角色字段并提交新增筛选条件", async
   await expect(headers.getByText("客户编号", { exact: true })).toHaveCount(0);
   await expect(headers.getByText("客户名称", { exact: true })).toHaveCount(0);
   await page.getByLabel("订单编号筛选").fill("TEST-123");
+  await page.getByRole("button", { name: "更多查询" }).click();
   await page.getByLabel("支付状态筛选").selectOption("partial");
-  await page.getByRole("button", { name: "应用筛选" }).click();
+  await page.getByRole("button", { name: "查询", exact: true }).click();
   await expect.poll(() => queries.some((query) => {
     const params = new URLSearchParams(query);
     return params.get("order_no") === "TEST-123" && params.get("payment_status") === "partial";

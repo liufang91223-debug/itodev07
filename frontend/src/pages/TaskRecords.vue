@@ -4,6 +4,7 @@ import DataPage from './DataPage.vue';
 import Modal from '../components/Modal.vue';
 import {request,download,type Row} from '../api/http';
 import {useSession} from '../stores/session';
+import {columnGroup} from '../columnColors';
 const session=useSession(),task=ref<Row|null>(null),rows=ref<Row[]>([]),page=ref(1),total=ref(0),failed=ref(false),busy=ref(false),error=ref('');
 async function show(row:Row,reset=true){
   if(reset){page.value=1;failed.value=false;}busy.value=true;error.value='';
@@ -21,7 +22,7 @@ function resultText(value:unknown){if(value==null)return '—';if(typeof value==
     <p>{{task.task_type}} · {{task.source}} · {{task.status}} · 总数 {{task.total}} · 已完成 {{task.completed_count}} · 失败 {{task.fail_count}}</p>
     <p>{{task.result_message||'未保存结果摘要'}}</p>
     <div class="heading-actions"><label><input v-model="failed" type="checkbox" @change="page=1;show(task,false)"/>只看失败/异常</label><button v-if="session.can('async-tasks','export')&&total>0" class="button" @click="exportRows">导出当前明细</button><button v-if="session.can('async-tasks','export')&&task.result_data" class="button" @click="resultJson">下载已保存结果</button></div>
-    <div v-if="rows.length" class="list-table table-scroll"><table class="data-table"><thead><tr><th v-for="k in Object.keys(rows[0]!)" :key="k">{{({iccid:'ICCID',status:'状态',fail_reason:'失败原因',retry_count:'重跑/尝试次数',created_at:'创建时间',updated_at:'更新时间',step_name:'步骤',result_message:'处理说明'} as Record<string,string>)[k]||k}}</th></tr></thead><tbody><tr v-for="row in rows" :key="row.id"><td v-for="(v,k) in row" :key="k" style="white-space:pre-wrap;max-width:480px">{{resultText(v)}}</td></tr></tbody></table></div>
+    <div v-if="rows.length" class="list-table table-scroll"><table class="data-table"><thead><tr><th v-for="k in Object.keys(rows[0]!)" :key="k" :class="columnGroup({key:k,label:k})">{{({iccid:'ICCID',status:'状态',fail_reason:'失败原因',retry_count:'重跑/尝试次数',created_at:'创建时间',updated_at:'更新时间',step_name:'步骤',result_message:'处理说明'} as Record<string,string>)[k]||k}}</th></tr></thead><tbody><tr v-for="row in rows" :key="row.id"><td v-for="(v,k) in row" :key="k" style="white-space:pre-wrap;max-width:480px">{{resultText(v)}}</td></tr></tbody></table></div>
     <p v-else class="muted">该任务没有保存逐条明细。</p>
     <div class="heading-actions"><button class="button" :disabled="page<=1||busy" @click="page--;show(task,false)">上一页</button><span>第{{page}}页 / 共{{total}}条</span><button class="button" :disabled="page*20>=total||busy" @click="page++;show(task,false)">下一页</button></div>
     <details v-if="task.result_data"><summary>已保存的任务结果</summary><pre style="white-space:pre-wrap;max-height:400px;overflow:auto">{{resultText(task.result_data)}}</pre></details>

@@ -32,7 +32,7 @@ public class CarrierProductController {
   @PostMapping("/carrier-accounts/{account}/products/batch-import") @ResponseStatus(HttpStatus.CREATED)
   Object bind(@PathVariable long account,@RequestBody Map<String,Object> body) { return service.bind(Actor.current(),account,body); }
   @PostMapping("/carrier-accounts/{account}/products/batch-delete")
-  Object batchDelete(@PathVariable long account,@RequestBody Map<String,Object> body) { return service.batchBindings(Actor.current(),account,body,true); }
+  Object batchDelete(@PathVariable long account,@RequestBody Map<String,Object> body) { throw cn.iot.platform.common.Api.bad("不允许批量删除"); }
   @PostMapping("/carrier-accounts/{account}/products/batch-toggle-status")
   Object batchStatus(@PathVariable long account,@RequestBody Map<String,Object> body) { return service.batchBindings(Actor.current(),account,body,false); }
   @GetMapping("/carrier-accounts/{account}/products/{id}")

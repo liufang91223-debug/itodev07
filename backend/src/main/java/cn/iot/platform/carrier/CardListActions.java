@@ -81,7 +81,7 @@ public class CardListActions implements AutoCloseable {
         || ids.size() > 10000
         || ids.stream()
             .anyMatch(i -> !(i instanceof String) || !i.toString().matches("[0-9A-Za-z]{10,22}")))
-      throw Api.bad("请输入1至10000个有效卡号（ICCID/MSISDN/IMSI）");
+      throw Api.bad("请输入1至10000个有效卡号（ICCID/手机号码/IMSI）");
     boolean local =
         (action.equals("customer_activate") || action.equals("cancel"))
             || action.startsWith("disconnect_")

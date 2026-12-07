@@ -104,7 +104,7 @@ async function load() {
   try {
     const query = new URLSearchParams({
       page: String(page.value),
-      size: "12",
+      size: "20",
       keyword: keyword.value.trim(),
     });
     const result = await request(key === "products" ? `/products?${query}` : `/${key}`);
@@ -358,17 +358,12 @@ onMounted(() => {
       </div>
       <form
         v-if="key === 'products'"
-        class="panel table-toolbar"
+        class="panel product-search"
         @submit.prevent="
           page = 1;
           load();
         "
       >
-        <div class="table-title">
-          <span class="live-dot" />
-          <h2>为你的设备选择套餐</h2>
-          <span class="count-tag">{{ total }} 款</span>
-        </div>
         <div class="search-bar">
           <div class="search-input">
             <Search :size="17" /><input
@@ -464,10 +459,10 @@ onMounted(() => {
             <table>
               <thead>
                 <tr>
-                  <th>套餐与卡片规格</th>
-                  <th>数量</th>
-                  <th>周期</th>
-                  <th>套餐价格快照</th>
+                  <th class="field-basic">套餐与卡片规格</th>
+                  <th class="field-basic">数量</th>
+                  <th class="field-state">周期</th>
+                  <th class="field-finance">套餐价格快照</th>
                   <th class="table-actions-heading">操作</th>
                 </tr>
               </thead>
@@ -525,11 +520,11 @@ onMounted(() => {
             <table>
               <thead>
                 <tr>
-                  <th>套餐</th>
-                  <th>套餐费</th>
-                  <th>卡板费</th>
-                  <th>功能费</th>
-                  <th>小计</th>
+                  <th class="field-basic">套餐</th>
+                  <th class="field-finance">套餐费</th>
+                  <th class="field-finance">卡板费</th>
+                  <th class="field-finance">功能费</th>
+                  <th class="field-finance">小计</th>
                 </tr>
               </thead>
               <tbody>
@@ -563,7 +558,7 @@ onMounted(() => {
           当前账号无独立财务结算权限，请由一级客户完成采购。
         </div>
       </template>
-      <div v-if="key === 'products' && total > 12" class="pagination">
+      <div v-if="key === 'products' && total > 20" class="pagination">
         <button
           class="button"
           :disabled="page <= 1 || busy"
@@ -576,7 +571,7 @@ onMounted(() => {
         ><span>第 {{ page }} 页</span
         ><button
           class="button"
-          :disabled="page * 12 >= total || busy"
+          :disabled="page * 20 >= total || busy"
           @click="
             page++;
             load();

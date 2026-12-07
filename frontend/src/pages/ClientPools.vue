@@ -7,8 +7,8 @@ import StatusBadge from "../components/StatusBadge.vue";
 import { labels } from "../resources";
 const cardStatus: Record<string, string> = { active: "已激活", pending: "待激活", pre_cancelled: "预销户" };
 
-const pool = ref<Row | null>(null), rows = ref<Row[]>([]), keyword = ref(""),
-  applied = ref(""), page = ref(1), total = ref(0), busy = ref(false), error = ref("");
+const pool = ref<Row | null>(null), rows = ref<Row[]>([]), filters = ref<Record<string, string>>({}),
+  applied = ref<Record<string, string>>({}), page = ref(1), total = ref(0), busy = ref(false), error = ref("");
 let version = 0;
 async function load() {
   const id = pool.value?.id;
@@ -17,7 +17,7 @@ async function load() {
   busy.value = true; error.value = "";
   try {
     const params = new URLSearchParams({ page: String(page.value), size: "20" });
-    if (applied.value) params.set("keyword", applied.value);
+    for (const [key, value] of Object.entries(applied.value)) if (value) params.set(key, value);
     const result = await request(`/agent-pools/${id}/cards?${params}`);
     if (current === version) { rows.value = result.items; total.value = result.total; }
   } catch (e) {
@@ -26,10 +26,10 @@ async function load() {
 }
 function open(row: Row) {
   pool.value = row; rows.value = []; total.value = 0; page.value = 1;
-  keyword.value = ""; applied.value = ""; void load();
+  filters.value = {}; applied.value = {}; void load();
 }
 function close() { version++; pool.value = null; busy.value = false; }
-function search() { applied.value = keyword.value.trim(); page.value = 1; void load(); }
+function search() { applied.value = { ...filters.value }; page.value = 1; void load(); }
 </script>
 
 <template>
@@ -41,12 +41,12 @@ function search() { applied.value = keyword.value.trim(); page.value = 1; void l
   </DataPage>
   <Modal v-if="pool" :open="true" wide :title="`${pool.pool_name} · 池内卡`" @close="close">
     <form class="list-filters" @submit.prevent="search">
-      <label class="field">卡号搜索<input v-model="keyword" placeholder="ICCID / MSISDN / IMSI" /></label>
+      <label v-for="field in ['iccid', 'msisdn', 'imsi']" :key="field" class="field">{{ (field === 'msisdn' ? '手机号码' : field.toUpperCase()) }}<input v-model="filters[field]" :aria-label="(field === 'msisdn' ? '手机号码' : field.toUpperCase())" /></label>
       <button class="button primary" :disabled="busy">查询</button>
     </form>
     <div v-if="error" class="alert error" role="alert">{{ error }}</div>
     <div class="list-table table-scroll">
-      <table class="data-table"><thead><tr><th>ICCID</th><th>MSISDN</th><th>IMSI</th><th>SIM卡状态</th><th>客户已用数据(MB)</th><th>激活时间</th><th>套餐到期时间</th></tr></thead>
+      <table class="data-table"><thead><tr><th class="field-basic">ICCID</th><th class="field-basic">手机号码</th><th class="field-basic">IMSI</th><th class="field-state">SIM卡状态</th><th class="field-business">客户已用数据(MB)</th><th class="field-state">激活时间</th><th class="field-state">套餐到期时间</th></tr></thead>
         <tbody><tr v-for="row in rows" :key="row.id"><td>{{ row.iccid }}</td><td>{{ row.msisdn || '—' }}</td><td>{{ row.imsi || '—' }}</td><td><StatusBadge :value="row.status" :label="cardStatus[String(row.status)] || labels[String(row.status)] || row.status" /></td><td>{{ row.customer_flow_used ?? '—' }}</td><td>{{ date(row.customer_activate_time) }}</td><td>{{ date(row.expire_time) }}</td></tr></tbody>
       </table>
     </div>

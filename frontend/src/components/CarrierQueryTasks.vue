@@ -303,7 +303,7 @@ onBeforeUnmount(() => {
           <thead>
             <tr>
               <th>ICCID</th>
-              <th>MSISDN</th>
+              <th>手机号码</th>
               <th>IMSI</th>
               <th>运营商状态</th>
               <th>用量（MB）</th>

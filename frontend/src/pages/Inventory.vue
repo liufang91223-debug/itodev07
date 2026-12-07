@@ -119,7 +119,7 @@ const detailFields: [string, string][] = [
   ["express_company", "快递公司"],
   ["tracking_no", "快递单号"],
   ["iccid", "ICCID"],
-  ["msisdn", "手机号码（MSISDN）"],
+  ["msisdn", "手机号码"],
   ["imsi", "IMSI"],
   ["card_material", "卡片材质"],
   ["card_size", "卡片尺寸"],
@@ -373,7 +373,7 @@ const errorNames: Record<string, string> = {
   usage: "流量查询",
 };
 const fieldNames: Record<string, string> = {
-  msisdn: "MSISDN",
+  msisdn: "手机号码",
   imsi: "IMSI",
   open_date: "开卡日期",
   activate_time: "首次激活时间",
@@ -421,12 +421,16 @@ async function runQuery(sync: boolean) {
 <template>
   <template v-if="visible">
     <div class="inventory-guide panel">
+      <details class="inventory-help"><summary>使用说明</summary>
       <p>
         供应商卡片在此批量入库，生成独立入库批次。销售订单记录客户向平台采购；订单创建不会自动生成库存。
       </p>
       <p>
         入库后可勾选卡片，点击“手动获取供应商信息”查询账户支持的资料、状态、流量和套餐等信息，并选择写入本地。接口未提供的字段保留本地维护值；刷新列表只读取本地记录。
       </p>
+      <p>支持已启用 API 的移动、电信及已接入的第三方账户，任务在服务器持续执行。</p>
+      <p class="muted">{{ history ? "收发历史保留全部入库记录及后续交付信息；已出库卡片不计入当前库存。" : "当前库存仅展示尚未交付、仍由平台持有的卡片。已交付卡请到收发历史或卡号划拨查询。" }}</p>
+      </details>
       <div class="row-actions">
         <RouterLink
           class="button"
@@ -457,13 +461,6 @@ async function runQuery(sync: boolean) {
           >清除批次筛选</RouterLink
         >
       </div>
-      <p class="muted">
-        {{
-          history
-            ? "收发历史保留全部入库记录及后续交付信息；已出库卡片不计入当前库存。"
-            : "当前库存仅展示尚未交付、仍由平台持有的卡片。已交付卡请到收发历史或卡号划拨查询。"
-        }}
-      </p>
       <div v-if="error" class="alert error" role="alert">{{ error }}</div>
       <div v-if="notice" class="alert" role="status">{{ notice }}</div>
     </div>
@@ -486,10 +483,6 @@ async function runQuery(sync: boolean) {
           >
             手动获取供应商信息（{{ cards.length }}）
           </button>
-          <span
-            >勾选本页卡片后执行；支持已启用 API
-            的移动、电信及已接入的第三方账户。任务在服务器持续执行。</span
-          >
         </div>
       </template>
       <template #row-actions="{ row }">
@@ -533,7 +526,7 @@ async function runQuery(sync: boolean) {
               required
               rows="5"
               maxlength="100000"
-              placeholder="输入 ICCID / MSISDN / IMSI；支持空格、逗号、分号、顿号和换行。Excel 可复制四列：卡号、MSISDN、IMSI、开卡日期。"
+              placeholder="输入 ICCID / 手机号码 / IMSI；支持空格、逗号、分号、顿号和换行。Excel 可复制四列：卡号、手机号码、IMSI、开卡日期。"
             />
             <small
               >同批使用同一种卡号类型。号码按文本保存，不能使用科学计数法；多列使用
@@ -906,15 +899,15 @@ async function runQuery(sync: boolean) {
         <table>
           <thead>
             <tr>
-              <th>批次号</th>
-              <th>供应商 / 账户</th>
-              <th>运营商套餐</th>
-              <th>入库成功数量</th>
-              <th>当前在库</th>
-              <th>累计出库</th>
-              <th>卡板总金额</th>
-              <th>入库人 / 时间</th>
-              <th>状态</th>
+              <th class="field-basic">批次号</th>
+              <th class="field-business">供应商 / 账户</th>
+              <th class="field-business">运营商套餐</th>
+              <th class="field-basic">入库成功数量</th>
+              <th class="field-basic">当前在库</th>
+              <th class="field-basic">累计出库</th>
+              <th class="field-finance">卡板总金额</th>
+              <th class="field-state">入库人 / 时间</th>
+              <th class="field-state">状态</th>
               <th class="table-actions-heading">操作</th>
             </tr>
           </thead>
@@ -1087,9 +1080,16 @@ async function runQuery(sync: boolean) {
 }
 
 .inventory-guide {
-  padding: 16px 22px;
-  margin-bottom: 18px;
+  padding: 5px 12px;
+  margin-bottom: 6px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
 }
+.inventory-help summary { cursor: pointer; color: #087f73; }
+.inventory-help[open] { flex-basis: 100%; }
+.inventory-guide .button { min-height: 28px; height: 28px; padding: 3px 10px; }
 .inventory-guide p {
   margin: 0 0 10px;
   color: var(--text-muted);

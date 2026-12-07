@@ -50,7 +50,7 @@ public class CarrierAccountCards {
     // Refuse an oversized export instead of returning a silently truncated file.
     var rows=db.rows("SELECT "+COLUMNS+" "+from+" ORDER BY i.id DESC LIMIT 50001",args);
     if(rows.size()>50000) throw Api.bad("单次最多导出50000张卡，请缩小筛选范围后重试");
-    var csv=new StringBuilder("\uFEFFICCID,IMSI,MSISDN,库存状态,运营商状态,运营商激活时间,创建时间\r\n");
+    var csv=new StringBuilder("\uFEFFICCID,IMSI,手机号码,库存状态,运营商状态,运营商激活时间,创建时间\r\n");
     for(var row:rows) {
       var cells=new ArrayList<String>();
       for(String field:List.of("iccid","imsi","msisdn","status","carrier_status","activation_time","created_at")) {

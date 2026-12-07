@@ -120,7 +120,7 @@ public class ProductCatalog {
     var f = new ListFilters(filters, args);
     f.equal("status", "r.status")
         .equal("base_product_id", "r.base_product_id")
-        .like("agent_name", "a.name");
+        .like("agent_name", "a.name").like("product_name", "b.name");
     for (String field :
         List.of(
             "carrier_type",

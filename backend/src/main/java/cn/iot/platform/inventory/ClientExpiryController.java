@@ -65,7 +65,7 @@ public class ClientExpiryController {
       var sheet=book.createSheet("到期卡片");
       var header=sheet.createRow(0);
       var keys=List.of("iccid","msisdn","imsi","base_product_name","customer_activate_time","expire_time","remaining_months");
-      var titles=List.of("ICCID","MSISDN","IMSI","客户套餐","客户激活时间","套餐到期时间","到期档位");
+      var titles=List.of("ICCID","手机号码","IMSI","客户套餐","客户激活时间","套餐到期时间","到期档位");
       for(int i=0;i<keys.size();i++){header.createCell(i).setCellValue(titles.get(i));sheet.setColumnWidth(i,22*256);}
       for(int i=0;i<rows.size();i++) {
         var row=sheet.createRow(i+1);

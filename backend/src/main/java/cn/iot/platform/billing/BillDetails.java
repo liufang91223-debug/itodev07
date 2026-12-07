@@ -32,7 +32,7 @@ public class BillDetails {
     result.put("pool_summaries",db.rows("SELECT pool.id,pool.pool_name,COUNT(*) card_count,SUM(d.package_capacity_mb) capacity_mb,SUM(d.flow_used_mb) used_mb,SUM(d.excess_fee) excess_fee FROM monthly_bill_details d JOIN cards c ON c.id=d.card_id JOIN agent_traffic_pools pool ON pool.id=c.agent_pool_id WHERE d.bill_id=:bill GROUP BY pool.id,pool.pool_name ORDER BY pool.id",Map.of("bill",id)));
     return result;
   }
-  public static final String[][] FIELDS={{"iccid","ICCID"},{"msisdn","MSISDN"},{"order_no","订单号"},{"package_name","业务套餐"},{"pool_name","客户流量池"},{"package_capacity_mb","套餐容量(MB)"},{"flow_used_mb","已用流量(MB)"},{"excess_flow_mb","超额流量(MB)"},{"package_fee","套餐费"},{"function_fee","功能费"},{"excess_fee","超额费"},{"suspend_fee","停机保号费"},{"bill_status","出账状态"}};
+  public static final String[][] FIELDS={{"iccid","ICCID"},{"msisdn","手机号码"},{"order_no","订单号"},{"package_name","业务套餐"},{"pool_name","客户流量池"},{"package_capacity_mb","套餐容量(MB)"},{"flow_used_mb","已用流量(MB)"},{"excess_flow_mb","超额流量(MB)"},{"package_fee","套餐费"},{"function_fee","功能费"},{"excess_fee","超额费"},{"suspend_fee","停机保号费"},{"bill_status","出账状态"}};
   public byte[] excel(Actor actor,long id,String keyword) {
     var bill=bill(actor,id);if(actor.admin())actor.require("monthly-bills","export");
     var args=new HashMap<String,Object>();String from=from(id,keyword,args);

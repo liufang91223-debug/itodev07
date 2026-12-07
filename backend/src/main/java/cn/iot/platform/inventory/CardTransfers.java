@@ -34,6 +34,10 @@ public class CardTransfers {
       String operator,
       LocalDate fromDate,
       LocalDate toDate) {
+    return list(actor, page, size, keyword, iccid, type, operator, fromDate, toDate, Map.of());
+  }
+
+  public Map<String, Object> list(Actor actor, int page, int size, String keyword, String iccid, String type, String operator, LocalDate fromDate, LocalDate toDate, Map<String, String> filters) {
     if (actor.admin()) actor.require("card-transfers", "view");
     else actor.requireClient();
     var args = new HashMap<String, Object>();
@@ -96,8 +100,10 @@ public class CardTransfers {
     }
     if (fromDate != null && toDate != null && fromDate.isAfter(toDate))
       throw Api.bad("起始日期不能晚于结束日期");
+    var independent = new cn.iot.platform.common.ListFilters(filters, args);
+    for (String field : List.of("batch_no", "from_agent_name", "to_agent_name", "order_no", "inbound_batch_no")) independent.like(field, "r." + field);
     return db.paginate(
-        from,
+        from + independent,
         "r.id,r.batch_no,r.iccid,r.card_id,r.from_agent_id,r.from_agent_name,r.to_agent_id,r.to_agent_name,r.operator_agent_id,r.operator_name,r.transfer_type,CASE"
             + " r.transfer_type WHEN 'transfer' THEN '划拨' WHEN 'revert' THEN '回退' WHEN 'delivery' THEN '订单交付' ELSE '转划拨' END"
             + " transfer_type_display,r.deep_confirm,r.remark,r.created_at,r.order_no,r.inbound_batch_no,r.delivery_method,r.express_company,r.tracking_no",

@@ -268,9 +268,9 @@ onMounted(load);
           <table>
             <thead>
               <tr>
-                <th>金额</th>
-                <th>支付状态</th>
-                <th>支付备注</th>
+                <th class="field-finance">金额</th>
+                <th class="field-finance">支付状态</th>
+                <th class="field-finance">支付备注</th>
                 <th class="table-actions-heading">操作</th>
               </tr>
             </thead>
@@ -284,7 +284,7 @@ onMounted(load);
                   />
                 </td>
                 <td>{{ row.payment_note || "—" }}</td>
-                <td>
+                <td class="table-actions">
                   <button
                     v-if="row.payment_status !== 'paid'"
                     class="text-button"

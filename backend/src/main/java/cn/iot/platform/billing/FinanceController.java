@@ -35,14 +35,14 @@ public class FinanceController {
 
   @GetMapping("/api/v1/client/credit-logs")
   Object creditLogs(
-      @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int size) {
-    return service.creditLogs(Actor.current(), page, size);
+      @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int size, @RequestParam Map<String,String> filters) {
+    return service.creditLogs(Actor.current(), page, size, filters);
   }
 
   @GetMapping("/api/v1/client/credit-records")
   Object creditRecords(
-      @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int size) {
-    return service.creditRecords(Actor.current(), page, size);
+      @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int size, @RequestParam Map<String,String> filters) {
+    return service.creditRecords(Actor.current(), page, size, filters);
   }
 
   @PostMapping("/api/v1/client/credit/repay")

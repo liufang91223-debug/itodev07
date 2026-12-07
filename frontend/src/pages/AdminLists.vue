@@ -111,7 +111,6 @@ async function importProducts() {
       ><div
         v-if="key === 'agent-products' && session.can(key, 'create')"
         class="heading-actions"
-        style="padding: 16px"
       >
         <button class="button" :disabled="busy" @click="openImport">
           导入通用套餐
@@ -119,17 +118,6 @@ async function importProducts() {
       </div></template
     >
     <template #row-actions="{ row }">
-      <button
-        v-if="key === 'agents' && session.can(key, 'edit')"
-        class="text-button"
-        :disabled="!row.account_enabled || row.status !== 1"
-        @click="
-          login = row;
-          error = '';
-        "
-      >
-        客户端登录
-      </button>
       <RouterLink
         v-if="key === 'suppliers' && session.can('carrier-accounts')"
         class="text-button"
@@ -150,6 +138,9 @@ async function importProducts() {
       >
         重置密码
       </button>
+    </template>
+    <template #detail-actions="{ row }">
+      <button v-if="key === 'agents' && session.can(key, 'edit')" class="button" :disabled="!row.account_enabled || row.status !== 1" @click="login = row; error = ''">客户端登录</button>
     </template>
   </DataPage>
   <Modal
@@ -235,6 +226,7 @@ async function importProducts() {
                 <input
                   v-model="ids"
                   type="checkbox"
+                  class="row-selection"
                   :value="Number(p.id)"
                   :aria-label="`选择${p.name}`"
                 />

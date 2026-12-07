@@ -3,8 +3,12 @@ export interface ListFilter extends Field {
   inputType?: "date" | "month";
   exactKey?: string;
   rowName?: string;
+  activeBusinessPerson?: boolean;
 }
 const input = (key: string, label: string): ListFilter => ({ key, label });
+const person = (key: string, label: string, exactKey?: string): ListFilter => ({
+  key, label, type: "select", options: [], activeBusinessPerson: true, exactKey,
+});
 const named = (
   key: string,
   label: string,
@@ -47,28 +51,36 @@ const carrier = choices("carrier_type", "运营商种类", [
   "第三方",
 ]);
 const configs: Record<string, ListFilter[]> = {
+  "base-carrier-products": [input("name", "套餐名称")],
+  "card-types": [input("name", "卡板类型")],
+  "sub-units": [input("name", "单位名称"), input("login_account", "登录账号"), input("phone", "手机号")],
+  "agent-pools": [input("pool_name", "流量池名称")],
+  "credit-logs": [input("business_no", "业务编号"), input("remark", "备注")],
+  "credit-records": [person("allocator", "操作人"), input("remarks", "备注")],
   agents: [
     named("agent_name", "客户名称", "agent_id", "name"),
     status,
+    person("sales_person", "销售"),
+    select("agent_level", "客户级别", [
+      [1, "一级客户"],
+      [2, "二级客户"],
+      [3, "三级客户"],
+    ]),
+    input("phone", "手机号"),
     input("city", "城市"),
-    input("contact_person", "联系人"),
+    person("contact_person", "联系人"),
     input("email", "邮箱"),
-    input("sales_person", "销售"),
     input("signing_entity", "签约主体"),
     input("login_account", "登录账号"),
     select("postpaid_permission", "后付权限", [
       [0, "否"],
       [1, "是"],
     ]),
-    select("agent_level", "客户级别", [
-      [1, "一级代理"],
-      [2, "二级代理"],
-      [3, "零售"],
-    ]),
     named("parent_name", "上级客户名称", "parent_id"),
     ...dates,
   ],
   "base-products": [
+    input("name", "套餐名称"),
     carrier,
     choices("user_business_type", "用户业务模式", ["终端用户", "流量池"]),
     choices("status", "套餐有效性", ["有效", "失效"]),
@@ -100,7 +112,7 @@ const configs: Record<string, ListFilter[]> = {
     select("payment_status", "支付状态", [["__empty__", "—"], ["unpaid", "待支付"], ["deferred", "延期支付"], ["partial", "部分支付"], ["pending_confirm", "待确认"], ["paid", "已支付"]]),
     input("tracking_no", "快递单号"),
     input("project_no", "项目编号"),
-    input("sales_person", "责任销售"),
+    person("sales_person", "责任销售"),
     ...dates,
   ],
   "monthly-bills": [
@@ -116,21 +128,28 @@ const configs: Record<string, ListFilter[]> = {
     ...dates,
   ],
   "card-transfers": [
+    input("iccid", "ICCID"),
+    input("batch_no", "划拨批次"),
+    input("from_agent_name", "划出客户"),
+    input("to_agent_name", "划入客户"),
+    input("order_no", "订单编号"),
+    input("inbound_batch_no", "入库批次"),
     select("transfer_type", "操作类型", [
       ["delivery", "订单交付"],
       ["transfer", "划拨"],
       ["revert", "回退"],
       ["transfer_again", "转划拨"],
     ]),
-    input("operator_name", "操作人"),
+    person("operator_name", "操作人"),
     ...dates,
   ],
   "recharge-orders": [
+    input("trade_no", "交易流水号"),
     select("payment_status", "支付状态", [["__empty__", "—"], ["unpaid", "待支付"], ["deferred", "延期支付"], ["partial", "部分支付"], ["pending_confirm", "待确认"], ["paid", "已支付"]]),
     choices("status", "审批状态", ["pending", "approved", "rejected"]),
     ...dates,
   ],
-  "wallet-logs": [input("log_type", "业务类型"), ...dates],
+  "wallet-logs": [input("remark", "备注"), input("log_type", "业务类型"), ...dates],
   wallets: [named("agent_name", "客户名称", "agent_id"), status],
   "async-tasks": [
     input("task_type", "任务类型"),
@@ -153,13 +172,16 @@ const configs: Record<string, ListFilter[]> = {
     ...dates,
   ],
   announcements: [
+    input("title", "公告标题"),
+    person("creator", "创建人"),
     choices("status", "发布状态", ["草稿", "已发布", "已下架"]),
     input("type", "公告类型"),
     choices("priority", "优先级", ["普通", "重要", "紧急"]),
   ],
-  suppliers: [status],
-  "contracting-parties": [valid],
+  suppliers: [input("name", "供应商名称"), input("code", "编码"), person("contact_person", "联系人"), status],
+  "contracting-parties": [input("name", "签约主体名称"), valid],
   "business-persons": [
+    input("name", "姓名"),
     select("status", "任职状态", [
       [1, "在职"],
       [2, "离职"],
@@ -167,12 +189,16 @@ const configs: Record<string, ListFilter[]> = {
     input("department", "部门"),
   ],
   "carrier-accounts": [
+    input("name", "账户名称"),
+    input("external_api_category", "接口类别"),
+    input("category_name", "接口分类名称"),
     carrier,
     valid,
     named("supplier_name", "供应商名称", "supplier_id"),
     choices("account_type", "账户类型", ["运营商API", "第三方API", "手工"]),
   ],
   "agent-products": [
+    input("product_name", "套餐名称"),
     named("agent_name", "客户名称", "agent_id"),
     choices("status", "状态", ["有效", "失效"]),
     carrier,
@@ -190,9 +216,11 @@ const configs: Record<string, ListFilter[]> = {
     ]),
   ],
   "audit-events": [
+    input("target_id", "目标编号"),
+    input("result_summary", "结果摘要"),
     choices("actor_type", "操作身份", ["admin", "client"]),
     input("target_type", "功能模块"),
-    named("actor_name", "操作人", "actor_id"),
+    person("actor_name", "操作人", "actor_id"),
     input("role_name", "角色"),
     input("action", "动作"),
     select("success", "结果", [
@@ -201,15 +229,17 @@ const configs: Record<string, ListFilter[]> = {
     ]),
     ...dates,
   ],
-  "admin-users": [status, named("role_name", "角色名称", "role_id")],
-  roles: [status],
+  "admin-users": [input("name", "姓名"), input("login_account", "登录账号"), status, named("role_name", "角色名称", "role_id")],
+  roles: [input("name", "角色名称"), status],
   notifications: [
+    input("content", "消息内容"),
     select("is_read", "已读状态", [
       [0, "未读"],
       [1, "已读"],
     ]),
   ],
   "sim-card-inventories": [
+    input("iccid", "ICCID"), input("msisdn", "手机号码"), input("imsi", "IMSI"),
     choices("status", "库存状态", ["在库", "已分配"]),
     named("supplier_name", "供应商名称", "supplier_id"),
     named("carrier_account_name", "运营商账户名称", "carrier_account_id"),
@@ -223,6 +253,7 @@ export function filtersFor(key: string, actor: string): ListFilter[] {
   if (actor === "client") {
     if (key === "cards")
       return [
+        input("iccid", "ICCID"), input("msisdn", "手机号码"), input("imsi", "IMSI"),
         input("pretty_number", "靓号"),
         select("carrier", "运营商", []),
         select("status", "SIM卡状态", []),
@@ -236,7 +267,7 @@ export function filtersFor(key: string, actor: string): ListFilter[] {
       return configs[key]!.filter(
         (f) => !["agent_id", "agent_name"].includes(f.key),
       );
-    if (key === "announcements") return [];
+    if (key === "announcements") return configs.announcements!;
   }
   return configs[key] || [];
 }

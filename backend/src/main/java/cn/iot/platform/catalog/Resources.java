@@ -283,7 +283,10 @@ public class Resources {
     var f = new ListFilters(filters, args);
     f.dates("from_date", "to_date", "r.created_at");
     switch (resource) {
+      case "suppliers" -> f.like("name", "r.name").like("code", "r.code").like("contact_person", "r.contact_person");
+      case "contracting-parties", "card-types" -> f.like("name", "r.name");
       case "base-products" -> {
+        f.like("name", "r.name");
         for (String key :
             List.of(
                 "carrier_type",
@@ -313,15 +316,16 @@ public class Resources {
               .equal("bill_type", "r.bill_type")
               .equal("bill_status", "r.bill_status");
       case "wallets" -> f.equal("agent_id", "r.agent_id").like("agent_name", "a.name");
-      case "wallet-logs" -> f.equal("log_type", "r.log_type");
-      case "announcements" -> f.equal("type", "r.type").equal("priority", "r.priority");
+      case "wallet-logs" -> f.equal("log_type", "r.log_type").like("remark", "r.remark");
+      case "announcements" -> f.equal("type", "r.type").equal("priority", "r.priority").like("title", "r.title").like("creator", "r.creator");
       case "carrier-accounts" ->
-          f.equal("supplier_id", "r.supplier_id")
+          f.like("name", "r.name").like("external_api_category", "r.external_api_category").like("category_name", "(SELECT d.name FROM external_api_categories d WHERE d.code=r.external_api_category)")
+              .equal("supplier_id", "r.supplier_id")
               .like("supplier_name", "(SELECT s.name FROM suppliers s WHERE s.id=r.supplier_id)")
               .equal("carrier_type", "r.carrier_type")
               .equal("account_type", "r.account_type")
               .equal("status", "r.status");
-      case "business-persons" -> f.like("department", "r.department");
+      case "business-persons" -> f.like("name", "r.name").like("department", "r.department");
       case "async-tasks" -> f.equal("task_type", "r.task_type");
       case "audit-events" ->
           f.equal("actor_type", "r.actor_type")
@@ -330,7 +334,7 @@ public class Resources {
               .like("actor_name", "r.actor_name")
               .like("role_name", "r.role_name")
               .equal("success", "r.success")
-              .like("action", "r.action");
+              .like("action", "r.action").like("target_id", "r.target_id").like("result_summary", "r.result_summary");
       default -> {}
     }
     return new Query(from + f, args);

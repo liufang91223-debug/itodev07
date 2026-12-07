@@ -39,8 +39,8 @@ public class ClientPortalController {
   Object units(
       @RequestParam(defaultValue = "1") int page,
       @RequestParam(defaultValue = "20") int size,
-      @RequestParam(required = false) String keyword) {
-    return portal.units(Actor.current(), page, size, keyword);
+      @RequestParam(required = false) String keyword, @RequestParam Map<String, String> filters) {
+    return portal.units(Actor.current(), page, size, keyword, filters);
   }
 
   @PostMapping("/sub-units")
@@ -54,7 +54,7 @@ public class ClientPortalController {
       @RequestParam(defaultValue = "1") int page,
       @RequestParam(defaultValue = "20") int size,
       @RequestParam(required = false) Integer is_read,
-      @RequestParam(required = false) String keyword) {
-    return portal.notifications(Actor.current(), page, size, is_read, keyword);
+      @RequestParam(required = false) String keyword, @RequestParam Map<String, String> filters) {
+    return portal.notifications(Actor.current(), page, size, is_read, keyword, filters);
   }
 }
