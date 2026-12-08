@@ -15,20 +15,12 @@ public class ClientExpiryController {
   private final Db db;
   public ClientExpiryController(Db db) { this.db = db; }
 
-  // A timestamp exactly at the start of a month belongs to the previous month.
   private Map<String,Object> scope() {
     var actor = Actor.current(); actor.requireClient();
-    var start = YearMonth.now(ZoneId.of("Asia/Shanghai")).atDay(1).atStartOfDay();
-    var args = new HashMap<String,Object>();
-    args.put("viewer", actor.id()); args.put("start", start);
-    args.put("next", start.plusMonths(1)); args.put("second", start.plusMonths(2));
-    args.put("end", start.plusMonths(3));
-    return args;
+    return ClientExpiryScope.parameters(actor.id(), YearMonth.now(ZoneId.of("Asia/Shanghai")));
   }
   private static final String FROM = " FROM cards c LEFT JOIN base_products b ON b.id=c.base_product_id"
-      + " WHERE c.agent_id=:viewer AND c.deleted_at IS NULL AND c.status='active'"
-      + " AND c.base_product_id NOT IN (SELECT id FROM base_products WHERE billing_mode='after_pay')"
-      + " AND c.expire_time>:start AND c.expire_time<=:end";
+      + " WHERE " + ClientExpiryScope.PREDICATE;
   private static final String LEVEL = "CASE WHEN c.expire_time<=:next THEN 1 WHEN c.expire_time<=:second THEN 2 ELSE 3 END";
   private static final String PACKAGE = "COALESCE(NULLIF(c.package_name,''),b.name,'')";
 

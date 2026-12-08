@@ -4,8 +4,10 @@ import cn.iot.platform.common.*;
 import cn.iot.platform.identity.Actor;
 import cn.iot.platform.identity.ClientPolicy;
 import cn.iot.platform.inventory.CardScope;
+import cn.iot.platform.inventory.ClientExpiryScope;
 import java.math.*;
 import java.time.*;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import org.springframework.web.bind.annotation.*;
 
@@ -56,6 +58,30 @@ public class DashboardController {
                   : v));
     }
     return result;
+  }
+
+  private record TrafficDay(LocalDate date, BigDecimal value) {}
+
+  private List<TrafficDay> trafficTrend(
+      String cardWhere, Map<String, Object> args, LocalDate today) {
+    var dateFormat = DateTimeFormatter.BASIC_ISO_DATE;
+    var first = today.minusDays(6);
+    var params = new HashMap<>(args);
+    params.put("firstDay", first.format(dateFormat));
+    params.put("lastDay", today.format(dateFormat));
+    var rows = db.rows(
+        "SELECT u.usage_date day,SUM(u.flow_used_mb) amount FROM card_daily_usage u"
+            + " JOIN cards c ON c.iccid=u.iccid AND c.agent_id=u.agent_id"
+            + " WHERE u.usage_date BETWEEN :firstDay AND :lastDay AND "
+            + cardWhere + " GROUP BY u.usage_date",
+        params);
+    var byDay = new HashMap<String, BigDecimal>();
+    for (var row : rows) {
+      byDay.put(row.get("day").toString(), new BigDecimal(row.get("amount").toString()));
+    }
+    return first.datesUntil(today.plusDays(1))
+        .map(day -> new TrafficDay(day, byDay.get(day.format(dateFormat))))
+        .toList();
   }
 
   @GetMapping({"/api/v1/admin/dashboard", "/api/v1/client/dashboard"})
@@ -121,6 +147,16 @@ public class DashboardController {
                   + " created_at<:tomorrow",
               args));
     }
+    if (!actor.admin()) {
+      stats.put(
+          "expiringSimCards",
+          db.count("SELECT COUNT(*) FROM cards c WHERE " + ClientExpiryScope.PREDICATE,
+              ClientExpiryScope.parameters(actor.id(), YearMonth.from(now))));
+      stats.put(
+          "monthlyUsedMb",
+          sum("SELECT SUM(COALESCE(c.customer_flow_used,c.flow_used,0)) amount"
+              + " FROM cards c WHERE " + cardWhere, args));
+    }
     var distribution =
         db.rows(
             "SELECT c.status,COUNT(*) count FROM cards c WHERE "
@@ -138,7 +174,7 @@ public class DashboardController {
                 + " ORDER BY p.id DESC LIMIT 6",
             args);
     var trend =
-        Map.of(
+        new LinkedHashMap<String, Object>(Map.of(
             "orderTrend",
             trend("purchase_orders", "COUNT(*)", own, args, false),
             "revenueTrend",
@@ -147,7 +183,8 @@ public class DashboardController {
                 "COALESCE(SUM(total_amount),0)",
                 " AND status='已完成'" + own,
                 args,
-                true));
+                true)));
+    if (!actor.admin()) trend.put("trafficTrend", trafficTrend(cardWhere, args, now));
     return Api.ok(
         Map.of(
             "stats",

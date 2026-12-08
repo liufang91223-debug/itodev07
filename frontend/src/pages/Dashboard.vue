@@ -4,6 +4,8 @@ import StatusBadge from "../components/StatusBadge.vue";
 import { computed, onMounted, ref } from "vue";
 import {
   UsersRound,
+  CalendarClock,
+  Activity,
   Radio,
   Wallet,
   ShoppingBag,
@@ -35,17 +37,31 @@ async function load() {
 onMounted(() => {
   if (session.can("dashboard")) void load();
 });
+const isClient = computed(() => session.actor === "client");
+const formatMb = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
+const trendTitle = computed(() =>
+  isClient.value ? "近七日流量趋势" : "近七日订单趋势",
+);
 const stats = computed(() => data.value?.stats || {});
 const cards = computed(() =>
   [
-    {
-      label: session.actor === "admin" ? "合作客户" : "下级单位",
-      value: stats.value.totalAgents,
-      unit: "位",
-      icon: UsersRound,
-      color: "teal",
-      note: "共同拓展连接的边界",
-    },
+    isClient.value
+      ? {
+          label: "即将到期卡数",
+          value: stats.value.expiringSimCards,
+          unit: "张",
+          icon: CalendarClock,
+          color: "teal",
+          note: "本月及随后两个月到期",
+        }
+      : {
+          label: "合作客户",
+          value: stats.value.totalAgents,
+          unit: "位",
+          icon: UsersRound,
+          color: "teal",
+          note: "共同拓展连接的边界",
+        },
     {
       label: "物联卡总数",
       value: stats.value.totalSimCards,
@@ -54,17 +70,29 @@ const cards = computed(() =>
       color: "blue",
       note: `其中在用 ${stats.value.activeSimCards ?? "—"} 张`,
     },
-    {
-      label: session.actor === "admin" ? "客户钱包总余额" : "账户余额",
-      value:
-        stats.value.totalBalance == null
-          ? null
-          : money(stats.value.totalBalance / 100),
-      unit: "元",
-      icon: Wallet,
-      color: "violet",
-      note: "资金明细可在财务中心查看",
-    },
+    isClient.value
+      ? {
+          label: "当月已用流量",
+          value:
+            stats.value.monthlyUsedMb == null
+              ? null
+              : formatMb.format(stats.value.monthlyUsedMb),
+          unit: "MB",
+          icon: Activity,
+          color: "violet",
+          note: "按卡号列表的本月已用流量汇总",
+        }
+      : {
+          label: "客户钱包总余额",
+          value:
+            stats.value.totalBalance == null
+              ? null
+              : money(stats.value.totalBalance / 100),
+          unit: "元",
+          icon: Wallet,
+          color: "violet",
+          note: "资金明细可在财务中心查看",
+        },
     {
       label: "今日新增订单",
       value: stats.value.todayNewOrders,
@@ -73,20 +101,34 @@ const cards = computed(() =>
       color: "orange",
       note: "每一次合作，都有迹可循",
     },
-  ].filter((card) => card.color !== "violet" || session.can("wallets")),
+  ].filter(
+    (card) =>
+      isClient.value || card.color !== "violet" || session.can("wallets"),
+  ),
 );
 const points = computed(() => {
-  const trend = data.value?.trend.orderTrend || [];
-  const max = Math.max(1, ...trend.map((d: any) => Number(d.value)));
-  return trend.map((d: any, i: number) => ({
-    ...d,
-    x: 24 + i * 78,
-    y: 140 - (Number(d.value) / max) * 115,
+  const trend: { date: string; value: number | null }[] =
+    data.value?.trend?.[isClient.value ? "trafficTrend" : "orderTrend"] ?? [];
+  const max = Math.max(1, ...trend.map(({ value }) => value ?? 0));
+  return trend.map((day, index) => ({
+    ...day,
+    x: 24 + index * 78,
+    y: 140 - ((day.value ?? 0) / max) * 115,
   }));
 });
+const hasPoints = computed(() =>
+  points.value.some((point) => point.value != null),
+);
+const completeTrend = computed(() =>
+  points.value.every((point) => point.value != null),
+);
 const path = computed(() =>
   points.value
-    .map((d: any, i: number) => `${i ? "L" : "M"}${d.x},${d.y}`)
+    .map((point, index) => {
+      if (point.value == null) return "";
+      const command = points.value[index - 1]?.value == null ? "M" : "L";
+      return `${command}${point.x},${point.y}`;
+    })
     .join(" "),
 );
 const totalDist = computed(() =>
@@ -180,19 +222,19 @@ const ring = computed(() => {
         <section class="panel">
           <header class="panel-heading">
             <div>
-              <h2>近七日订单趋势</h2>
-              <p>每天的业务变化，一目了然</p>
+              <h2>{{ trendTitle }}</h2>
+              <p>
+                {{ isClient ? "按已采集的日流量汇总" : "按日汇总新增订单" }}
+              </p>
             </div>
-            <span class="legend"><i></i>新增订单</span>
+            <span class="legend"
+              ><i></i>{{ isClient ? "已用流量（MB）" : "新增订单" }}</span
+            >
           </header>
-          <div class="trend-chart" aria-label="近七日新增订单趋势">
+          <div class="trend-chart" :aria-label="trendTitle">
             <div v-if="busy && !data" class="skeleton chart-skeleton"></div>
-            <template v-else-if="data"
-              ><svg
-                viewBox="0 0 520 180"
-                role="img"
-                aria-label="最近七日订单折线图"
-              >
+            <template v-else-if="hasPoints"
+              ><svg viewBox="0 0 520 180" role="img" :aria-label="trendTitle">
                 <defs>
                   <linearGradient id="trend-fill" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stop-color="#18b2a0" stop-opacity=".2" />
@@ -207,6 +249,7 @@ const ring = computed(() => {
                   stroke-dasharray="4 5"
                 />
                 <path
+                  v-if="completeTrend"
                   :d="`${path} L492,145 L24,145 Z`"
                   fill="url(#trend-fill)"
                 />
@@ -220,6 +263,7 @@ const ring = computed(() => {
                 />
                 <g v-for="p in points" :key="p.date">
                   <circle
+                    v-if="p.value != null"
                     :cx="p.x"
                     :cy="p.y"
                     r="4"
@@ -227,7 +271,13 @@ const ring = computed(() => {
                     stroke="#0fa89a"
                     stroke-width="2"
                   >
-                    <title>{{ p.date }}：{{ p.value }}笔</title>
+                    <title>
+                      {{ p.date }}：{{
+                        isClient
+                          ? `${formatMb.format(p.value)} MB`
+                          : `${p.value} 笔`
+                      }}
+                    </title>
                   </circle>
                   <text
                     :x="p.x"
@@ -236,7 +286,14 @@ const ring = computed(() => {
                     fill="#52736d"
                     font-size="11"
                   >
-                    {{ p.value }}
+                    <title v-if="p.value == null">{{ p.date }}：未采集</title>
+                    {{
+                      p.value == null
+                        ? "—"
+                        : isClient
+                          ? formatMb.format(p.value)
+                          : p.value
+                    }}
                   </text>
                   <text
                     :x="p.x"
@@ -250,7 +307,9 @@ const ring = computed(() => {
                 </g>
               </svg></template
             >
-            <div v-else class="empty-state compact">暂无可用数据</div>
+            <div v-else class="empty-state compact">
+              {{ isClient && data ? "近七日暂无已采集流量" : "暂无可用数据" }}
+            </div>
           </div>
         </section>
         <section class="panel">
@@ -291,14 +350,16 @@ const ring = computed(() => {
         <header class="panel-heading">
           <div>
             <h2>最近订单</h2>
-            <p>关注每一笔业务的最新进展</p>
           </div>
-          <RouterLink
-            v-if="session.can('orders')"
-            :to="`/${session.actor}/orders`"
-            class="text-button"
-            >查看全部<ArrowUpRight :size="15"
-          /></RouterLink>
+          <div class="heading-actions">
+            <div v-if="data?.recentOrders?.length" id="dashboard-order-tools" />
+            <RouterLink
+              v-if="session.can('orders')"
+              :to="`/${session.actor}/orders`"
+              class="text-button"
+              >查看全部<ArrowUpRight :size="15"
+            /></RouterLink>
+          </div>
         </header>
         <div v-if="!data?.recentOrders?.length" class="empty-state">
           <PackageOpen :size="38" stroke-width="1.3" /><strong>{{
@@ -307,7 +368,10 @@ const ring = computed(() => {
           ><span>新的业务订单会显示在这里</span>
         </div>
         <div v-else class="list-table table-wrap">
-          <ColumnTable list-key="Dashboard-1">
+          <ColumnTable
+            list-key="Dashboard-1"
+            tools-target="#dashboard-order-tools"
+          >
             <thead>
               <tr>
                 <th>订单编号</th>
@@ -342,3 +406,38 @@ const ring = computed(() => {
     <IcpFooter />
   </section>
 </template>
+
+<style scoped>
+.dashboard .welcome-banner {
+  min-height: 160px;
+  padding-block: 14px;
+}
+.dashboard .banner-art {
+  height: 128px;
+}
+.dashboard .welcome-tag,
+.dashboard .banner-link {
+  margin-block: 8px 0;
+}
+.dashboard .recent-panel .panel-heading {
+  padding-block: 8px;
+}
+.dashboard .recent-panel .empty-state {
+  min-height: 110px;
+  padding: 12px;
+  gap: 6px;
+}
+.dashboard .recent-panel .heading-actions {
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+@media (max-width: 600px) {
+  .dashboard .welcome-banner {
+    min-height: 148px;
+  }
+  .dashboard .banner-art {
+    height: 112px;
+  }
+}
+</style>
