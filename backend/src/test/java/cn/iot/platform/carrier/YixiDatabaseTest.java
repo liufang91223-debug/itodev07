@@ -56,6 +56,8 @@ class YixiDatabaseTest {
                           imsi,
                           "msisdn",
                           "861442000000001",
+                          "imei",
+                          "0863816040642345",
                           "paddle_date",
                           "2026-11-02T10:44:56",
                           "activate_date",
@@ -192,6 +194,7 @@ class YixiDatabaseTest {
       var row = db.one("SELECT * FROM cards WHERE id=:card", args);
       assertEquals(imsi, row.get("imsi"));
       assertEquals("861442000000001", row.get("msisdn"));
+      assertEquals("0863816040642345", row.get("device_imei"));
       assertEquals("已激活", row.get("carrier_card_status"));
       assertEquals(new BigDecimal("8.88"), row.get("flow_used"));
       assertEquals("供应商30M", row.get("carrier_package_name"));

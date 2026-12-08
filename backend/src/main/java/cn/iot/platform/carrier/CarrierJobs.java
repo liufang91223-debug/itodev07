@@ -87,7 +87,9 @@ public class CarrierJobs implements AutoCloseable {
       return job;
     }));
   }
-  static boolean validIccid(Map<String,Object> row,String iccid){return iccid.matches(YixiClient.CODE.equals(row.get("api_adapter"))?"[0-9A-Za-z]{18,20}":"[0-9]{18,22}");}
+  static boolean validIccid(Map<String,Object> row,String iccid){
+    if (YiranCmClient.CODE.equals(row.get("api_adapter"))) return YiranCmClient.validIccid(iccid);
+    return iccid.matches(YixiClient.CODE.equals(row.get("api_adapter"))?"[0-9A-Za-z]{18,20}":"[0-9]{18,22}");}
   // Terminal cards never enter automatic polling. Pre-cancelled and unknown states remain eligible.
   // Only the CMCC group endpoint requires an assigned MSISDN; identity filling must still see cards without it.
   private static String pollingScope(Map<String,Object> account,String mode){

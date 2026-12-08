@@ -45,11 +45,33 @@ final class CarrierReadings {
   private static void add(Set<String> values,Object v){if(v!=null&&!v.toString().isBlank())values.add(v.toString().trim());}
   private static String bounded(String v,int max){if(v.length()>max)throw BaseCarrierClient.failure("响应字段超出存储范围","invalid_result");return v;}
   static BigDecimal mb(Object value,BigDecimal divisor){try{var n=new BigDecimal(Objects.toString(value,""));if(n.signum()<0||n.precision()>36||Math.abs(n.scale())>24)throw new IllegalArgumentException();n=n.divide(divisor,2,RoundingMode.HALF_EVEN);if(n.compareTo(new BigDecimal("1000000000000"))>=0)throw new IllegalArgumentException();return n;}catch(Exception e){throw BaseCarrierClient.failure("流量数值或单位异常","invalid_result");}}
+  static String imei(Object raw) {
+    String value = Objects.toString(raw, "").trim();
+    // CMP documents up to 40 digits and supplies examples shorter than 15 digits.
+    return value.matches("[0-9]{1,40}") && !value.matches("0+") ? value : null;
+  }
+
+  static Map<String, Object> terminalImei(boolean mobile, Object raw, String iccid) {
+    if (raw == null || raw instanceof List<?> rows && rows.isEmpty()) return Map.of();
+    if (raw instanceof List<?> rows && rows.size() != 1)
+      throw BaseCarrierClient.failure("设备识别码查询未返回单卡结果", "identity_mismatch");
+    var row = LegacySupplierClient.first(raw);
+    if (row.containsKey("iccid") && !iccid.equals(Objects.toString(row.get("iccid"), "")))
+      throw BaseCarrierClient.failure("响应卡号不匹配", "identity_mismatch");
+    String value = imei(row.get(mobile ? "terminalDeviceImei" : "imei"));
+    return value == null ? Map.of() : Map.of("device_imei", value);
+  }
+
   static Map<String,Object> parse(String adapter,String operation,Object result,String iccid){
+    if (YiranCmClient.CODE.equals(adapter)) return YiranCmReadings.parse(operation, result, iccid);
     if(YixiClient.CODE.equals(adapter))return YixiReadings.parse(operation,result,iccid);
     var row=LegacySupplierClient.first(result);var out=new LinkedHashMap<String,Object>();
     if(row.containsKey("iccid")&&!iccid.equals(Objects.toString(row.get("iccid"),"")))throw BaseCarrierClient.failure("响应卡号不匹配","identity_mismatch");
     if(operation.equals("info")){
+      if (adapter.equals("JASPER")) {
+        String value = imei(row.get("imei"));
+        if (value != null) out.put("device_imei", value);
+      }
       if(adapter.equals("HUAWEI_CT"))row=LegacySupplierClient.first(row.get("info"));
       for(String k:List.of("msisdn","imsi")){
         Object value=row.get(adapter.equals("HUAWEI_CT")?(k.equals("msisdn")?"access_number":"4G_IMSI"):k);

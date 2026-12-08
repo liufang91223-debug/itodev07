@@ -55,6 +55,11 @@ watch(
   },
   { immediate: true },
 );
+const isYiranCm = computed(
+  () =>
+    props.model.account_type === "第三方API" &&
+    props.model.api_adapter === "YIRAN_CM",
+);
 const isYixi = computed(
   () =>
     props.model.account_type === "第三方API" &&
@@ -68,6 +73,7 @@ const protocolNames: Record<string, string> = {
   SUNMAO: "孙茂（无流量查询）",
   HUAWEI_CT: "华为电信",
   SHANGHAI_YIXI: "上海伊息",
+  YIRAN_CM: "意然CM",
 };
 watch(
   () => props.model.carrier_type,
@@ -220,7 +226,10 @@ watch(
       </label>
     </div>
     <h3>接口查询凭据</h3>
-    <p class="carrier-account-hint">
+    <p v-if="isYiranCm" class="carrier-account-hint">
+      意然CM 使用服务端配置的 HTTPS BaseUrl、AppId 和 AppSecret。
+    </p>
+    <p v-else class="carrier-account-hint">
       填写运营商提供的接口凭据。网站登录账号与接口查询账号可能不同。
     </p>
     <div v-if="model.account_type === '第三方API'" class="form-grid">
@@ -234,7 +243,7 @@ watch(
           readonly
         /><small>由外部分类决定。</small></label
       >
-      <label class="field"
+      <label v-if="!isYiranCm" class="field"
         >供应商 API 地址<input
           v-model="model.api_server_domain"
           type="url"
@@ -280,7 +289,7 @@ watch(
           <option :value="1">启用</option>
         </select></label
       >
-      <label class="field"
+      <label v-if="!isYiranCm" class="field"
         >鉴权方式<select
           v-model="model.auth_method"
           :disabled="
@@ -296,7 +305,7 @@ watch(
           >电信账户使用 AK/SK 鉴权。</small
         >
       </label>
-      <template v-if="model.auth_method === 'appid_password'">
+      <template v-if="!isYiranCm && model.auth_method === 'appid_password'">
         <label class="field"
           >查询账号（AppID）<input
             v-model="model.api_app_code"
@@ -321,7 +330,7 @@ watch(
           }}</small>
         </label>
       </template>
-      <template v-else>
+      <template v-else-if="!isYiranCm">
         <label class="field"
           >{{
             isYixi

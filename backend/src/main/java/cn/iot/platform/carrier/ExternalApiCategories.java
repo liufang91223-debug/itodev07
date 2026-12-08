@@ -27,15 +27,17 @@ public class ExternalApiCategories {
   public static String legacyCode(Map<String, Object> row) {
     String type = Objects.toString(row.get("account_type"), "运营商API");
     if (type.equals("第三方API"))
-      return LegacySupplierClient.ADAPTERS.contains(text(row, "api_adapter"))
-          ? text(row, "api_adapter")
-          : "";
+      return supportedSupplier(text(row, "api_adapter")) ? text(row, "api_adapter") : "";
     if (!type.equals("运营商API")) return "";
     return switch (CarrierContracts.normalizeCarrierType(text(row, "carrier_type"))) {
       case "移动" -> "CMCC";
       case "电信" -> "CMTE";
       default -> "";
     };
+  }
+
+  private static boolean supportedSupplier(String code) {
+    return YiranCmClient.CODE.equals(code) || LegacySupplierClient.ADAPTERS.contains(code);
   }
 
   public static List<Map<String, Object>> handlers() {
@@ -46,6 +48,8 @@ public class ExternalApiCategories {
         Map.of("code", "CMTE", "name", "中国电信直连", "account_type", "运营商API", "carrier_type", "电信"));
     for (String code : new TreeSet<>(LegacySupplierClient.ADAPTERS))
       result.add(Map.of("code", code, "name", code.equals(YixiClient.CODE)?"上海伊息":code, "account_type", "第三方API", "carrier_type", ""));
+    result.add(Map.of("code", YiranCmClient.CODE, "name", YiranCmClient.NAME,
+        "account_type", "第三方API", "carrier_type", ""));
     return result;
   }
 
@@ -230,14 +234,22 @@ public class ExternalApiCategories {
                       "AppID/Password：独立 Token 策略，GET /get/token（专用维护任务）",
                       "AK/SK：独立 HmacSHA256 签名策略");
               case "CMTE" -> List.of("AK/SK：独立电信签名策略");
+              case YiranCmClient.CODE -> List.of("HTTPS；AppId、TransId、Timestamp、Ciphertext（MD5）；凭据由服务端配置");
               case YixiClient.CODE -> List.of("API_ID/API_KEY/API_PWD：UTF-8 JSON、循环 XOR、Base64、表单编码；无 Token");
               default -> List.of("供应商账号和密钥：按所选协议独立鉴权和签名");
             },
             "endpoints",
-            text(h,"code").equals(YixiClient.CODE) ? YixiClient.catalog() : carrier.isBlank() ? List.of() : CarrierEndpointCatalog.all(carrier),
+            switch (text(h, "code")) {
+              case YixiClient.CODE -> YixiClient.catalog();
+              case YiranCmClient.CODE -> YiranCmClient.catalog();
+              default -> carrier.isBlank() ? List.of() : CarrierEndpointCatalog.all(carrier);
+            },
             "operations",
-            text(h,"code").equals(YixiClient.CODE) ? List.of("info","status","usage","both","details","package","daily","monthly","packages","pools","cards") : text(h, "code").equals("SUNMAO")
-                ? List.of("info", "status")
-                : List.of("info", "status", "usage", "both", "details")));
+            switch (text(h, "code")) {
+              case YixiClient.CODE -> List.of("info", "status", "usage", "both", "details", "package", "daily", "monthly", "packages", "pools", "cards");
+              case YiranCmClient.CODE -> YiranCmClient.MODES;
+              case "SUNMAO" -> List.of("info", "status");
+              default -> List.of("info", "status", "usage", "both", "details");
+            }));
   }
 }

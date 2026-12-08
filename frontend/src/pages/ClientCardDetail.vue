@@ -180,8 +180,8 @@ onMounted(load);
             <dd>{{ value(card.remaining_cycles) }}</dd>
           </div>
           <div>
-            <dt>设备名称</dt>
-            <dd>{{ value(card.device_name) }}</dd>
+            <dt>设备IMEI号</dt>
+            <dd>{{ value(card.device_imei) }}</dd>
           </div>
           <div>
             <dt>备注</dt>

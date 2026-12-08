@@ -19,6 +19,8 @@ final class YixiReadings {
           out.put(key, value);
         }
       }
+      String imei = CarrierReadings.imei(row.get("imei"));
+      if (imei != null) out.put("device_imei", imei);
       date(row, out, "paddle_date", "open_date");
       date(row, out, "activate_date", "activate_time");
       packageFields(row, out);

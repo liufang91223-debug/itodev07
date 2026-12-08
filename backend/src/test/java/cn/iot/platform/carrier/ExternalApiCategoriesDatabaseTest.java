@@ -29,9 +29,10 @@ class ExternalApiCategoriesDatabaseTest {
     try (var connection =
         DriverManager.getConnection(
             url, System.getenv("DB_USERNAME"), System.getenv("DB_PASSWORD"))) {
-      connection.setAutoCommit(false);
+      var source = new SingleConnectionDataSource(connection, true);
+      var manager = new DataSourceTransactionManager(source);
+      var transaction = manager.getTransaction(new org.springframework.transaction.support.DefaultTransactionDefinition());
       try {
-        var source = new SingleConnectionDataSource(connection, true);
         var db = new Db(new NamedParameterJdbcTemplate(source));
         var audit = mock(Audit.class);
         var categories = new ExternalApiCategories(db, audit);
@@ -48,11 +49,22 @@ class ExternalApiCategoriesDatabaseTest {
                 suppliers,
                 new CmccQueryPersistence(db, audit),
                 new ObjectMapper(),
-                new DataSourceTransactionManager(source),
+                manager,
                 categories);
         var admin = new Actor(1, "admin", "test", "Test", "SUPER_ADMIN", Map.of());
         String code = "TEST_" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
         long supplier = db.insert("suppliers", Map.of("name", code));
+        long yiranAccount = saved(service.save(admin, null, Map.of(
+            "name", code + "意然CM",
+            "supplier_id", supplier,
+            "account_type", "第三方API",
+            "external_api_category", YiranCmClient.CODE,
+            "api_enabled", 1)));
+        assertEquals(YiranCmClient.MODES, gateway.modes(yiranAccount));
+        assertEquals(YiranCmClient.CODE,
+            db.one("SELECT api_adapter FROM carrier_accounts WHERE id=:id", Map.of("id", yiranAccount))
+                .get("api_adapter"));
+
         long category =
             saved(
                 categories.save(
@@ -287,7 +299,7 @@ class ExternalApiCategoriesDatabaseTest {
                     () -> categories.save(admin, builtin, Map.of("handler", "CMTE")))
                 .status);
       } finally {
-        connection.rollback();
+        manager.rollback(transaction);
       }
     }
   }

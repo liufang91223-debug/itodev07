@@ -11,6 +11,7 @@ const base = `/carrier-accounts/${props.account.id}/queries`;
 const names: Record<string, string> = {
   info: "卡号基本信息",
   status: "卡状态",
+  imei: "设备IMEI号",
   usage: "当月流量",
   both: "流量与卡状态",
   details: "卡资料、状态、流量及可用套餐信息",
@@ -75,6 +76,11 @@ const isYixi = computed(
     props.account.api_adapter === "SHANGHAI_YIXI" ||
     props.account.external_api_category === "SHANGHAI_YIXI",
 );
+const isYiranCm = computed(
+  () =>
+    props.account.account_type === "第三方API" &&
+    props.account.api_adapter === "YIRAN_CM",
+);
 async function loadSupplier(kind: string) {
   if (busy.value) return;
   busy.value = true;
@@ -100,9 +106,11 @@ const canSync = computed(
     session.can("cards", "edit") &&
     session.can("sim-card-inventories", "edit"),
 );
-const telecomGroup = computed(() =>
-  query.value === "group" && props.account.account_type !== "第三方API" &&
-  String(props.account.carrier_type).includes("电信"),
+const telecomGroup = computed(
+  () =>
+    query.value === "group" &&
+    props.account.account_type !== "第三方API" &&
+    String(props.account.carrier_type).includes("电信"),
 );
 const selectedSpec = computed(() =>
   specs.value.find((s) => s.key === endpoint.value),
@@ -166,7 +174,8 @@ async function submit() {
             : query.value,
         parameters: parsed,
         iccids: numbers.value.split(/[\s,，;；]+/).filter(Boolean),
-        all_cards: query.value === "endpoint" ? false : telecomGroup.value || all.value,
+        all_cards:
+          query.value === "endpoint" ? false : telecomGroup.value || all.value,
         sync: telecomGroup.value || sync.value,
         request_key: requestKey,
       }),
@@ -228,7 +237,11 @@ onBeforeUnmount(() => {
           >
           <button
             class="button primary"
-            :disabled="busy || (telecomGroup && !canSync) || (!modes.length && query !== 'endpoint')"
+            :disabled="
+              busy ||
+              (telecomGroup && !canSync) ||
+              (!modes.length && query !== 'endpoint')
+            "
             :form="`${formId}-1`"
           >
             {{ busy ? "提交中…" : "提交后台查询任务" }}
@@ -248,69 +261,73 @@ onBeforeUnmount(() => {
       </p>
       <div v-if="error" class="alert error" role="alert">{{ error }}</div>
       <p v-if="message" role="status">{{ message }}</p>
-      <section v-if="isYixi && canEdit" class="supplier-catalog">
-        <h3>上海伊息供应商数据</h3>
-        <div class="toolbar">
-          <button
-            type="button"
-            class="button"
-            :disabled="busy"
-            @click="loadSupplier('packages')"
-          >
-            查询供应商套餐
-          </button>
-          <button
-            type="button"
-            class="button"
-            :disabled="busy"
-            @click="loadSupplier('pools')"
-          >
-            查询供应商流量池
-          </button>
-        </div>
-        <p class="muted">
-          目录保存为供应商快照，容量与用量统一为
-          MB。不会自动创建客户套餐或修改销售价格。
-        </p>
-        <div v-if="supplierData" class="list-table table-wrap">
-          <ColumnTable list-key="CarrierQueryTasks-1">
-            <thead>
-              <tr>
-                <th class="field-business">供应商编号</th>
-                <th>名称</th>
-                <th>类型</th>
-                <th>容量（MB）</th>
-                <th>
-                  {{ supplierKind === "pools" ? "用量（MB）" : "单价（元）" }}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="(r, i) in supplierData" :key="i">
-                <td>{{ r.pid }}</td>
-                <td>{{ r.package_name || r.name }}</td>
-                <td>{{ r.type }}</td>
-                <td>
-                  {{
-                    r.unlimited ? "不限量" : (r.capacity_mb ?? "未提供固定容量")
-                  }}
-                </td>
-                <td>
-                  {{ supplierKind === "pools" ? r.usage_mb : r.unitPrise }}
-                </td>
-              </tr>
-              <tr v-if="!supplierData.length">
-                <td colspan="5">暂无数据</td>
-              </tr>
-            </tbody>
-          </ColumnTable>
-        </div>
+      <section v-if="(isYixi || isYiranCm) && canEdit" class="supplier-catalog">
+        <h3>{{ isYiranCm ? "意然CM 单卡联调" : "上海伊息供应商数据" }}</h3>
+        <template v-if="isYixi">
+          <div class="toolbar">
+            <button
+              type="button"
+              class="button"
+              :disabled="busy"
+              @click="loadSupplier('packages')"
+            >
+              查询供应商套餐
+            </button>
+            <button
+              type="button"
+              class="button"
+              :disabled="busy"
+              @click="loadSupplier('pools')"
+            >
+              查询供应商流量池
+            </button>
+          </div>
+          <p class="muted">
+            目录保存为供应商快照，容量与用量统一为
+            MB。不会自动创建客户套餐或修改销售价格。
+          </p>
+          <div v-if="supplierData" class="list-table table-wrap">
+            <ColumnTable list-key="CarrierQueryTasks-1">
+              <thead>
+                <tr>
+                  <th class="field-business">供应商编号</th>
+                  <th>名称</th>
+                  <th>类型</th>
+                  <th>容量（MB）</th>
+                  <th>
+                    {{ supplierKind === "pools" ? "用量（MB）" : "单价（元）" }}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(r, i) in supplierData" :key="i">
+                  <td>{{ r.pid }}</td>
+                  <td>{{ r.package_name || r.name }}</td>
+                  <td>{{ r.type }}</td>
+                  <td>
+                    {{
+                      r.unlimited
+                        ? "不限量"
+                        : (r.capacity_mb ?? "未提供固定容量")
+                    }}
+                  </td>
+                  <td>
+                    {{ supplierKind === "pools" ? r.usage_mb : r.unitPrise }}
+                  </td>
+                </tr>
+                <tr v-if="!supplierData.length">
+                  <td colspan="5">暂无数据</td>
+                </tr>
+              </tbody>
+            </ColumnTable>
+          </div>
+        </template>
         <form @submit.prevent="previewSupplierCard">
           <label class="field"
             >供应商单卡预览（无需入库）<input
               v-model="previewIccid"
               required
-              pattern="[0-9A-Za-z]{18,20}"
+              :pattern="isYiranCm ? '[0-9]{18,20}' : '[0-9A-Za-z]{18,20}'"
               maxlength="20"
               placeholder="输入供应商 ICCID"
           /></label>
@@ -331,7 +348,7 @@ onBeforeUnmount(() => {
                 <th>IMSI</th>
                 <th class="field-state">运营商状态</th>
                 <th>用量（MB）</th>
-                <th class="field-business">供应商套餐</th>
+                <th v-if="isYixi" class="field-business">供应商套餐</th>
                 <th class="field-state">供应商到期时间</th>
               </tr>
             </thead>
@@ -344,7 +361,9 @@ onBeforeUnmount(() => {
                   <StatusBadge :value="preview.reading.carrier_card_status" />
                 </td>
                 <td>{{ preview.reading.flow_used ?? "未返回" }}</td>
-                <td>{{ preview.reading.carrier_package_name ?? "未返回" }}</td>
+                <td v-if="isYixi">
+                  {{ preview.reading.carrier_package_name ?? "未返回" }}
+                </td>
                 <td>{{ date(preview.reading.carrier_expire_time) }}</td>
               </tr>
             </tbody>
@@ -381,7 +400,11 @@ onBeforeUnmount(() => {
             </select></label
           >
         </div>
-        <p v-if="telecomGroup">按账户同步电信业务群组及成员到本地卡片。{{ canSync ? "" : "需要卡号和库存编辑权限。" }}</p>
+        <p v-if="telecomGroup">
+          按账户同步电信业务群组及成员到本地卡片。{{
+            canSync ? "" : "需要卡号和库存编辑权限。"
+          }}
+        </p>
         <template v-else-if="query !== 'endpoint'">
           <label class="field"
             >ICCID（每行一张，支持逗号分隔）<textarea

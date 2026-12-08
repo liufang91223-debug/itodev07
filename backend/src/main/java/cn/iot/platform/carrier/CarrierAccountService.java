@@ -182,7 +182,8 @@ public class CarrierAccountService {
         && activeQueryJobCount(id) > 0) throw Api.conflict("账户存在排队、执行或等待重试中的查询任务，任务全部结束后才能修改外部分类");
     if (((Number) merged.get("api_enabled")).intValue() == 1) {
       if (type.equals("无API")) throw Api.bad("无API账户不能启用接口调用");
-      if (type.equals("第三方API")) {
+      boolean yiranCm = type.equals("第三方API") && YiranCmClient.CODE.equals(merged.get("api_adapter"));
+      if (type.equals("第三方API") && !yiranCm) {
         String adapter = Objects.toString(merged.get("api_adapter"), "");
         if (!LegacySupplierClient.ADAPTERS.contains(adapter))
           throw Api.bad("请选择已接入的第三方协议；SY666旧代码没有可迁移的查询实现");
@@ -195,7 +196,7 @@ public class CarrierAccountService {
             && Objects.toString(merged.get("api_password"), "").isBlank())
           throw Api.bad("请填写 API Credential / License Key / API_PWD");
       }
-      for (String field :
+      if (!yiranCm) for (String field :
           method.equals("ak_sk")
               ? List.of("api_access_key", "api_secret_key")
               : List.of("api_app_code", "api_password"))

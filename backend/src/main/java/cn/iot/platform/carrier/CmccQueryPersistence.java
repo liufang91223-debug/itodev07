@@ -31,7 +31,7 @@ public class CmccQueryPersistence {
   private boolean sync(long account, String iccid, Map<String, Object> reading,boolean fillOnly) {
     // Only write cards that belong to this account; never infer ownership from ICCID alone.
     var data = new LinkedHashMap<String, Object>();
-    for (String field : List.of("msisdn", "imsi", "open_date", "activate_time", "group_name", "apn_info", "pcc_code", "communication_status", "carrier_frozen_status", "carrier_frozen_reason", "carrier_frozen_at", "carrier_package_code", "carrier_package_name", "carrier_expire_time"))
+    for (String field : List.of("msisdn", "imsi", "device_imei", "open_date", "activate_time", "group_name", "apn_info", "pcc_code", "communication_status", "carrier_frozen_status", "carrier_frozen_reason", "carrier_frozen_at", "carrier_package_code", "carrier_package_name", "carrier_expire_time"))
       if (reading.get(field) != null) data.put(field, reading.get(field));
     if (reading.containsKey("carrier_card_status")) data.put("carrier_card_status", reading.get("carrier_card_status"));
     if (reading.get("carrier_status_changed_at") != null) data.put("carrier_status_changed_at", reading.get("carrier_status_changed_at"));

@@ -407,7 +407,7 @@ export const resources: Record<string, Resource> = {
       col("remaining_cycles", "剩余周期"),
       col("customer_used_mb", "本月已用流量", "traffic"),
       col("cycle_remaining", "当月剩余流量", "traffic"),
-      col("device_name", "设备名称"),
+      col("device_imei", "设备IMEI号"),
       col("remarks", "备注"),
     ],
     columns: [

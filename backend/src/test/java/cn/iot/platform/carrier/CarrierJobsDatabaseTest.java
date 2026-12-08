@@ -33,6 +33,7 @@ class CarrierJobsDatabaseTest {
         :path.endsWith("sim-basic-info")?"{\"openDate\":\"20261130\",\"activeDate\":\"20261201102030\"}"
         :path.endsWith("changeable-sim-date")?(emitChange.get()?"{\"cardList\":[{\"msisdn\":\"1440000000000\",\"cardStatus\":\"2\",\"statusChgTime\":\"20261206120000\"}],\"flag\":\"Y\"}":"{\"cardList\":[],\"flag\":\"Y\"}")
         :path.endsWith("sim-status")?"{\"cardStatus\":\"2\"}"
+        :path.endsWith("sim-terminal-device-info")?"{\"terminalDeviceImei\":\"086012345678901\"}"
         :path.endsWith("sim-data-margin")?"{\"packageName\":\"fixture-package\"}"
         :"{\"apnList\":[{\"apnUseAmount\":\"12939428\"}]}";
       String body=path.endsWith("sim-status")&&missingStatus.get()?"{\"status\":\"14008\",\"result\":[]}":path.endsWith("sim-data-usage-inpool")&&failFlow.get()?"{\"status\":\"10001\",\"message\":\"busy\",\"result\":[]}":"{\"status\":\"0\",\"result\":["+result+"]}";
@@ -70,6 +71,7 @@ class CarrierJobsDatabaseTest {
       var row=db.one("SELECT * FROM cards WHERE id=:card",p);
       assertEquals(fixtureImsi,row.get("imsi"), ()->db.rows("SELECT state,errors_json FROM carrier_query_items WHERE job_id=:job",p).toString());assertEquals("已激活",row.get("carrier_card_status"));
       assertEquals(new BigDecimal("9.87"),row.get("flow_used"));
+      assertEquals("086012345678901",row.get("device_imei"));
       var item=db.one("SELECT * FROM carrier_query_items WHERE job_id=:job",p);assertEquals("retry",item.get("state"));assertEquals(1,((Number)item.get("synced")).intValue());
       assertTrue(item.get("errors_json").toString().contains("usage"));assertFalse(item.get("errors_json").toString().contains("identity"));
       assertEquals(1,calls.get("/v5/ec/query/sim-card-info/batch").get());
@@ -81,6 +83,7 @@ class CarrierJobsDatabaseTest {
       assertEquals("succeeded",db.one("SELECT state FROM carrier_query_jobs WHERE id=:job",p).get("state"));
       assertEquals(1,calls.get("/v5/ec/query/sim-card-info/batch").get());assertEquals(1,calls.get("/v5/ec/query/sim-status").get());
       assertEquals(2,calls.get("/v5/ec/query/sim-data-usage-inpool").get());
+      assertEquals(1,calls.get("/v5/ec/query/sim-terminal-device-info").get());
       assertEquals(new BigDecimal("12.34"),db.one("SELECT flow_used FROM cards WHERE id=:card",p).get("flow_used"));
       assertEquals(0,db.count("SELECT COUNT(*) FROM carrier_api_permits WHERE account_id=:account",p));
       long cancelled=jobs.create(actor,account,Map.of("query","status","iccids",List.of(iccid),"request_key",UUID.randomUUID().toString()));jobs.cancel(actor,account,cancelled);jobs.work(account);

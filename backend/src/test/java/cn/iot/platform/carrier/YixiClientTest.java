@@ -122,6 +122,8 @@ class YixiClientTest {
             "460130000000001",
             "msisdn",
             "861442000000001",
+            "imei",
+            "0863816040642345",
             "paddle_date",
             "2026-11-02T10:44:56",
             "activate_date",
@@ -135,6 +137,9 @@ class YixiClientTest {
     var reading = CarrierReadings.parse(YixiClient.CODE, "info", raw, ICCID);
     assertEquals(raw.get("imsi"), reading.get("imsi"));
     assertEquals(raw.get("msisdn"), reading.get("msisdn"));
+    assertEquals(raw.get("imei"), reading.get("device_imei"));
+    assertFalse(CarrierReadings.parse(YixiClient.CODE, "info",
+        Map.of("iccid", ICCID, "imei", ""), ICCID).containsKey("device_imei"));
     assertEquals("13276", reading.get("carrier_package_code"));
     assertEquals("移动30M", reading.get("carrier_package_name"));
     assertTrue(reading.containsKey("carrier_expire_time"));

@@ -11,6 +11,10 @@ import org.springframework.stereotype.Service;
 public class CarrierGateway {
   private final Db db;private final CmccClient cmcc;private final CtClient ct;private final LegacySupplierClient suppliers;private final CmccQueryPersistence persistence;private final ObjectMapper json;private final org.springframework.transaction.support.TransactionTemplate tx;
   private final ExternalApiCategories categories;
+  private YiranCmClient yiranCm;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  void yiranCm(YiranCmClient client) { this.yiranCm = client; }
   public CarrierGateway(Db db,CmccClient cmcc,CtClient ct,LegacySupplierClient suppliers,CmccQueryPersistence persistence,ObjectMapper json,org.springframework.transaction.PlatformTransactionManager manager){this(db,cmcc,ct,suppliers,persistence,json,manager,new ExternalApiCategories(db,new Audit(db)));}
   @org.springframework.beans.factory.annotation.Autowired
   public CarrierGateway(Db db,CmccClient cmcc,CtClient ct,LegacySupplierClient suppliers,CmccQueryPersistence persistence,ObjectMapper json,org.springframework.transaction.PlatformTransactionManager manager,ExternalApiCategories categories){this.db=db;this.cmcc=cmcc;this.ct=ct;this.suppliers=suppliers;this.persistence=persistence;this.json=json;this.tx=new org.springframework.transaction.support.TransactionTemplate(manager);this.categories=categories;}
@@ -18,8 +22,14 @@ public class CarrierGateway {
     var row=categories.resolve(db.one("SELECT * FROM carrier_accounts WHERE id=:id",Map.of("id",id)));
     if(Values.id(row,"status")!=1||Values.id(row,"api_enabled")!=1)throw Api.conflict("账户未启用或 API 已停用");
     String type=Objects.toString(row.get("account_type"),"运营商API");
-    if(type.equals("第三方API")){if(!LegacySupplierClient.ADAPTERS.contains(Objects.toString(row.get("api_adapter"),"")))throw Api.conflict("请配置第三方 API 协议");LegacySupplierClient.base(row);}
-    else if(!type.equals("运营商API")||!Set.of("移动","电信").contains(carrier(row)))throw Api.conflict("此账户未接入直连协议");
+    if (YiranCmClient.CODE.equals(row.get("api_adapter")) && third(row)) {
+      if (yiranCm == null) throw Api.conflict("意然CM 客户端未配置");
+      yiranCm.requireConfiguration();
+    } else if (type.equals("第三方API")) {
+      if (!LegacySupplierClient.ADAPTERS.contains(Objects.toString(row.get("api_adapter"), "")))
+        throw Api.conflict("请配置第三方 API 协议");
+      LegacySupplierClient.base(row);
+    } else if(!type.equals("运营商API")||!Set.of("移动","电信").contains(carrier(row)))throw Api.conflict("此账户未接入直连协议");
     return row;
   }
   static String carrier(Map<String,Object> r){return CarrierContracts.normalizeCarrierType(Objects.toString(r.get("carrier_type"),""));}
@@ -29,6 +39,8 @@ public class CarrierGateway {
     long id=Values.id(row,"id");int rate=20,concurrency=10;var seen=new HashSet<String>();
     for(var r:db.rows("SELECT rule_key,rule_value,status FROM api_call_rules WHERE carrier_account_id=:id AND rule_key IN ('rate_limit','batch_query_concurrency')",Map.of("id",id))){String k=r.get("rule_key").toString();if(!seen.add(k))throw Api.conflict("存在重复接口规则");if(Values.id(r,"status")!=1)continue;int n=(int)Values.integer(r.get("rule_value"),"接口规则",0,1000000);if(k.equals("rate_limit"))rate=n;else concurrency=Math.max(1,n);}
     String method=Objects.toString(row.get("auth_method"),"appid_password");String app=text(row,"api_app_code"),password=text(row,"api_password"),ak=text(row,"api_access_key"),sk=text(row,"api_secret_key");
+    if (third(row) && YiranCmClient.CODE.equals(row.get("api_adapter")))
+      return new CmccClient.Account(id,"ak_sk","","","","",Math.min(rate,10000),Math.min(concurrency,384));
     if(!Set.of("ak_sk","appid_password").contains(method))throw Api.bad("不支持的鉴权方式");
     if((method.equals("ak_sk")?ak.isBlank()||sk.isBlank():app.isBlank()||password.isBlank()))throw Api.bad("账户鉴权信息不完整");
     return new CmccClient.Account(id,method,app,password,ak,sk,Math.min(rate,10000),Math.min(concurrency,384));
@@ -36,10 +48,11 @@ public class CarrierGateway {
   public List<?> catalog(long id){var r=categories.resolve(db.one("SELECT * FROM carrier_accounts WHERE id=:id",Map.of("id",id)));if(third(r))return List.of();return CarrierEndpointCatalog.all(carrier(r));}
   public List<String> modes(long id){
     var r=categories.resolve(db.one("SELECT * FROM carrier_accounts WHERE id=:id",Map.of("id",id)));
+    if (third(r) && YiranCmClient.CODE.equals(r.get("api_adapter"))) return YiranCmClient.MODES;
     if(third(r)&&YixiClient.CODE.equals(r.get("api_adapter")))return List.of("info","status","usage","both","details","package","daily","monthly");
     if(third(r))return "SUNMAO".equals(r.get("api_adapter"))?List.of("info","status"):List.of("info","status","usage","both","details");
-    if(carrier(r).equals("移动"))return List.of("info","status","usage","both","details","package","group","apn","pcc","communication","frozen","monthly","daily");
-    if(carrier(r).equals("电信"))return List.of("info","status","usage","both","details","package","group","apn","communication","monthly","daily");
+    if(carrier(r).equals("移动"))return List.of("info","status","usage","both","details","package","group","apn","pcc","communication","frozen","monthly","daily","imei");
+    if(carrier(r).equals("电信"))return List.of("info","status","usage","both","details","package","group","apn","communication","monthly","daily","imei");
     return List.of();
   }
   public CarrierResponse raw(long id,String key,Map<String,Object> params,CarrierContracts.Context context){
@@ -78,7 +91,8 @@ public class CarrierGateway {
   public Object supplierPreview(Actor actor,long id,Map<String,Object> body){
     actor.require("carrier-accounts","edit");Values.only(body,Set.of("iccid"));
     var row=account(id);
-    if(!third(row)||!YixiClient.CODE.equals(row.get("api_adapter")))throw Api.bad("当前账户不支持伊息预览查询");
+    if (!third(row) || !Set.of(YixiClient.CODE, YiranCmClient.CODE).contains(row.get("api_adapter")))
+      throw Api.bad("当前外部分类不支持单卡预览");
     String iccid=Values.text(body,"iccid",20,true);
     if(!CarrierJobs.validIccid(row,iccid))throw Api.bad("ICCID格式错误");
     var result=queryOne(actor,id,iccid,"details",Map.of(),false,CarrierContracts.Context.manual(),Set.of(),()->{});
@@ -130,6 +144,11 @@ public class CarrierGateway {
         if(op.equals("token")){cmcc.maintainToken(a,context);fields=Map.of();}
         else if(mode.startsWith("endpoint:")){
           var r=raw(id,mode.substring(9),params,context);check(r);snapshot=r.result();fields=Map.of();
+        } else if (third(row) && YiranCmClient.CODE.equals(row.get("api_adapter"))) {
+          var response = yiranCm.query(a, op, iccid, context);
+          check(response);
+          snapshot = response.result();
+          fields = CarrierReadings.parse(YiranCmClient.CODE, op, snapshot, iccid);
         }else if(third(row)){
           var r=YixiClient.CODE.equals(row.get("api_adapter"))?suppliers.query(a,row,op,iccid,msisdn,params,context):suppliers.query(a,row,op,iccid,msisdn,context);check(r);snapshot=r.result();fields=CarrierReadings.parse(text(row,"api_adapter"),op,r.result(),iccid);
         }else if(carrier(row).equals("移动")&&Set.of("identity","basic","status","usage").contains(op)){
@@ -146,6 +165,7 @@ public class CarrierGateway {
           }
           var r=raw(id,code,p,context);check(r);snapshot=r.result();
           if(!mobile&&Set.of("info","status","usage").contains(op))fields=CarrierReadings.parse("CT",op,r.result(),iccid);
+          else if(op.equals("imei"))fields=CarrierReadings.terminalImei(mobile,r.result(),iccid);
           else if(op.equals("group"))fields=mobile?mobileGroup(r.result()):mapText(r.result(),Map.of("groupName","group_name"));
           else if(Set.of("apn","pcc","communication","frozen").contains(op))fields=CarrierReadings.diagnostic(mobile,op,r.result());
           else if(Set.of("monthly","daily").contains(op))fields=Map.of("history_mb",CarrierReadings.history(mobile,r.result(),iccid,msisdn));
@@ -282,13 +302,20 @@ public class CarrierGateway {
     if(Set.of("pool_sync","status_incremental").contains(mode))return List.of(mode);
     if(mode.equals("token"))return List.of("token");
     if(mode.startsWith("endpoint:")){var s=CarrierEndpointCatalog.require(mode.substring(9));if(!s.readOnly())throw Api.bad("写操作不能加入查询任务");return List.of(mode);}
-    return switch(mode){case "info","fill_info"->List.of("identity","basic");case "details"->List.of("identity","basic","status","usage","package");case "both"->List.of("status","usage");case "status","usage","package","group","apn","pcc","communication","frozen","monthly","daily"->List.of(mode);default->throw Api.bad("未知查询类型");};
+    return switch(mode){case "info","fill_info"->List.of("identity","basic");case "details"->List.of("identity","basic","status","usage","package");case "both"->List.of("status","usage");case "status","usage","package","group","apn","pcc","communication","frozen","monthly","daily","imei"->List.of(mode);default->throw Api.bad("未知查询类型");};
   }
   // For supplier/CT identity and basic share the same info operation, so no duplicate network calls.
   List<String> effectiveOperations(Map<String,Object> row,String mode){
+    if (third(row) && YiranCmClient.CODE.equals(row.get("api_adapter")) && mode.equals("details"))
+      return List.of("basic_status", "usage");
     if(third(row)&&YixiClient.CODE.equals(row.get("api_adapter"))) {
       if(mode.equals("details"))return List.of("info","status","usage"); // getSIMInfo already includes the supplier package.
       return operations(mode).stream().filter(k->!k.equals("basic")).map(k->k.equals("identity")?"info":k).toList();
+    }
+    if (!third(row) && mode.equals("details")) {
+      return carrier(row).equals("电信")
+          ? List.of("info", "status", "usage", "package", "imei")
+          : List.of("identity", "basic", "status", "usage", "package", "imei");
     }
     if(third(row)||carrier(row).equals("电信"))return operations(mode).stream().filter(k->!k.equals("basic")&&!(third(row)&&k.equals("package"))).map(k->k.equals("identity")?"info":k).toList();
     return operations(mode);
@@ -298,6 +325,7 @@ public class CarrierGateway {
     case "status"->mobile?"CMIOT_API_2C0005":"LC001";
     case "usage"->mobile?"CMIOT_API23U12":"UQ001";
     case "package"->mobile?"CMIOT_API_2C0014":"PM002";
+    case "imei"->mobile?"CMIOT_API_2C0092":"CQ009";
     case "group"->mobile?"CMIOT_API23E02":"CQ013";
     case "apn","pcc"->mobile?"CMIOT_API23M45":"CQ001";
     case "communication"->mobile?"CMIOT_API25M16":"CM001";

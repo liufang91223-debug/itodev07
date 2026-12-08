@@ -26,7 +26,7 @@ public class CardController {
           + " carrier_network_status,sc.network_status online_status,c.customer_activate_time"
           + " activation_time,c.customer_open_card_date"
           + " manual_customer_open_date,COALESCE(sc.user_business_type,p.user_business_type)"
-          + " user_business_type,p.billing_mode customer_billing_mode,sc.device_name,COALESCE(sc.remarks,c.remark)"
+          + " user_business_type,p.billing_mode customer_billing_mode,sc.device_name,c.device_imei,COALESCE(sc.remarks,c.remark)"
           + " remarks,COALESCE(c.customer_flow_used,c.flow_used,0)"
           + " customer_used_mb,(" + CardUsageSql.total("p")
           + " - COALESCE(c.customer_flow_used,c.flow_used,0)) cycle_remaining";

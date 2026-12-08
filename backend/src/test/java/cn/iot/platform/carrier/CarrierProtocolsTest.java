@@ -13,6 +13,25 @@ import static org.mockito.Mockito.*;
 
 class CarrierProtocolsTest {
   static final String ICCID="89860000000000000001";
+  @Test void readsDeviceImeiOnlyFromTheRequestedCard() {
+    String imei = "086012345678901";
+    var expected = Map.of("device_imei", imei);
+    assertEquals(expected, CarrierReadings.terminalImei(true,
+        List.of(Map.of("terminalDeviceImei", imei)), ICCID));
+    assertEquals(expected, CarrierReadings.terminalImei(false,
+        Map.of("iccid", ICCID, "imei", imei), ICCID));
+    assertEquals(expected, CarrierReadings.parse("JASPER", "info",
+        Map.of("iccid", ICCID, "imei", imei), ICCID));
+    assertEquals(Map.of("device_imei", "1440768429924"),
+        CarrierReadings.parse(YiranCmClient.CODE, "info",
+            List.of(Map.of("iccid", ICCID, "imei", "1440768429924")), ICCID));
+    assertTrue(CarrierReadings.terminalImei(true, List.of(), ICCID).isEmpty());
+    assertTrue(CarrierReadings.terminalImei(false, Map.of("imei", "unknown"), ICCID).isEmpty());
+    assertTrue(CarrierReadings.terminalImei(false, Map.of("imei", "000000000000000"), ICCID).isEmpty());
+    assertThrows(BaseCarrierClient.CarrierFailure.class, () -> CarrierReadings.terminalImei(false,
+        Map.of("iccid", "89860000000000000002", "imei", imei), ICCID));
+  }
+
   @Test void mobileGroupReadsActualMemberResponseWithoutClearingOnEmpty(){
     assertEquals(Map.of("group_name","套餐群组"),CarrierGateway.mobileGroup(List.of(Map.of("groupList",List.of(Map.of("offeringName","套餐群组","groupId","123"))))));
     assertEquals(Map.of("group_name","旧群组"),CarrierGateway.mobileGroup(List.of(Map.of("groupList",List.of(Map.of("groupName","旧群组"))))));
