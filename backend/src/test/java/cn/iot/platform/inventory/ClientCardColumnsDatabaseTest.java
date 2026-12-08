@@ -6,6 +6,9 @@ import cn.iot.platform.common.Api;
 import cn.iot.platform.common.Db;
 import cn.iot.platform.common.Audit;
 import cn.iot.platform.identity.Actor;
+import cn.iot.platform.identity.ClientPolicy;
+import cn.iot.platform.orders.Purchasing;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.sql.DriverManager;
 import java.time.*;
@@ -19,6 +22,61 @@ import org.springframework.security.core.context.SecurityContextHolder;
 
 @EnabledIfEnvironmentVariable(named = "IOT_INBOUND_DB_TESTS", matches = "true")
 class ClientCardColumnsDatabaseTest {
+  @Test void assigningPoolCardsIsScopedAtomicAndIdempotent() throws Exception {
+    String url = System.getenv("DB_URL");
+    assertTrue(url != null && url.matches("jdbc:mysql://[^/]+/[a-zA-Z0-9_]*_verify_[a-zA-Z0-9_]+(?:\\?.*)?"));
+    try (var connection = DriverManager.getConnection(url, System.getenv("DB_USERNAME"), System.getenv("DB_PASSWORD"))) {
+      connection.setAutoCommit(false);
+      try {
+        var db = new Db(new NamedParameterJdbcTemplate(new SingleConnectionDataSource(connection, true)));
+        var membership = new ClientPoolMembership(db, new Audit(db), new PoolUsageSnapshots(db));
+        String marker = "pool_assign_" + UUID.randomUUID().toString().substring(0, 8);
+        long owner = db.insert("agents", Map.of("name", marker, "path", marker, "agent_level", 1, "status", 1));
+        long other = db.insert("agents", Map.of("name", marker + "_other", "path", marker + "_other", "agent_level", 1));
+        long operator = db.insert("operator_configs", Map.of("name", marker, "code", marker, "adapter_class", "cmcc", "config", "{}"));
+        long supplier = db.insert("suppliers", Map.of("name", marker, "code", marker));
+        long account = db.insert("carrier_accounts", Map.of("name", marker, "supplier_id", supplier));
+        long product = db.insert("base_products", Map.of("name", marker, "carrier_type", "移动", "traffic_property", "共享",
+            "user_business_type", "物联网", "service_cycle", 1, "billing_mode", "预付", "package_capacity", 1, "capacity_unit", "GB"));
+        long customerProduct = db.insert("agent_products", Map.of("agent_id", owner, "base_product_id", product));
+        var client = new Actor(owner, "client", marker, marker, "", Map.of());
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(client, null, List.of()));
+        assertEquals(1, ((Number) ((Map<?, ?>) membership.products(1, marker)).get("total")).intValue());
+        var purchasing = new Purchasing(db, new ClientPolicy(db), new Audit(db), new ObjectMapper());
+        long pool = ((Number) purchasing.createProductPool(client, customerProduct, Map.of("name", marker)).get("id")).longValue();
+        assertThrows(Api.Failure.class, () -> purchasing.createProductPool(client, customerProduct, Map.of("name", marker)));
+        String iccid = "8986" + String.format("%016d", Math.floorMod(System.nanoTime(), 10_000_000_000_000_000L));
+        long card = db.insert("cards", Map.of("iccid", iccid, "operator_id", operator, "agent_id", owner,
+            "base_product_id", product, "package_capacity", 1024, "capacity_unit", "MB", "status", "active"));
+        long stock = db.insert("sim_card_inventories", Map.of("card_id", card, "supplier_id", supplier,
+            "carrier_account_id", account, "billing_mode", "prepay"));
+        long customerCard = db.insert("agent_sim_cards", Map.of("sim_inventory_id", stock, "iccid", iccid,
+            "agent_id", owner, "base_product_id", product));
+        var outsider = new Actor(other, "client", marker, marker, "", Map.of());
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(outsider,null,List.of()));
+        assertEquals(0, ((Number) ((Map<?, ?>) membership.products(1, marker)).get("total")).intValue());
+        assertThrows(Api.Failure.class, () -> membership.available(pool, 1, null));
+        assertThrows(Api.Failure.class, () -> membership.assign(pool, Map.of("card_ids", List.of(card))));
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(client, null, List.of()));
+        assertEquals(1, ((Number) ((Map<?, ?>) membership.available(pool, 1, iccid)).get("total")).intValue());
+        assertThrows(Api.Failure.class, () -> membership.assign(pool, Map.of("card_ids", List.of(card, Long.MAX_VALUE))));
+        assertNull(db.one("SELECT agent_pool_id FROM cards WHERE id=:id", Map.of("id", card)).get("agent_pool_id"));
+        db.update("UPDATE cards SET package_capacity=1023 WHERE id=:id", Map.of("id", card));
+        assertThrows(Api.Failure.class, () -> membership.assign(pool, Map.of("card_ids", List.of(card))));
+        db.update("UPDATE cards SET package_capacity=1024 WHERE id=:id", Map.of("id", card));
+        membership.assign(pool, Map.of("card_ids", List.of(card)));
+        membership.assign(pool, Map.of("card_ids", List.of(card)));
+        assertEquals(pool, db.one("SELECT agent_pool_id FROM cards WHERE id=:id", Map.of("id", card)).get("agent_pool_id"));
+        assertEquals(pool, db.one("SELECT agent_pool_id FROM agent_sim_cards WHERE id=:id", Map.of("id", customerCard)).get("agent_pool_id"));
+        assertEquals(1L, db.one("SELECT total_cards FROM agent_traffic_pools WHERE id=:id", Map.of("id", pool)).get("total_cards"));
+        assertEquals(1L, db.one("SELECT total_cards FROM pool_usage_snapshots WHERE pool_id=:id", Map.of("id", pool)).get("total_cards"));
+      } finally {
+        connection.rollback();
+        SecurityContextHolder.clearContext();
+      }
+    }
+  }
+
   @SuppressWarnings("unchecked")
   @Test void clientColumnsUseCustomerRelationshipsAndPreserveVisibility() throws Exception {
     String url = System.getenv("DB_URL");
@@ -130,7 +188,7 @@ class ClientCardColumnsDatabaseTest {
         assertEquals("当前单位", row.get("current_holder_name"));
         assertNull(row.get("activation_time"));
         // Linked allocation data supplies legacy opening/network values when card values are absent.
-        long supplier = db.insert("suppliers", Map.of("name", marker));
+        long supplier = db.insert("suppliers", Map.of("name", marker, "code", marker));
         long account = db.insert("carrier_accounts", Map.of("name", marker, "supplier_id", supplier, "carrier_type", "移动"));
         long stock = db.insert("sim_card_inventories", Map.of("card_id", card, "supplier_id", supplier, "carrier_account_id", account, "billing_mode", "预付"));
         db.insert("agent_sim_cards", Map.of("iccid", iccid, "sim_inventory_id", stock, "agent_id", owner, "allocated_at", "2026-10-01 12:00:00", "network_status", "在用"));

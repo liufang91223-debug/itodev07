@@ -103,7 +103,7 @@ class YixiDatabaseTest {
     long supplier = 0, operator = 0, account = 0, card = 0;
     try (var jobs = new CarrierJobs(db, gateway, json, manager, true)) {
       String marker = "yixi_test_" + UUID.randomUUID().toString().substring(0, 8);
-      supplier = db.insert("suppliers", Map.of("name", marker));
+      supplier = db.insert("suppliers", Map.of("name", marker, "code", marker));
       operator =
           db.insert(
               "operator_configs",

@@ -9,6 +9,7 @@ import {
   MapPin,
   RefreshCw,
 } from "lucide-vue-next";
+import { billingRuleLabel } from "../utils/billingRule";
 import { ApiError, money, request, type Row } from "../api/http";
 import { useSession } from "../stores/session";
 import { resources } from "../resources";
@@ -28,7 +29,7 @@ const rows = ref<Row[]>([]),
 const busy = ref(false),
   saving = ref(false),
   error = ref(""),
-  notice = ref(""),
+  notice = ref(route.query.added === "1" && key === "products" ? "已加入购物车，可以继续选购或前往结算。" : ""),
   formError = ref("");
 const regionError = ref(""), regionBusy = ref(false);
 async function loadRegions() {
@@ -50,20 +51,9 @@ const quote = ref<Row | null>(null),
   quoteError = ref("");
 const finance = computed(() => Number(session.user?.agent_level) === 1);
 const accessible = computed(() => session.actor === "client");
-const product = ref<Row | null>(null),
-  model = ref<Row>({}),
+const model = ref<Row>({}),
   editing = ref(false),
   editId = ref<number | null>(null);
-const sizes = computed<string[]>(
-  () => product.value?.materials?.[model.value.card_material] || [],
-);
-watch(
-  () => model.value.card_material,
-  () => {
-    if (product.value && !sizes.value.includes(model.value.card_size))
-      model.value.card_size = sizes.value[0];
-  },
-);
 let version = 0;
 onBeforeUnmount(() => {
   version++;
@@ -136,26 +126,6 @@ async function load() {
     if (current === version) busy.value = false;
   }
 }
-async function chooseProduct(row: Row) {
-  formError.value = "";
-  error.value = "";
-  try {
-    const result = await request(`/products/${row.id}`);
-    product.value = result.data;
-    model.value = {
-      agent_product_id: row.id,
-      quantity: 1,
-      period_count: 1,
-      card_material: "普通插拔卡",
-      card_size: "标准卡",
-      sharing_type: result.data.sharing_type || "non_shared",
-      agent_pool_id: null,
-      remark: "",
-    };
-  } catch (e) {
-    error.value = (e as Error).message;
-  }
-}
 const cities = computed<Row[]>(
   () =>
     regions.value.find((p) => p.code === model.value.province_code)?.children ||
@@ -189,25 +159,11 @@ async function save() {
   saving.value = true;
   formError.value = "";
   try {
-    const body = { ...model.value };
-    if (product.value) {
-      if (body.sharing_type !== "shared") body.agent_pool_id = null;
-      else if (body.agent_pool_id !== null && body.agent_pool_id !== "")
-        body.agent_pool_id = Number(body.agent_pool_id);
-    }
-    await request(
-      product.value
-        ? "/shopping-cart"
-        : `/${key}${editId.value ? `/${editId.value}` : ""}`,
-      {
-        method: product.value || !editId.value ? "POST" : "PUT",
-        body: JSON.stringify(body),
-      },
-    );
-    notice.value = product.value
-      ? "已加入购物车，可以继续选购或前往结算。"
-      : "已保存";
-    product.value = null;
+    await request(`/${key}${editId.value ? `/${editId.value}` : ""}`, {
+      method: editId.value ? "PUT" : "POST",
+      body: JSON.stringify(model.value),
+    });
+    notice.value = "已保存";
     editing.value = false;
     await load();
   } catch (e) {
@@ -403,27 +359,95 @@ onMounted(() => {
         >
       </div>
       <div v-else-if="key === 'products'" class="product-grid">
-        <article v-for="row in rows" :key="row.id" class="panel product-card">
-          <div class="product-card-top">
-            <span class="product-symbol"><Package :size="25" /></span
-            ><span class="badge positive">{{ row.carrier_type }}</span>
+        <article
+          v-for="row in rows"
+          :key="row.id"
+          class="panel product-card catalog-card"
+        >
+          <div class="catalog-card-heading">
+            <h2>{{ row.name }}</h2>
+            <strong v-if="row.unit_price != null" class="catalog-price"
+              >¥{{ money(row.unit_price) }}</strong
+            >
+            <span v-else>价格未配置</span>
           </div>
-          <h2>{{ row.name }}</h2>
-          <p>
-            {{ row.package_capacity }} {{ row.capacity_unit }} ·
-            {{ row.user_business_type }}
-          </p>
-          <div class="product-meta">
-            <span>{{
-              row.billing_mode === "after_pay" ? "后付费" : "预付费"
-            }}</span
-            ><span>{{
+          <div class="catalog-badges">
+            <span v-if="row.carrier_type" class="badge positive">{{
+              row.carrier_type
+            }}</span>
+            <span
+              class="badge"
+              :class="{ 'catalog-postpaid': row.billing_mode === 'after_pay' }"
+            >
+              {{ row.billing_mode === "after_pay" ? "后付费" : "预付费" }}
+            </span>
+            <span class="badge">{{
               row.sharing_type === "shared" ? "流量共享" : "独立套餐"
             }}</span>
           </div>
-          <button class="button primary" @click="chooseProduct(row)">
+          <dl class="catalog-facts">
+            <div>
+              <dt>业务</dt>
+              <dd>{{ row.user_business_type || "—" }}</dd>
+            </div>
+            <div>
+              <dt>周期</dt>
+              <dd>
+                {{
+                  row.service_cycle == null ? "—" : `${row.service_cycle} 个月`
+                }}
+              </dd>
+            </div>
+            <div>
+              <dt>容量</dt>
+              <dd>{{ row.package_capacity ?? "—" }} {{ row.capacity_unit }}</dd>
+            </div>
+            <div>
+              <dt>规则</dt>
+              <dd>{{ billingRuleLabel(row.billing_rule) }}</dd>
+            </div>
+            <div>
+              <dt>功能费</dt>
+              <dd>
+                {{
+                  row.function_fee == null
+                    ? "—"
+                    : `¥${money(row.function_fee)} / 周期`
+                }}
+              </dd>
+            </div>
+            <div>
+              <dt>超额资费</dt>
+              <dd>
+                {{
+                  row.overspeed_fee == null
+                    ? "未配置"
+                    : `¥${money(row.overspeed_fee)}${row.overspeed_unit ? ` / ${row.overspeed_unit}` : ""}`
+                }}
+              </dd>
+            </div>
+          </dl>
+          <table
+            v-if="row.price_tiers?.length"
+            class="catalog-tiers"
+            :aria-label="`${row.name}价格档位`"
+          >
+            <thead>
+              <tr>
+                <th scope="col">采购周期</th>
+                <th scope="col">套餐价格</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(tier, index) in row.price_tiers" :key="index">
+                <td>{{ tier.period_count }} 周期</td>
+                <td>¥{{ money(tier.price) }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <RouterLink class="button primary" :to="`/client/products/${row.id}`">
             <Plus :size="17" />选规格与采购数量
-          </button>
+          </RouterLink>
         </article>
       </div>
       <div v-else-if="key === 'addresses'" class="product-grid">
@@ -473,14 +497,17 @@ onMounted(() => {
                     ><small class="cell-subtext"
                       >{{ row.card_material }} · {{ row.card_size }}</small
                     >
+                    <small v-if="row.sharing_type === 'shared'" class="cell-subtext">
+                      流量共享 · {{ row.pool_name || "流量池不可用" }}
+                    </small>
+                    <small v-if="row.remark" class="cell-subtext">{{ row.remark }}</small>
                   </td>
                   <td>{{ row.quantity }}</td>
                   <td>
                     {{
-                      row.billing_mode === "after_pay"
-                        ? "后付费"
-                        : row.period_count
+                      row.billing_mode === "after_pay" ? "后付费" : "预付费"
                     }}
+                    <small class="cell-subtext">{{ row.period_count }} 周期</small>
                   </td>
                   <td class="amount">¥{{ money(row.unit_price) }}</td>
                   <td class="table-actions">
@@ -582,20 +609,11 @@ onMounted(() => {
       </div>
     </template>
     <Modal
-      :open="!!product || editing"
-      :title="
-        product
-          ? `采购 · ${product.name}`
-          : key === 'addresses'
-            ? `${editId ? '编辑' : '新增'}收货地址`
-            : '调整采购数量'
-      "
+      :open="editing"
+      :title="key === 'addresses' ? `${editId ? '编辑' : '新增'}收货地址` : '调整采购数量'"
       :busy="saving"
       wide
-      @close="
-        product = null;
-        editing = false;
-      "
+      @close="editing = false"
     >
       <template #actions="{ formId }">
         <div class="form-actions">
@@ -603,10 +621,7 @@ onMounted(() => {
             type="button"
             class="button"
             :disabled="saving"
-            @click="
-              product = null;
-              editing = false;
-            "
+            @click="editing = false"
             :form="`${formId}-1`"
           >
             取消</button
@@ -615,17 +630,12 @@ onMounted(() => {
             :disabled="saving"
             :form="`${formId}-1`"
           >
-            {{ saving ? "正在保存…" : product ? "加入购物车" : "保存" }}
+            {{ saving ? "正在保存…" : "保存" }}
           </button>
         </div>
       </template>
       <template #default="{ formId }">
         <form @submit.prevent="save" :id="`${formId}-1`">
-          <div v-if="product" class="alert">
-            套餐价格快照 ¥{{ money(product.unit_price) }}；功能费 ¥{{
-              money(product.function_fee)
-            }}。卡板费用在结算明细中列出。
-          </div>
           <div class="form-grid">
             <template v-if="key === 'addresses'"
               ><label class="field"
@@ -742,53 +752,8 @@ onMounted(() => {
                   max="999"
                   step="1"
                   required
-                  :disabled="saving || product?.billing_mode === 'after_pay'"
-                /><small v-if="product?.billing_mode === 'after_pay'"
-                  >后付费自然月套餐固定为1。</small
-                ></label
-              ><template v-if="product"
-                ><label class="field"
-                  ><span>卡片材质 *</span
-                  ><select v-model="model.card_material" :disabled="saving">
-                    <option
-                      v-for="(_, material) in product.materials"
-                      :key="material"
-                      :value="material"
-                    >
-                      {{ material }}
-                    </option>
-                  </select></label
-                ><label class="field"
-                  ><span>卡片尺寸 *</span
-                  ><select v-model="model.card_size" :disabled="saving">
-                    <option v-for="size in sizes" :key="size">{{ size }}</option>
-                  </select></label
-                ><label class="field"
-                  ><span>共享类型 *</span
-                  ><select
-                    v-model="model.sharing_type"
-                    :disabled="saving || product.sharing_type === 'shared'"
-                  >
-                    <option value="non_shared">独立卡片</option>
-                    <option value="shared">流量共享</option>
-                  </select></label
-                ><label v-if="model.sharing_type === 'shared'" class="field"
-                  ><span>客户流量池编号 *</span
-                  ><input
-                    v-model="model.agent_pool_id"
-                    type="number"
-                    min="1"
-                    step="1"
-                    required
-                    :disabled="saving" /></label
-                ><label class="field full-width"
-                  ><span>备注</span
-                  ><textarea
-                    v-model="model.remark"
-                    maxlength="200"
-                    rows="3"
-                    :disabled="saving"
-                  /></label></template
+                  :disabled="saving"
+                /></label
             ></template>
           </div>
           <div v-if="formError" class="alert error" role="alert">
@@ -886,3 +851,77 @@ onMounted(() => {
     </Modal>
   </section>
 </template>
+
+<style scoped>
+.catalog-card {
+  min-width: 0;
+  background: linear-gradient(150deg, #e5f4f2, #f6fbfa 72%);
+  border: 1px solid #bcded9;
+  box-shadow: 0 3px 10px rgb(28 93 86 / 8%);
+  gap: 14px;
+  padding: 20px;
+}
+.catalog-card-heading,
+.catalog-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+.catalog-card-heading {
+  justify-content: space-between;
+}
+.catalog-card-heading h2 {
+  min-width: 0;
+  flex: 1 1 150px;
+}
+.catalog-price {
+  color: var(--primary, #087e76);
+  font-size: 22px;
+}
+.catalog-badges .catalog-postpaid {
+  background: #fff3dc;
+  color: #83500b;
+}
+.catalog-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  margin: 0;
+  font-size: 13px;
+}
+.catalog-facts dt {
+  color: var(--text-secondary, #526772);
+}
+.catalog-facts dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+.catalog-tiers {
+  width: 100%;
+  background: #fff;
+  border: 1px solid #dce9ea;
+  border-spacing: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  font-size: 13px;
+}
+.catalog-tiers th,
+.catalog-tiers td {
+  padding: 7px 10px;
+  text-align: left;
+}
+.catalog-tiers th {
+  background: #eef7f7;
+}
+.catalog-tiers th:last-child,
+.catalog-tiers td:last-child {
+  text-align: right;
+}
+.catalog-tiers td {
+  border-top: 1px solid #e5eeee;
+}
+.catalog-card > .button {
+  margin-top: auto;
+}
+</style>

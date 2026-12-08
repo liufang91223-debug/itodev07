@@ -31,7 +31,7 @@ public class ClientActivationController {
   @GetMapping("/api/v1/admin/cards/activation-requests")
   Object list() {
     Actor.current().require("cards","view");
-    return Api.ok(db.rows("SELECT r.id,r.status,r.requested_at,r.handled_at,r.note,c.iccid,c.status card_status,a.name agent_name FROM client_activation_requests r JOIN cards c ON c.id=r.card_id JOIN agents a ON a.id=r.agent_id ORDER BY (r.status='pending') DESC,r.id DESC LIMIT 500",Map.of()));
+    return Api.ok(db.rows("SELECT r.id,r.status,r.requested_at,r.handled_at,r.note,c.iccid,c.status card_status,COALESCE(c.customer_open_card_date,sc.allocated_at) customer_open_card_date,c.expire_time,a.name agent_name FROM client_activation_requests r JOIN cards c ON c.id=r.card_id LEFT JOIN agent_sim_cards sc ON sc.iccid=c.iccid JOIN agents a ON a.id=r.agent_id ORDER BY (r.status='pending') DESC,r.id DESC LIMIT 500",Map.of()));
   }
 
   @PostMapping("/api/v1/admin/cards/activation-requests/{id:[0-9]+}/resolve")

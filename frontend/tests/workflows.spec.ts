@@ -566,11 +566,12 @@ test("套餐配置、未支付采购、补录付款和退回重购使用真实�
       fullPage: true,
       animations: "disabled",
     });
-    await client.getByRole("button", { name: "选规格与采购数量" }).click();
-    await cd.getByLabel("采购数量").fill("3");
-    await cd.getByLabel("采购周期数").fill("2");
-    await cd.getByRole("button", { name: "加入购物车" }).click();
-    await expect(cd).not.toBeVisible();
+    await client.getByRole("link", { name: "选规格与采购数量" }).click();
+    await client.getByLabel("采购数量").fill("3");
+    await client.getByLabel("采购周期数").fill("2");
+    await expect(client.locator(".fee-total dd")).toHaveText("¥7.30");
+    await client.getByRole("button", { name: "加入购物车" }).click();
+    await expect(client.getByRole("status")).toContainText("已加入购物车");
     await client.goto("/client/shopping-cart");
     await expect(client.locator(".checkout-total strong")).toHaveText("¥7.30");
     await client.getByRole("button", { name: "移除", exact: true }).click();
@@ -585,11 +586,12 @@ test("套餐配置、未支付采购、补录付款和退回重购使用真实�
     await expect(client.getByText("购物车还是空的")).toBeVisible();
     expect(deleteRequests).toBe(2);
     await client.goto("/client/products");
-    await client.getByRole("button", { name: "选规格与采购数量" }).click();
-    await cd.getByLabel("采购数量").fill("3");
-    await cd.getByLabel("采购周期数").fill("2");
-    await cd.getByRole("button", { name: "加入购物车" }).click();
-    await expect(cd).not.toBeVisible();
+    await client.getByRole("link", { name: "选规格与采购数量" }).click();
+    await client.getByLabel("采购数量").fill("3");
+    await client.getByLabel("采购周期数").fill("2");
+    await expect(client.locator(".fee-total dd")).toHaveText("¥7.30");
+    await client.getByRole("button", { name: "加入购物车" }).click();
+    await expect(client.getByRole("status")).toContainText("已加入购物车");
     await client.goto("/client/shopping-cart");
     await expect(client.locator(".checkout-total strong")).toHaveText("¥7.30");
     await client.screenshot({

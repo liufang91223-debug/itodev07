@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { request, download, money, date, type Row } from "../api/http";
+import CardPeriodEdit from "./CardPeriodEdit.vue";
 import { useSession } from "../stores/session";
 import Modal from "./Modal.vue";
 import StatusBadge from "./StatusBadge.vue";
@@ -49,6 +50,8 @@ const selected = ref<number[]>([]),
 const importFile = ref<File | null>(null),
   importPreview = ref<Row | null>(null),
   importResult = ref<Row | null>(null);
+const deliverySelection = ref<string[]>([]);
+const canEditDeliveryDates = computed(() => session.actor === "admin" && session.can("cards", "edit"));
 const cards = ref<Row[]>([]),
   cardsPage = ref(1),
   cardsTotal = ref(0);
@@ -460,6 +463,7 @@ async function viewCards(batch: Row) {
   await loadCards();
 }
 async function loadCards() {
+  deliverySelection.value = [];
   loading.value = true;
   error.value = "";
   try {
@@ -1430,19 +1434,28 @@ onMounted(load);
       </template>
       <template v-else-if="panel === 'cards'"
         ><p>共 {{ cardsTotal }} 张</p>
+        <CardPeriodEdit v-if="canEditDeliveryDates" :iccids="deliverySelection" :disabled="loading"
+          @changed="async (message) => { await loadCards(); notice = message; }" />
         <div class="list-table table-wrap">
           <ColumnTable list-key="OrderWorkbench-4">
             <thead>
               <tr>
+                <th v-if="canEditDeliveryDates">选择</th>
                 <th>ICCID</th>
                 <th class="field-state">交付状态</th>
+                <th class="field-state">客户开通时间</th>
+                <th class="field-state">客户周期结束时间</th>
                 <th class="field-state">交付时间</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="c in cards" :key="c.id">
+                <td v-if="canEditDeliveryDates"><input v-if="c.status === '成功'" v-model="deliverySelection" :value="c.iccid"
+                  type="checkbox" :aria-label="`选择 ${c.iccid}`" /></td>
                 <td>{{ c.iccid }}</td>
                 <td><StatusBadge :value="c.status" /></td>
+                <td>{{ date(c.customer_open_card_date) }}</td>
+                <td>{{ date(c.expire_time) }}</td>
                 <td>{{ date(c.created_at) }}</td>
               </tr>
             </tbody>

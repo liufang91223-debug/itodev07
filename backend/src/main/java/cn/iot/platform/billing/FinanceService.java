@@ -3,11 +3,14 @@ package cn.iot.platform.billing;
 import cn.iot.platform.common.*;
 import cn.iot.platform.identity.Actor;
 import cn.iot.platform.identity.ClientPolicy;
+import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import org.springframework.stereotype.Service;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -226,7 +229,7 @@ public class FinanceService {
     f.equal("agent_id","r.agent_id").equal("amount_type","r.amount_type").dates("from_date","to_date","r.created_at");
     if ("__empty__".equals(f.value("payment_status"))) from += " AND (r.payment_status IS NULL OR r.payment_status='')";
     else f.equal("payment_status","r.payment_status");
-    return db.paginate(from+f, "r.*,a.name agent_name", "r.id DESC", args, page, size);
+    return db.paginate(from+f, "r.*,a.name agent_name, (SELECT v.file_name FROM recharge_payment_vouchers v WHERE v.recharge_order_id=r.id) voucher_file_name", "r.id DESC", args, page, size);
   }
 
   @Transactional
@@ -241,6 +244,47 @@ public class FinanceService {
             "promised_time",
             "payment_status",
             "payment_note"));
+    return saveRegistration(actor, body, null, null);
+  }
+
+  @Transactional
+  public Map<String, Object> submitWithVoucher(
+      Actor actor, String amount, String type, String note, MultipartFile voucher) {
+    policy.requireFinance(actor);
+    String registrationNote = Values.text(Map.of("registration_note", note), "registration_note", 500, false);
+    var body = Map.<String, Object>of("amount", amount, "amount_type", type, "payment_status", "unpaid");
+    return saveRegistration(actor, body, registrationNote, readVoucher(voucher));
+  }
+
+  private Map<String, Object> readVoucher(MultipartFile voucher) {
+    if (voucher == null) return null;
+    if (voucher.isEmpty() || voucher.getSize() > 5 * 1024 * 1024)
+      throw Api.bad("付款凭证须为非空文件，且不超过 5 MB");
+    String name = Objects.toString(voucher.getOriginalFilename(), "").replace('\\', '/');
+    name = name.substring(name.lastIndexOf('/') + 1).replaceAll("[\\p{Cntrl}]", "").strip();
+    if (name.isEmpty() || name.length() > 255) throw Api.bad("付款凭证文件名不正确");
+    byte[] content;
+    try {
+      content = voucher.getBytes();
+    } catch (IOException e) {
+      throw Api.bad("无法读取付款凭证，请重新选择文件");
+    }
+    String header = new String(content, 0, Math.min(content.length, 12), StandardCharsets.ISO_8859_1);
+    String extension = name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+    String contentType = switch (extension) {
+      case "pdf" -> header.startsWith("%PDF-") ? "application/pdf" : null;
+      case "png" -> header.startsWith("\u0089PNG\r\n\u001a\n") ? "image/png" : null;
+      case "jpg", "jpeg" -> header.startsWith("ÿØÿ") ? "image/jpeg" : null;
+      case "gif" -> header.startsWith("GIF87a") || header.startsWith("GIF89a") ? "image/gif" : null;
+      case "webp" -> header.startsWith("RIFF") && header.startsWith("WEBP", 8) ? "image/webp" : null;
+      default -> null;
+    };
+    if (contentType == null) throw Api.bad("付款凭证仅支持 PDF、PNG、JPG、GIF 或 WebP 文件");
+    return Map.of("file_name", name, "content_type", contentType, "file_content", content);
+  }
+
+  private Map<String, Object> saveRegistration(
+      Actor actor, Map<String, Object> body, String registrationNote, Map<String, Object> voucher) {
     var amount = Values.money(body.get("amount"), "amount", false);
     var payment = PaymentConfirmation.parse(body);
     if (!"unpaid".equals(payment.status())) throw Api.denied();
@@ -264,10 +308,32 @@ public class FinanceService {
         throw Api.bad("承诺到账时间格式不正确");
       }
     }
+    data.put("registration_note", registrationNote);
     long id = db.insert("recharge_orders", data);
+    if (voucher != null) {
+      var file = new HashMap<>(voucher);
+      file.put("id", id);
+      db.update(
+          "INSERT INTO recharge_payment_vouchers (recharge_order_id,file_name,content_type,file_content)"
+              + " VALUES (:id,:file_name,:content_type,:file_content)",
+          file);
+    }
     payment.save(db, audit, actor, "recharge_orders", id, amount);
     audit.record(actor, "submit", "recharge_orders", id);
-    return db.one("SELECT * FROM recharge_orders WHERE id=:id", Map.of("id", id));
+    return db.one(
+        "SELECT r.*,v.file_name voucher_file_name FROM recharge_orders r"
+            + " LEFT JOIN recharge_payment_vouchers v ON v.recharge_order_id=r.id WHERE r.id=:id",
+        Map.of("id", id));
+  }
+
+  public Map<String, Object> rechargeVoucher(Actor actor, long id) {
+    if (actor.admin()) actor.require("recharge-orders", "view");
+    else policy.requireFinance(actor);
+    return db.one(
+        "SELECT v.file_name,v.content_type,v.file_content FROM recharge_payment_vouchers v"
+            + " JOIN recharge_orders r ON r.id=v.recharge_order_id WHERE r.id=:id"
+            + (actor.admin() ? "" : " AND r.agent_id=:agent"),
+        Map.of("id", id, "agent", actor.id()));
   }
 
   public List<Map<String, Object>> paymentHistory(Actor actor, String resource, long id) {

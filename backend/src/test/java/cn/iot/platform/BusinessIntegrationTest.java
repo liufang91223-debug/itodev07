@@ -316,6 +316,10 @@ class BusinessIntegrationTest {
     long type = db.insert("card_types", Map.of("name", "普通插拔卡"));
     catalogTypes.add(type);
     var body = new HashMap<>(baseProductBody());
+    body.put("is_has_voice_function", true);
+    body.put(
+        "excess_pricing",
+        Map.of("excess_rate_quantity", 1024, "excess_distributor_price", "0.30"));
     body.put(
         "favorable_prices",
         List.of(Map.of("cycles", 2, "distributor_price", "1.23", "floor_price", "0.80")));
@@ -355,6 +359,33 @@ class BusinessIntegrationTest {
     assertThat(data(product)).doesNotContainKeys("floor_price", "standard_price");
     assertThat(((List<Map<String, Object>>) data(product).get("card_prices")).getFirst())
         .doesNotContainKey("floor_price");
+    var catalogPage = get(c.token(), "/api/v1/client/products");
+    assertThat(catalogPage.getStatusCode()).isEqualTo(HttpStatus.OK);
+    var catalogRow = ((List<Map<String, Object>>) catalogPage.getBody().get("items")).getFirst();
+    decimal(catalogRow, "unit_price", "2.46");
+    decimal(catalogRow, "function_fee", "0.07");
+    decimal(catalogRow, "overspeed_fee", "0.30");
+    var tier = ((List<Map<String, Object>>) catalogRow.get("price_tiers")).getFirst();
+    decimal(tier, "price", "2.46");
+    assertThat(tier).containsEntry("period_count", 2).doesNotContainKey("floor_price");
+    decimal(data(product), "overspeed_fee", "0.30");
+    assertThat(data(product)).containsEntry("overspeed_unit", "1024MB");
+    var pool = Map.<String, Object>of(
+        "agent_id", c.id(), "base_product_id", bp, "pool_name", prefix,
+        "package_code", "purchase-test", "package_capacity", 100, "status", "正常");
+    long activePool = db.insert("agent_traffic_pools", pool);
+    var inactive = new HashMap<>(pool);
+    inactive.put("pool_name", prefix + "_inactive");
+    inactive.put("status", "停用");
+    long inactivePool = db.insert("agent_traffic_pools", inactive);
+    try {
+      var options = (List<Map<String, Object>>)
+          data(get(c.token(), "/api/v1/client/products/" + ap)).get("pools");
+      assertThat(options).extracting(row -> ((Number) row.get("id")).longValue()).containsExactly(activePool);
+    } finally {
+      db.update("DELETE FROM agent_traffic_pools WHERE id IN (:ids)",
+          Map.of("ids", List.of(activePool, inactivePool)));
+    }
     cart(c, ap, 3, 2);
     decimal(data(get(c.token(), "/api/v1/client/shopping-cart/quote")), "total_amount", "15.23");
     // Changing catalogue package prices does not silently change an existing cart snapshot.
@@ -729,8 +760,12 @@ class BusinessIntegrationTest {
             "收货人",
             "phone",
             "13800000000",
-            "region",
-            "上海",
+            "province_code",
+            "310000000000",
+            "city_code",
+            "310000000000-city",
+            "district_code",
+            "310101000000",
             "detail_address",
             "验收路1号",
             "is_default",
@@ -1452,6 +1487,47 @@ class BusinessIntegrationTest {
   }
 
   @Test
+  void paymentVoucherIsStoredWithRegistrationAndRestrictedToAuthorizedReaders() {
+    var customer = customer("0", "0");
+    var other = customer("0", "0");
+    byte[] pdf = "%PDF-1.4\n%%EOF\n".getBytes(StandardCharsets.UTF_8);
+    var upload = new org.springframework.util.LinkedMultiValueMap<String, Object>();
+    upload.add("amount", "5.00");
+    upload.add("amount_type", "bank_transfer");
+    upload.add("registration_note", "线下付款说明");
+    upload.add("voucher", new org.springframework.core.io.ByteArrayResource(pdf) {
+      @Override public String getFilename() { return "receipt.pdf"; }
+    });
+    var headers = new HttpHeaders();
+    headers.setBearerAuth(customer.token());
+    headers.setContentType(MediaType.MULTIPART_FORM_DATA);
+    long receipt = id(http.postForEntity(
+        "/api/v1/client/recharge-orders", new HttpEntity<>(upload, headers), Map.class));
+    var registration = db.one("SELECT * FROM recharge_orders WHERE id=:id", Map.of("id", receipt));
+    assertThat(registration).containsEntry("registration_note", "线下付款说明");
+    String tradeNo = (String) registration.get("trade_no");
+    var list = get(admin, "/api/v1/admin/recharge-orders?trade_no=" + tradeNo);
+    assertThat(list.getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat(list.getBody().get("items").toString()).contains("receipt.pdf", "线下付款说明");
+    for (var reader : Map.of("client", customer.token(), "admin", admin).entrySet()) {
+      var auth = new HttpHeaders();
+      auth.setBearerAuth(reader.getValue());
+      var file = http.exchange("/api/v1/" + reader.getKey() + "/recharge-orders/" + receipt + "/voucher",
+          HttpMethod.GET, new HttpEntity<>(auth), byte[].class);
+      assertThat(file.getStatusCode()).isEqualTo(HttpStatus.OK);
+      assertThat(file.getHeaders().getContentDisposition().getFilename()).isEqualTo("receipt.pdf");
+      assertThat(file.getBody()).containsExactly(pdf);
+    }
+    assertThat(get(other.token(), "/api/v1/client/recharge-orders/" + receipt + "/voucher").getStatusCode())
+        .isEqualTo(HttpStatus.NOT_FOUND);
+    var approved = put(admin, "/api/v1/admin/recharge-orders/" + receipt + "/approve",
+        Map.of("payment_status", "paid", "payment_note", "已核对"));
+    assertThat(data(approved)).containsEntry("registration_note", "线下付款说明")
+        .containsEntry("payment_note", "已核对");
+    decimal(wallet(customer), "balance", "0");
+  }
+
+  @Test
   void paymentDeclarationsRequireExplicitStateAndKeepTenantScopedHistory() {
     var c = customer("0", "0");
     var other = customer("0", "0");
@@ -1911,9 +1987,11 @@ class BusinessIntegrationTest {
                       party,
                       "contact_phone",
                       "13800001234")));
-      assertThat(
-              data(get(admin, "/api/v1/admin/suppliers/" + supplier)).get("contracting_party_name"))
-          .isEqualTo(prefix + "_party");
+      var savedSupplier = data(get(admin, "/api/v1/admin/suppliers/" + supplier));
+      assertThat(savedSupplier.get("contracting_party_name")).isEqualTo(prefix + "_party");
+      assertThat((String) savedSupplier.get("code")).matches("SU[0-9]{9}");
+      assertThat(put(admin, "/api/v1/admin/suppliers/" + supplier, Map.of("code", "")).getStatusCode())
+          .isEqualTo(HttpStatus.BAD_REQUEST);
       assertThat(
               call(admin, HttpMethod.DELETE, "/api/v1/admin/contracting-parties/" + party, null)
                   .getStatusCode())
@@ -2089,7 +2167,7 @@ class BusinessIntegrationTest {
   }
 
   @Test
-  void cardTransferRejectsAmbiguousForeignAndMixedInvalidBatches() {
+  void cardTransferRejectsAmbiguousForeignAndMixedInvalidBatches() throws Exception {
     Customer root = customer("0", "0"),
         child = customer("0", "0", 2, root.id()),
         foreign = customer("0", "0");
@@ -2097,9 +2175,39 @@ class BusinessIntegrationTest {
         second = transferableCard(root, "13800000002"),
         hidden = transferableCard(foreign, "13800000003");
     var body = transferBody(first, "transfer", child.id(), false);
+    String iccid = (String) ((List<?>) body.get("iccids")).getFirst();
+    byte[] workbook;
+    try (var book = new org.apache.poi.xssf.usermodel.XSSFWorkbook();
+        var out = new java.io.ByteArrayOutputStream()) {
+      var sheet = book.createSheet();
+      var header = sheet.createRow(0);
+      header.createCell(0).setCellValue("备注");
+      header.createCell(1).setCellValue("ICCID");
+      sheet.createRow(1).createCell(1).setCellValue(iccid);
+      sheet.createRow(2).createCell(0).setCellValue("忽略其他列");
+      sheet.createRow(3).createCell(1).setCellValue(iccid);
+      book.write(out);
+      workbook = out.toByteArray();
+    }
+    var headers = new HttpHeaders();
+    headers.setBearerAuth(root.token());
+    headers.setContentType(MediaType.MULTIPART_FORM_DATA);
+    var form = new org.springframework.util.LinkedMultiValueMap<String, Object>();
+    form.add("file", new org.springframework.core.io.ByteArrayResource(workbook) {
+      @Override public String getFilename() { return "cards.xlsx"; }
+    });
+    var parsed = http.postForEntity("/api/v1/client/card-transfers/import-iccids",
+        new HttpEntity<>(form, headers), Map.class);
+    assertThat(parsed.getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat(data(parsed).get("iccids")).isEqualTo(List.of(iccid));
+
     body.put("iccids", List.of("13800000002"));
     assertThat(post(root.token(), "/api/v1/client/card-transfers", body).getStatusCode())
         .isEqualTo(HttpStatus.CONFLICT);
+    body.put("iccid_only", true);
+    assertThat(post(root.token(), "/api/v1/client/card-transfers", body).getStatusCode())
+        .isEqualTo(HttpStatus.NOT_FOUND);
+    body.remove("iccid_only");
     body.put("iccids", List.of("13800000003"));
     var denied = post(root.token(), "/api/v1/client/card-transfers", body);
     body.put("iccids", List.of("missing_card"));

@@ -80,6 +80,10 @@ test("客户端划拨按名称选择直接下级，收回时不提交目标", as
           },
         },
       });
+    if (path.endsWith("/card-transfers/import-iccids")) {
+      expect(req.headers()["content-type"]).toContain("multipart/form-data");
+      return route.fulfill({ json: { code: 0, data: { iccids: ["89860000000000000001"] } } });
+    }
     if (path.endsWith("/card-transfers/form-options"))
       return route.fulfill({
         json: {
@@ -100,6 +104,9 @@ test("客户端划拨按名称选择直接下级，收回时不提交目标", as
     .click();
   const dialog = page.getByRole("dialog");
   const target = dialog.getByRole("combobox", { name: /^目标单位/ });
+  await expect(
+    dialog.getByRole("combobox", { name: /^操作类型/ }).locator("option"),
+  ).toHaveText(["请选择", "划拨至直接下级", "收回至本单位"]);
   await expect(target.locator("option")).toHaveCount(2);
   await target.selectOption({ label: "有效下级单位" });
   await dialog.getByLabel(/ICCID/).fill("89860000000000000001");
@@ -114,10 +121,17 @@ test("客户端划拨按名称选择直接下级，收回时不提交目标", as
     .getByRole("combobox", { name: /^操作类型/ })
     .selectOption("revert");
   await expect(target).toHaveCount(0);
-  await dialog.getByLabel(/ICCID/).fill("89860000000000000001");
+  await dialog.getByLabel("导入 Excel").setInputFiles({
+    name: "cards.xlsx",
+    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: Buffer.from("Excel upload fixture"),
+  });
+  await expect(dialog.getByRole("textbox", { name: /卡号列表/ })).toHaveValue("89860000000000000001");
   await dialog.getByRole("button", { name: "确认保存", exact: true }).click();
   await expect(dialog).not.toBeVisible();
-  expect(writes[1].transfer_type).toBe("revert");
+  expect(writes[1]).toMatchObject({
+    transfer_type: "revert", iccids: ["89860000000000000001"], iccid_only: true,
+  });
   expect(writes[1].target_agent_id).toBeUndefined();
 });
 

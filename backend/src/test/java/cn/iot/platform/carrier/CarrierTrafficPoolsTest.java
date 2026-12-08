@@ -23,7 +23,7 @@ class CarrierTrafficPoolsTest {
   @Test
   void rejectsUnprivilegedAndClientActorsBeforeReadingAnyData() {
     var db = mock(Db.class);
-    var service = new CarrierTrafficPools(db);
+    var service = new CarrierTrafficPools(db, new cn.iot.platform.common.Audit(db));
     for (var actor :
         List.of(
             actor(Map.of()),
@@ -69,7 +69,7 @@ class CarrierTrafficPoolsTest {
   @Test
   void poolViewersCanReadMinimalFilterOptionsAndInvalidFiltersAreRejected() {
     var db = mock(Db.class);
-    var service = new CarrierTrafficPools(db);
+    var service = new CarrierTrafficPools(db, new cn.iot.platform.common.Audit(db));
     when(db.rows(anyString(), anyMap())).thenReturn(List.of());
     var viewer = actor(Map.of("view", true));
     assertFalse(viewer.allowed("suppliers", "view"));
@@ -99,7 +99,7 @@ class CarrierTrafficPoolsTest {
   @Test
   void mapsLegacyAndCanonicalReadRoutesAndProtectsCsvCells() throws Exception {
     var db = mock(Db.class);
-    var service = new CarrierTrafficPools(db);
+    var service = new CarrierTrafficPools(db, new cn.iot.platform.common.Audit(db));
     when(db.paginate(anyString(), anyString(), anyString(), anyMap(), anyInt(), anyInt()))
         .thenAnswer(i -> Api.page(List.of(), 0, i.getArgument(4), i.getArgument(5)));
     when(db.one(anyString(), anyMap())).thenReturn(Map.of("id", 7L, "name", "=SUM(1,2)"));

@@ -26,7 +26,7 @@ public class CardController {
           + " carrier_network_status,sc.network_status online_status,c.customer_activate_time"
           + " activation_time,c.customer_open_card_date"
           + " manual_customer_open_date,COALESCE(sc.user_business_type,p.user_business_type)"
-          + " user_business_type,sc.device_name,COALESCE(sc.remarks,c.remark)"
+          + " user_business_type,p.billing_mode customer_billing_mode,sc.device_name,COALESCE(sc.remarks,c.remark)"
           + " remarks,COALESCE(c.customer_flow_used,c.flow_used,0)"
           + " customer_used_mb,(" + CardUsageSql.total("p")
           + " - COALESCE(c.customer_flow_used,c.flow_used,0)) cycle_remaining";
@@ -111,7 +111,7 @@ public class CardController {
               row.get("carrier_card_status")));
       row.put(
           "remaining_cycles",
-          AdminCardList.remaining(
+          CardCustomerDates.postpaid(row.get("customer_billing_mode")) ? "按月结算" : AdminCardList.remaining(
               row.get("expire_time"),
               java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))));
       if (row.get("manual_customer_open_date") == null) {
@@ -220,7 +220,7 @@ public class CardController {
         from + inventoryFilters,
         "i.id,i.card_id,i.batch_id,b.batch_no,i.carrier_account_id,a.carrier_type,a.account_type,a.api_adapter,a.api_enabled,a.status"
             + " account_status,p.name"
-            + " product_name,c.iccid,c.msisdn,c.imsi,c.open_date,c.activate_time,c.carrier_card_status,c.carrier_package_code,c.carrier_package_name,c.carrier_expire_time,c.flow_used,s.name"
+            + " product_name,c.customer_open_card_date,c.expire_time,c.iccid,c.msisdn,c.imsi,c.open_date,c.activate_time,c.carrier_card_status,c.carrier_package_code,c.carrier_package_name,c.carrier_expire_time,c.flow_used,s.name"
             + " supplier_name,a.name carrier_account_name,i.billing_mode,"
             // Match the legacy inventory view: synced card data wins over inbound defaults.
             + "COALESCE(NULLIF(TRIM(c.group_name),''),i.vpdn_group_id) vpdn_group_id,"

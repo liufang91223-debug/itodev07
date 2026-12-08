@@ -6,6 +6,7 @@ import java.time.LocalDate;
 import java.util.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 @Service
 public class CardTransfers {
@@ -18,10 +19,29 @@ public class CardTransfers {
     this.audit = audit;
   }
 
+  private static final int MAX_IDENTIFIERS = 5000;
+  private static final String IDENTIFIER_FORMAT = "[0-9A-Za-z_-]{1,50}";
+  private static final String IDENTIFIER_ERROR = "卡号必须为1至50位字母、数字、下划线或短横线";
+
   public Object options(Actor actor) {
-    actor.requireClient();
-    db.one("SELECT id FROM agents WHERE id=:id AND status=1 AND deleted_at IS NULL AND agent_level<3", Map.of("id",actor.id()));
+    requireTransferAccess(actor);
     return Api.ok(Map.of("targets", db.rows("SELECT id,name FROM agents WHERE parent_id=:id AND status=1 AND deleted_at IS NULL ORDER BY name,id", Map.of("id",actor.id()))));
+  }
+
+  private void requireTransferAccess(Actor actor) {
+    actor.requireClient();
+    db.one("SELECT id FROM agents WHERE id=:id AND status=1 AND deleted_at IS NULL AND agent_level<3", Map.of("id", actor.id()));
+  }
+
+  public List<String> readIccids(Actor actor, MultipartFile file) {
+    requireTransferAccess(actor);
+    var input = IccidWorkbook.parse(file, MAX_IDENTIFIERS, IDENTIFIER_FORMAT, IDENTIFIER_ERROR, true);
+    var identifiers = new LinkedHashSet<String>();
+    for (var row : input.rows()) {
+      if (!row.error().isEmpty()) throw Api.bad("第" + row.row() + "行：" + row.error());
+      identifiers.add(row.iccid());
+    }
+    return List.copyOf(identifiers);
   }
 
   public Map<String, Object> list(
@@ -105,11 +125,20 @@ public class CardTransfers {
       throw Api.bad("起始日期不能晚于结束日期");
     var independent = new cn.iot.platform.common.ListFilters(filters, args);
     for (String field : List.of("batch_no", "from_agent_name", "to_agent_name", "order_no", "inbound_batch_no")) independent.like(field, "r." + field);
+    String opening = "COALESCE(current_card.customer_open_card_date,legacy_card.customer_open_card_date)";
+    String ending = "COALESCE(current_card.expire_time,legacy_card.expire_time)";
+    if (!actor.admin()) {
+      String visible = "COALESCE(current_card.current_holder_agent_id,current_card.agent_id,legacy_card.current_holder_agent_id,legacy_card.agent_id)=:me"
+          + " OR COALESCE(current_card.agent_id,legacy_card.agent_id)=:me";
+      opening = "CASE WHEN " + visible + " THEN " + opening + " END";
+      ending = "CASE WHEN " + visible + " THEN " + ending + " END";
+    }
     return db.paginate(
         from + independent,
         "r.id,r.batch_no,r.iccid,COALESCE(current_card.msisdn,legacy_card.msisdn) msisdn,COALESCE(current_card.imsi,legacy_card.imsi) imsi,r.card_id,holder.name current_holder_name,r.from_agent_id,r.from_agent_name,r.to_agent_id,r.to_agent_name,r.operator_agent_id,r.operator_name,r.transfer_type,CASE"
             + " r.transfer_type WHEN 'transfer' THEN '划拨' WHEN 'revert' THEN '回退' WHEN 'delivery' THEN '订单交付' ELSE '转划拨' END"
-            + " transfer_type_display,r.deep_confirm,r.remark,r.created_at,r.order_no,r.inbound_batch_no,r.delivery_method,r.express_company,r.tracking_no",
+            + " transfer_type_display,r.deep_confirm,r.remark,r.created_at,r.order_no,r.inbound_batch_no,r.delivery_method,r.express_company,r.tracking_no,"
+            + opening + " customer_open_card_date," + ending + " expire_time",
         "r.created_at DESC,r.id DESC",
         args,
         page,
@@ -120,19 +149,22 @@ public class CardTransfers {
   public Map<String, Object> transfer(Actor actor, Map<String, Object> body) {
     actor.requireClient();
     Values.only(
-        body, Set.of("iccids", "transfer_type", "target_agent_id", "deep_confirm", "remark"));
+        body, Set.of("iccids", "iccid_only", "transfer_type", "target_agent_id", "deep_confirm", "remark"));
     String type = Values.text(body, "transfer_type", 20, true);
     if (!TYPES.contains(type)) throw Api.bad("划拨类型不正确");
-    if (!(body.get("iccids") instanceof List<?> raw) || raw.isEmpty() || raw.size() > 5000)
+    if (!(body.get("iccids") instanceof List<?> raw) || raw.isEmpty() || raw.size() > MAX_IDENTIFIERS)
       throw Api.bad("每次请提交1至5000个卡号");
     var identifiers = new LinkedHashSet<String>();
     for (Object item : raw) {
-      if (!(item instanceof String value) || !value.trim().matches("[0-9A-Za-z_-]{1,50}"))
-        throw Api.bad("卡号必须为1至50位字母、数字、下划线或短横线");
+      if (!(item instanceof String value) || !value.trim().matches(IDENTIFIER_FORMAT))
+        throw Api.bad(IDENTIFIER_ERROR);
       identifiers.add(value.trim());
     }
     if (body.containsKey("deep_confirm") && !(body.get("deep_confirm") instanceof Boolean))
       throw Api.bad("deep_confirm 必须为布尔值");
+    if (body.containsKey("iccid_only") && !(body.get("iccid_only") instanceof Boolean))
+      throw Api.bad("iccid_only 必须为布尔值");
+    boolean iccidOnly = Boolean.TRUE.equals(body.get("iccid_only"));
     boolean confirmed = Boolean.TRUE.equals(body.get("deep_confirm"));
     String remark = Values.text(body, "remark", 256, false);
 
@@ -166,15 +198,17 @@ public class CardTransfers {
             "SELECT c.id,c.iccid,c.msisdn,c.imsi,c.agent_id,c.current_holder_agent_id FROM"
                 + " agent_sim_cards c WHERE (c.agent_id=:me OR c.current_holder_agent_id IN"
                 + " (:units)) AND NOT EXISTS (SELECT 1 FROM cards d WHERE d.iccid=c.iccid AND"
-                + " d.deleted_at IS NOT NULL) AND (c.iccid IN (:identifiers) OR c.msisdn IN"
-                + " (:identifiers) OR c.imsi IN (:identifiers)) ORDER BY c.id FOR UPDATE",
+                + " d.deleted_at IS NOT NULL) AND (c.iccid IN (:identifiers)"
+                + (iccidOnly ? "" : " OR c.msisdn IN (:identifiers) OR c.imsi IN (:identifiers)")
+                + ") ORDER BY c.id FOR UPDATE",
             args);
     var resolved = new LinkedHashMap<String, Map<String, Object>>();
     // Exact ICCID wins over phone, which wins over IMSI. Ambiguous phones never pick an arbitrary
     // card.
+    var fields = iccidOnly ? List.of("iccid") : List.of("iccid", "msisdn", "imsi");
     for (String identifier : identifiers) {
       List<Map<String, Object>> matches = List.of();
-      for (String field : List.of("iccid", "msisdn", "imsi")) {
+      for (String field : fields) {
         matches = rows.stream().filter(r -> identifier.equals(r.get(field))).toList();
         if (!matches.isEmpty()) break;
       }

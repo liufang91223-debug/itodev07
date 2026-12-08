@@ -65,12 +65,14 @@ class CarrierPoolSyncDatabaseTest {
             json, new JdbcCmccTokens(db), base, base, Clock.system(CmccClient.ZONE), logs);
     var yixi = new YixiClient(json, logs);
     yixi.sharedQuota(new CarrierSharedQuota(db, manager));
+    var supplierClient = new LegacySupplierClient(json, db, logs, yixi);
+    supplierClient.endpointPolicy(new SupplierEndpointPolicy(base));
     var gateway =
         new CarrierGateway(
             db,
             cmcc,
             new CtClient(json, logs, base),
-            new LegacySupplierClient(json, db, logs, yixi),
+            supplierClient,
             new CmccQueryPersistence(db, audit),
             json,
             manager);
@@ -78,7 +80,7 @@ class CarrierPoolSyncDatabaseTest {
         category = marker.toUpperCase();
     long supplier = 0, account = 0, other = 0, direct = 0;
     try (var jobs = new CarrierJobs(db, gateway, json, manager, true)) {
-      supplier = db.insert("suppliers", Map.of("name", marker));
+      supplier = db.insert("suppliers", Map.of("name", marker, "code", marker));
       db.insert(
           "external_api_categories",
           Map.of(

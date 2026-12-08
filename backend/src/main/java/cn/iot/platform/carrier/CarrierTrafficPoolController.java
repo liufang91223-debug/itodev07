@@ -72,6 +72,30 @@ public class CarrierTrafficPoolController {
     return service.cards(Actor.current(), id, page, size, keyword);
   }
 
+  @GetMapping("/{id:[0-9]+}/available-cards")
+  Object availableCards(@PathVariable long id,
+      @RequestParam(defaultValue = "1") int page,
+      @RequestParam(defaultValue = "20") int size,
+      @RequestParam(required = false) String keyword) {
+    return service.availableCards(Actor.current(), id, page, size, keyword);
+  }
+
+  @PostMapping("/{id:[0-9]+}/membership-import")
+  Object membershipImport(@PathVariable long id, @RequestParam boolean bind,
+      @RequestParam("file") org.springframework.web.multipart.MultipartFile file) {
+    return service.previewMembership(Actor.current(), id, bind, file);
+  }
+
+  @PostMapping("/{id:[0-9]+}/bind-cards")
+  Object bindCards(@PathVariable long id, @RequestBody Map<String, Object> body) {
+    return service.changeMembership(Actor.current(), id, body, true);
+  }
+
+  @PostMapping("/{id:[0-9]+}/unbind-cards")
+  Object unbindCards(@PathVariable long id, @RequestBody Map<String, Object> body) {
+    return service.changeMembership(Actor.current(), id, body, false);
+  }
+
   @GetMapping("/export-data")
   Object exportData(@RequestParam(required = false) String keyword,
       @RequestParam(required = false) String status,

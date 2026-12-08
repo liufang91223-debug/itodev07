@@ -158,8 +158,12 @@ async function exportRows() {
   exporting.value = true;
   error.value = "";
   try {
-    const result = await request<Row[]>(`/${module}/export-data?${applied.value}`);
-    saveListCsv("运营商流量池.csv", result.data, columns, (row, column) => display(row, column.key));
+    const result = await request<Row[]>(
+      `/${module}/export-data?${applied.value}`,
+    );
+    saveListCsv("运营商流量池.csv", result.data, columns, (row, column) =>
+      display(row, column.key),
+    );
   } catch (e) {
     error.value = (e as Error).message;
   } finally {
@@ -297,8 +301,114 @@ const cardPages = computed(() =>
 const cardKeyword = ref(""),
   cardBusy = ref(false),
   cardError = ref("");
+const adding = ref(false),
+  selectedCards = ref<number[]>([]),
+  confirming = ref(false),
+  updatingCards = ref(false),
+  membershipError = ref(""),
+  membershipNotice = ref("");
+const canEditCards = computed(() => session.can(module, "edit"));
+const visibleCardIds = computed(() =>
+  cards.value.map((card) => Number(card.id)),
+);
+const allCardsSelected = computed(
+  () =>
+    visibleCardIds.value.length > 0 &&
+    visibleCardIds.value.every((id) => selectedCards.value.includes(id)),
+);
+const shownCardColumns = computed(() =>
+  adding.value
+    ? [
+        cardColumns[0]!,
+        cardColumns[1]!,
+        { key: "imsi", label: "IMSI" },
+        cardColumns[2]!,
+      ]
+    : cardColumns,
+);
+function selectPage(checked: boolean) {
+  const ids = new Set(visibleCardIds.value);
+  const selected = selectedCards.value.filter((id) => !ids.has(id));
+  selectedCards.value = checked
+    ? [...selected, ...ids].slice(0, 1000)
+    : selected;
+}
+function showCardList(available: boolean) {
+  adding.value = available;
+  selectedCards.value = [];
+  membershipError.value = "";
+  membershipNotice.value = "";
+  confirming.value = false;
+  cardKeyword.value = "";
+  cards.value = [];
+  searchCards();
+}
+async function importMembership(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file || selectedId.value == null || updatingCards.value) return;
+
+  updatingCards.value = true;
+  membershipError.value = "";
+  membershipNotice.value = "";
+  try {
+    const body = new FormData();
+    body.append("file", file);
+    const result = await request<{ card_ids: number[] }>(
+      `/${module}/${selectedId.value}/membership-import?bind=${adding.value}`,
+      { method: "POST", body },
+    );
+    const merged = [
+      ...new Set([...selectedCards.value, ...result.data.card_ids]),
+    ];
+    if (merged.length > 1000)
+      throw new Error("文件与已选卡片合计超过1000张，请分批操作");
+    selectedCards.value = merged;
+    membershipNotice.value = `已匹配 ${result.data.card_ids.length} 张卡片，请确认${adding.value ? "入池" : "出池"}。`;
+    confirming.value = true;
+  } catch (e) {
+    membershipError.value = (e as Error).message;
+  } finally {
+    updatingCards.value = false;
+  }
+}
+async function saveMembership() {
+  if (
+    selectedId.value == null ||
+    !selectedCards.value.length ||
+    updatingCards.value
+  )
+    return;
+  const id = selectedId.value;
+  const bind = adding.value;
+  updatingCards.value = true;
+  membershipError.value = "";
+  try {
+    const result = await request(
+      `/${module}/${id}/${bind ? "bind-cards" : "unbind-cards"}`,
+      {
+        method: "POST",
+        body: JSON.stringify({ card_ids: selectedCards.value }),
+      },
+    );
+    await openDetail({ id });
+    membershipNotice.value = `已${bind ? "入池" : "出池"} ${result.data.affected} 张卡片。`;
+    await load();
+  } catch (e) {
+    membershipError.value = (e as Error).message;
+  } finally {
+    confirming.value = false;
+    updatingCards.value = false;
+  }
+}
 async function openDetail(row: Row) {
   const version = ++detailVersion;
+  adding.value = false;
+  selectedCards.value = [];
+  confirming.value = false;
+  membershipError.value = "";
+  membershipNotice.value = "";
   cardVersion++;
   detail.value = null;
   cards.value = [];
@@ -322,6 +432,7 @@ async function openDetail(row: Row) {
   await cardRequest;
 }
 function closeDetail() {
+  if (updatingCards.value) return;
   detailVersion++;
   cardVersion++;
   detailOpen.value = false;
@@ -338,7 +449,9 @@ async function loadCards() {
   });
   if (cardKeyword.value.trim()) q.set("keyword", cardKeyword.value.trim());
   try {
-    const result = await request(`/${module}/${selectedId.value}/cards?${q}`);
+    const result = await request(
+      `/${module}/${selectedId.value}/${adding.value ? "available-cards" : "cards"}?${q}`,
+    );
     if (version !== cardVersion) return;
     cards.value = result.items;
     cardTotal.value = result.total;
@@ -473,10 +586,16 @@ onMounted(() => {
           class="list-table table-wrap pool-table"
           :class="{ 'is-loading': busy }"
         >
-          <ColumnTable list-key="CarrierTrafficPools-1" tools-target="#carrier-pool-column-tools" aria-label="运营商流量池列表">
+          <ColumnTable
+            list-key="CarrierTrafficPools-1"
+            tools-target="#carrier-pool-column-tools"
+            aria-label="运营商流量池列表"
+          >
             <thead>
               <tr>
-                <th v-for="c in columns" :key="c.key" :class="columnGroup(c)">{{ c.label }}</th>
+                <th v-for="c in columns" :key="c.key" :class="columnGroup(c)">
+                  {{ c.label }}
+                </th>
                 <th class="table-actions-heading">操作</th>
               </tr>
             </thead>
@@ -682,7 +801,12 @@ onMounted(() => {
         </form>
       </template>
     </Modal>
-    <Modal :open="detailOpen" title="运营商流量池详情" wide @close="closeDetail">
+    <Modal
+      :open="detailOpen"
+      title="运营商流量池详情"
+      wide
+      @close="closeDetail"
+    >
       <p v-if="detailLoading" role="status">正在读取详情…</p>
       <div v-if="detailError" class="alert error" role="alert">
         {{ detailError
@@ -706,12 +830,87 @@ onMounted(() => {
         上游成员卡数与本地关联卡数分别统计。直连账户的本月累计用量来自运营商；其他账户显示本地月用量采集汇总，采集不完整时标识“≥”。资费名称依次采用手工维护、运营商返回、关联产品。部分查询失败会保留对应历史读数，请查看读数说明与最近尝试时间。电信接口未提供容量、剩余量及成员数，容量可人工维护。
       </p>
       <section aria-label="池内卡片">
-        <h3>池内卡片</h3>
+        <h3>{{ adding ? "可入池卡片" : "池内卡片" }}</h3>
+        <div v-if="canEditCards && detail" class="search-bar pool-card-search">
+          <button
+            v-if="!adding"
+            class="button"
+            type="button"
+            :disabled="updatingCards || confirming"
+            @click="showCardList(true)"
+          >
+            批量入池
+          </button>
+          <button
+            v-else
+            class="button"
+            type="button"
+            :disabled="updatingCards || confirming"
+            @click="showCardList(false)"
+          >
+            返回池内卡片
+          </button>
+          <button
+            class="button primary"
+            type="button"
+            :disabled="
+              !selectedCards.length || cardBusy || updatingCards || confirming
+            "
+            @click="confirming = true"
+          >
+            {{ adding ? "提交入池" : "批量出池" }}
+          </button>
+          <label class="button">
+            {{ adding ? "导入入池 Excel" : "导入出池 Excel" }}
+            <input
+              class="pool-excel-input"
+              type="file"
+              accept=".xlsx,.xls"
+              :aria-label="adding ? '导入入池 Excel' : '导入出池 Excel'"
+              :disabled="updatingCards || confirming"
+              @change="importMembership"
+            />
+          </label>
+          <span>已选 {{ selectedCards.length }} / 1000 张</span>
+        </div>
+        <p v-if="canEditCards" class="pool-note">
+          入池和出池更新本系统的运营商流量池归属。可入池列表仅显示同账户下尚未入池的可用卡片。导入支持
+          .xlsx 和 .xls，首行列名为 ICCID，卡号须使用文本格式。
+        </p>
+        <div v-if="confirming" class="search-bar pool-card-search">
+          <span
+            >确认将 {{ selectedCards.length }} 张卡片{{
+              adding ? "加入当前池" : "移出当前池"
+            }}？</span
+          >
+          <button
+            class="button primary"
+            type="button"
+            :disabled="updatingCards"
+            @click="saveMembership"
+          >
+            确认{{ adding ? "入池" : "出池" }}
+          </button>
+          <button
+            class="button"
+            type="button"
+            :disabled="updatingCards"
+            @click="confirming = false"
+          >
+            取消
+          </button>
+        </div>
+        <p v-if="membershipError" class="alert error" role="alert">
+          {{ membershipError }}
+        </p>
+        <p v-if="membershipNotice" role="status">{{ membershipNotice }}</p>
         <form class="search-bar pool-card-search" @submit.prevent="searchCards">
           <input
             v-model="cardKeyword"
-            aria-label="搜索池内卡片"
-            placeholder="ICCID / 手机号码"
+            :aria-label="adding ? '搜索可入池卡片' : '搜索池内卡片'"
+            :placeholder="
+              adding ? 'ICCID / 手机号码 / IMSI' : 'ICCID / 手机号码'
+            "
             maxlength="200"
             :disabled="cardBusy"
           />
@@ -731,24 +930,70 @@ onMounted(() => {
         </div>
         <p v-if="cardBusy && !cards.length" role="status">正在读取池内卡片…</p>
         <p v-else-if="!cards.length">
-          {{ cardError ? "卡片加载失败，请重试。" : "暂无匹配的池内卡片。" }}
+          {{
+            cardError
+              ? "卡片加载失败，请重试。"
+              : adding
+                ? "暂无可入池卡片。"
+                : "暂无匹配的池内卡片。"
+          }}
         </p>
         <div
           v-else
           class="list-table table-wrap"
           :class="{ 'is-loading': cardBusy }"
         >
-          <ColumnTable list-key="CarrierTrafficPools-2" aria-label="池内卡片列表">
+          <ColumnTable
+            :list-key="
+              adding ? 'CarrierTrafficPools-available' : 'CarrierTrafficPools-2'
+            "
+            :aria-label="adding ? '可入池卡片列表' : '池内卡片列表'"
+          >
             <thead>
               <tr>
-                <th v-for="c in cardColumns" :key="c.key" :class="columnGroup(c)">
+                <th v-if="canEditCards" class="field-basic">
+                  <input
+                    type="checkbox"
+                    aria-label="选择本页卡片"
+                    :checked="allCardsSelected"
+                    :disabled="
+                      cardBusy ||
+                      updatingCards ||
+                      confirming ||
+                      (!allCardsSelected && selectedCards.length >= 1000)
+                    "
+                    @change="
+                      selectPage(($event.target as HTMLInputElement).checked)
+                    "
+                  />
+                </th>
+                <th
+                  v-for="c in shownCardColumns"
+                  :key="c.key"
+                  :class="columnGroup(c)"
+                >
                   {{ c.label }}
                 </th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="card in cards" :key="card.id">
-                <td v-for="c in cardColumns" :key="c.key">
+                <td v-if="canEditCards">
+                  <input
+                    v-model="selectedCards"
+                    type="checkbox"
+                    :aria-label="`选择卡片 ${card.iccid}`"
+                    :value="Number(card.id)"
+                    :disabled="
+                      cardBusy ||
+                      updatingCards ||
+                      confirming ||
+                      (selectedCards.length >= 1000 &&
+                        !selectedCards.includes(Number(card.id)))
+                    "
+                  />
+                </td>
+                <td v-for="c in shownCardColumns" :key="c.key">
                   <StatusBadge
                     v-if="isStatusField(c.key)"
                     :value="card[c.key]"
@@ -796,6 +1041,11 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.pool-excel-input {
+  max-width: 14rem;
+  margin-inline-start: 0.5rem;
+}
+
 .sync-reading-time small {
   display: block;
   color: #a15c00;

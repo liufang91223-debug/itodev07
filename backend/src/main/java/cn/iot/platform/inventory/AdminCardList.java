@@ -87,9 +87,9 @@ public class AdminCardList {
           col("g3_status", "客户SIM卡状态", "g3", "text", "与运营商SIM卡状态使用同一取值"),
           col(
               "g3_open",
-              "客户开卡时间",
+              "客户开通时间",
               "g3",
-              "date",
+              "datetime",
               "cards.customer_open_card_date → 分配订单配置 customer_open_card_date / silence_deadline →"
                   + " agent_sim_cards.allocated_at"),
           col("g3_activate", "客户卡激活时间", "g3", "datetime", "cards.customer_activate_time"),
@@ -120,7 +120,7 @@ public class AdminCardList {
               "g3",
               "traffic",
               "cards.customer_flow_used → cards.flow_used（MB，保留真实零值）"),
-          col("g3_expire", "套餐到期时间", "g3", "datetime", "cards.expire_time"),
+          col("g3_expire", "客户周期结束时间", "g3", "datetime", "cards.expire_time"),
           col("g3_remaining", "剩余周期", "g3", "text", "expire_time 自然月差；月初零点归属上月"),
           col("card_separate", "机卡分离状态", "g3", "text", "原项目未采集，保留空值"),
           col("power_status", "开关机状态", "g3", "text", "原项目未采集，保留空值"));
@@ -142,6 +142,12 @@ public class AdminCardList {
           Map.entry("suspend_keep", "停机保号"));
   private static final String SIM_STATUS_SOURCE =
       "COALESCE(NULLIF(TRIM(c.carrier_card_status),''),NULLIF(TRIM(c.status),''))";
+  private static final String MISSING_CARRIER_STATUS =
+      "NULLIF(TRIM(c.carrier_card_status),'') IS NULL"
+          + " AND NULLIF(TRIM(c.msisdn),'') IS NOT NULL"
+          + " AND COALESCE(c.status,'') NOT IN ('cancelled','已销户','已销卡')"
+          + " AND EXISTS (SELECT 1 FROM sim_card_inventories stock"
+          + " WHERE stock.card_id=c.id AND stock.carrier_account_id IS NOT NULL)";
   static final String SIM_STATUS =
       "CASE LOWER(" + SIM_STATUS_SOURCE + ") "
           + String.join(
@@ -171,11 +177,13 @@ public class AdminCardList {
           + " g2_activate,c.carrier_frozen_status,c.carrier_frozen_at,c.carrier_frozen_reason,c.carrier_frozen_checked_at,i.test_months"
           + " test_period,i.silence_period,c.apn_info g2_apn,c.group_name g2_group,gu.unit_name"
           + " group_unit_name,c.pcc_code,s.name supplier,c.communication_status"
-          + " g2_comm_status,c.disconnect_manual_state,c.disconnect_fail_count,c.disconnect_fail_code,c.disconnect_fail_msg,c.reconnect_manual_state,c.reconnect_fail_count,c.reconnect_fail_code,c.reconnect_fail_msg,c.flow_used"
+          + " g2_comm_status,c.disconnect_manual_state,c.disconnect_fail_count,c.disconnect_fail_code,c.disconnect_fail_msg,c.reconnect_manual_state,c.reconnect_fail_count,c.reconnect_fail_code,c.reconnect_fail_msg,"
+          + "c.disconnect_fail_last_at,c.disconnect_manual_at,c.disconnect_manual_by,"
+          + "c.reconnect_fail_last_at,c.reconnect_manual_at,c.reconnect_manual_by,c.flow_used"
           + " g2_flow,a.name customer_name,h.name"
           + " current_holder_name,COALESCE(bp.name,c.package_name) g3_package,"
           + SIM_STATUS
-          + " g3_status,c.customer_open_card_date g3_open,sc.allocated_at,c.customer_activate_time"
+          + " g3_status,c.customer_open_card_date g3_open,bp.billing_mode customer_billing_mode,sc.allocated_at,c.customer_activate_time"
           + " g3_activate,sc.network_status"
           + " g3_online,COALESCE(NULLIF(c.sharing_type,''),bp.sharing_type)"
           + " g3_sharing,pool.pool_name g3_pool,bp.package_capacity"
@@ -251,6 +259,19 @@ public class AdminCardList {
       reminder.put("target_route", "/admin/cards?pre_cancelled_matured=1");
       reminders.add(reminder);
     }
+    long missing = db.count(
+        "SELECT COUNT(*) FROM cards c WHERE c.deleted_at IS NULL AND " + MISSING_CARRIER_STATUS,
+        Map.of());
+    result.put("carrier_status_missing", missing);
+    if (missing > 0) {
+      reminders.add(Map.of(
+          "key", "carrier_status_missing",
+          "level", "warning",
+          "title", missing + " 张卡缺少运营商状态",
+          "desc", "这些卡已有号码和运营商账户，尚未保存运营商返回的卡状态。",
+          "count", missing,
+          "target_route", "/admin/cards?carrier_status_missing=1"));
+    }
     result.put("reminders", reminders);
     return result;
   }
@@ -310,6 +331,11 @@ public class AdminCardList {
     if (!matured.isEmpty()) {
       if (!matured.equals("1")) throw Api.bad("预销户满期筛选不正确");
       sql.append(" AND c.status IN ('pre_cancelled','预销户') AND COALESCE(c.status_changed_at,c.expire_time) <= DATE_SUB(NOW(), INTERVAL 3 MONTH)");
+    }
+    String missing = value(f, "carrier_status_missing");
+    if (!missing.isEmpty()) {
+      if (!missing.equals("1")) throw Api.bad("运营商状态缺失筛选不正确");
+      sql.append(" AND ").append(MISSING_CARRIER_STATUS);
     }
     String frozen = value(f, "frozen_status");
     if (!frozen.isEmpty()) {
@@ -411,7 +437,8 @@ public class AdminCardList {
               ? null
               : cap.toString() + Objects.toString(r.get("customer_capacity_unit"), "MB"));
       r.put(
-          "g3_remaining", remaining(r.get("g3_expire"), LocalDate.now(ZoneId.of("Asia/Shanghai"))));
+          "g3_remaining", CardCustomerDates.postpaid(r.get("customer_billing_mode"))
+              ? "按月结算" : remaining(r.get("g3_expire"), LocalDate.now(ZoneId.of("Asia/Shanghai"))));
       r.put("card_separate", null);
       r.put("power_status", null);
     }

@@ -363,6 +363,13 @@ public class CardListActions implements AutoCloseable {
         });
   }
 
+  public void completeCancellationRequest(Actor actor,long card) {
+    actor.require("cards","edit");
+    actor.require("cards","operate");
+    local(actor,card,"cancel");
+    audit.record(actor,"card_command_cancel","cards",card);
+  }
+
   private void local(Actor actor, long card, String action) {
     var row =
         db.one(

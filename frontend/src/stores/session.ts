@@ -5,6 +5,7 @@ export const permissionKey = (resource: string) =>
   ({
     dashboard: "/",
     cards: "/sim_cards",
+    "card-followup": "/sim_cards",
     "recharge-orders": "/account_recharge",
     orders: "/agent_purchase_orders",
     "wallet-logs": "/wallets",
@@ -21,17 +22,21 @@ export const useSession = defineStore("session", () => {
     () => actor.value === "admin" && user.value?.role_code === "SUPER_ADMIN",
   );
   function can(resource: string, action = "view") {
-    if (actor.value === "client")
+    if (actor.value === "client") {
+      const level = Number(user.value?.agent_level);
+      if (level === 2 || level === 3) {
+        return ["cards", "agent-pools", "expiry-management"].includes(resource) ||
+          (level === 2 && ["sub-units", "card-transfers"].includes(resource));
+      }
       return (
         ![
           "wallets",
           "wallet-logs",
           "monthly-bills",
           "recharge-orders",
-          "credit-logs",
-          "credit-records",
-        ].includes(resource) || Number(user.value?.agent_level) === 1
+        ].includes(resource) || level === 1
       );
+    }
     return (
       isSuper.value ||
       permissions.value[permissionKey(resource)]?.[action] === true

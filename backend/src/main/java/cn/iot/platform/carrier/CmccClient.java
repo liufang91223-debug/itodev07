@@ -45,7 +45,7 @@ public class CmccClient extends BaseCarrierClient {
       .collect(java.util.stream.Collectors.toMap(CarrierContracts.Endpoint::path, e->e, (a,b)->a, LinkedHashMap::new)).values().stream().toList();
   public CarrierResponse raw(Account a, CarrierEndpointCatalog.Spec spec, Map<String,Object> input, CarrierContracts.Context context) {
     var validated=CarrierEndpointCatalog.validate(spec,input,a.method());
-    var params=new LinkedHashMap<String,String>(); validated.forEach((k,v)->params.put(k,v.toString()));
+    var params=new LinkedHashMap<String,String>(); validated.forEach((k,v)->params.put(switch(k){case "change_date"->"changeDate";case "card_status"->"cardStatus";default->k;},v.toString()));
     var strategy=auth(a); strategy.ensure(a,context); String[] sent=new String[1];
     var response=request(a,spec.path(),params,true,sent,context,0,data->data);
     if(strategy==tokenAuth && response.error()==CarrierResponse.Error.AUTH_EXPIRED) {
@@ -119,14 +119,19 @@ public class CmccClient extends BaseCarrierClient {
     return business(a, "/query/sim-status", Map.of("iccid", iccid), context, CmccClient::parseStatus);
   }
   private static Map<String, Object> parseStatus(Map<String, Object> data) {
-    var result = first(data);
+    if (data.get("result") instanceof List<?> rows && rows.isEmpty())
+      throw new CarrierFailure("运营商未返回卡状态", "no_status", CarrierResponse.Error.EMPTY_RESULT);
+    return statusFields(first(data), "lastChangeDate");
+  }
+  static Map<String, Object> statusFields(Map<String, Object> result, String timeKey) {
     String raw = Objects.toString(result.get("cardStatus"), "");
     String label = STATUSES.get(raw);
+    if (raw.isBlank()) throw new CarrierFailure("运营商未返回卡状态", "no_status", CarrierResponse.Error.EMPTY_RESULT);
     if (label == null) throw upstream("运营商未返回可识别的卡状态", "invalid_result");
     var answer = new LinkedHashMap<String, Object>();
     answer.put("carrier_card_status", label);
     answer.put("carrier_status_code", raw);
-    answer.put("carrier_status_changed_at", parseTime(result.get("lastChangeDate")));
+    answer.put("carrier_status_changed_at", parseTime(result.get(timeKey)));
     return answer;
   }
 

@@ -36,7 +36,7 @@ const clientGroups: Record<string, string> = {
   cards: "卡号管理", "agent-pools": "卡号管理", "expiry-management": "卡号管理",
   "sub-units": "单位管理", "card-transfers": "单位管理",
   wallets: "财务管理", "recharge-orders": "财务管理", "monthly-bills": "财务管理",
-  "wallet-logs": "财务管理", "credit-logs": "财务管理", "credit-records": "财务管理",
+  "wallet-logs": "财务管理",
   addresses: "账户设置",
 };
 function groupFor(key: string) {
@@ -174,7 +174,7 @@ function logout() {
               class="nav-item"
               active-class="selected"
               @click="mobileOpen = false"
-              ><component :is="item.icon" :size="18" />{{ key === "base-carrier-products" ? "通用套餐" : item.title
+              ><component :is="item.icon" :size="18" />{{ item.title
               }}<ChevronRight class="nav-chevron" :size="14"
             /></RouterLink>
           </div>
@@ -228,6 +228,11 @@ function logout() {
               <p v-else-if="remindersBusy">加载中…</p>
               <p v-else-if="!reminders.length">暂无待处理提醒</p>
               <RouterLink
+                to="/admin/card-followup?tab=notifications"
+                class="reminder-item"
+                @click="remindersOpen = false"
+              >查看卡状态站内信</RouterLink>
+              <RouterLink
                 v-for="item in reminders"
                 :key="item.key"
                 :to="item.target_route"
@@ -247,6 +252,7 @@ function logout() {
             }).format(new Date())
           }}</span
           ><RouterLink
+            v-if="session.actor === 'admin' || session.can('settings')"
             :to="`/${session.actor}/settings`"
             class="icon-button"
             aria-label="账户设置"

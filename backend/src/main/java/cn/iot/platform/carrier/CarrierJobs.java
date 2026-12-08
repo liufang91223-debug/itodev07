@@ -23,6 +23,7 @@ public class CarrierJobs implements AutoCloseable {
   public CarrierJobs(Db db,CarrierGateway gateway,ObjectMapper json,PlatformTransactionManager manager,@Value("${carrier.worker-enabled:true}")boolean enabled){this.db=db;this.gateway=gateway;this.json=json;this.enabled=enabled;tx=new TransactionTemplate(manager);}
   public long create(Actor actor,long account,Map<String,Object> body){
     actor.require("carrier-accounts","edit");Values.only(body,Set.of("query","parameters","iccids","all_cards","sync","request_key"));
+    if("status_incremental".equals(body.get("query")))throw Api.bad("增量状态查询由定时规则执行");
     if("pool_sync".equals(body.get("query")))throw Api.bad("请从运营商流量池页面提交同步任务");
     boolean sync=Boolean.TRUE.equals(body.get("sync"));if(sync){actor.require("cards","edit");actor.require("sim-card-inventories","edit");}
     return enqueue(actor.id(),account,body,Objects.toString(body.get("query"),"").startsWith("endpoint:")?3:2);
@@ -31,7 +32,7 @@ public class CarrierJobs implements AutoCloseable {
     var accountRow=gateway.account(account);String mode=Values.text(body,"query",80,true);gateway.operations(mode);
     if(mode.equals("token")&&!CarrierGateway.tokenSupported(accountRow))throw Api.bad("只有移动直连 AppID/Password 账户支持此 Token 维护任务");
     if(mode.equals("pool_sync"))gateway.requirePoolSync(account);
-    if(!mode.startsWith("endpoint:")&&!Set.of("token","fill_info","pool_sync").contains(mode)&&!gateway.modes(account).contains(mode))throw Api.bad("该账户协议不支持此查询");
+    if(!mode.startsWith("endpoint:")&&!Set.of("token","fill_info","pool_sync","status_incremental").contains(mode)&&!gateway.modes(account).contains(mode))throw Api.bad("该账户协议不支持此查询");
     if(body.containsKey("sync")&&!(body.get("sync") instanceof Boolean))throw Api.bad("sync 必须为布尔值");
     if(body.containsKey("all_cards")&&!(body.get("all_cards") instanceof Boolean))throw Api.bad("all_cards 必须为布尔值");
     var params=new LinkedHashMap<>(parameters(body.get("parameters")));
@@ -45,6 +46,9 @@ public class CarrierJobs implements AutoCloseable {
       if(Boolean.TRUE.equals(body.get("all_cards")))throw Api.bad("单接口调试请明确提供接口号码参数");
     }
     String key=Values.text(body,"request_key",100,true);if(!key.matches("[a-zA-Z0-9:_-]{8,100}"))throw Api.bad("任务幂等标识格式错误");
+    boolean accountGroup=mode.equals("group")&&!CarrierGateway.third(accountRow)&&CarrierGateway.carrier(accountRow).equals("电信");
+    if(accountGroup&&(!Boolean.TRUE.equals(body.get("all_cards"))||!Boolean.TRUE.equals(body.get("sync"))))throw Api.bad("电信群组同步须选择账户全部卡并同步本地");
+    boolean incremental=mode.equals("status_incremental");
     List<String> cards=new ArrayList<>();
     if(!mode.startsWith("endpoint:")&&!Set.of("token","pool_sync").contains(mode)&&!Boolean.TRUE.equals(body.get("all_cards"))){
       if(!(body.get("iccids") instanceof List<?> ids)||ids.isEmpty()||ids.size()>10000)throw Api.bad("每次请选择1至10000张卡，或使用账户全部卡任务");
@@ -67,7 +71,8 @@ public class CarrierJobs implements AutoCloseable {
       }
       long job=db.insert("carrier_query_jobs",Map.of("account_id",account,"request_key",key,"mode",mode,"parameters_json",write(params),"sync_local",Boolean.TRUE.equals(body.get("sync"))?1:0,"priority",priority,"requested_by",actor));
       var p=Map.<String,Object>of("job",job,"account",account,"cards",selected.isEmpty()?List.of(""):selected);
-      if(mode.startsWith("endpoint:")||Set.of("token","pool_sync").contains(mode))db.insert("carrier_query_items",Map.of("job_id",job,"iccid",""));
+      if(incremental)db.insert("carrier_query_items",Map.of("job_id",job,"iccid",""));
+      if(accountGroup||mode.startsWith("endpoint:")||Set.of("token","pool_sync").contains(mode))db.insert("carrier_query_items",Map.of("job_id",job,"iccid",""));
       else{
         String filter=Boolean.TRUE.equals(body.get("all_cards"))?"":" AND c.iccid IN (:cards)";
         if(priority==0)filter+=pollingScope(accountRow,mode);
@@ -87,6 +92,7 @@ public class CarrierJobs implements AutoCloseable {
   // Only the CMCC group endpoint requires an assigned MSISDN; identity filling must still see cards without it.
   private static String pollingScope(Map<String,Object> account,String mode){
     return " AND COALESCE(c.status,'') NOT IN ('cancelled','已销户','已销卡')"
+      +(mode.equals("status_incremental")?" AND NULLIF(TRIM(c.msisdn),'') IS NOT NULL AND NULLIF(TRIM(c.carrier_card_status),'') IS NULL":"")
       +(mode.equals("group")&&!CarrierGateway.third(account)&&CarrierGateway.carrier(account).equals("移动")?" AND NULLIF(TRIM(c.msisdn),'') IS NOT NULL":"");
   }
   private static String activationGapScope(){
@@ -120,7 +126,7 @@ public class CarrierJobs implements AutoCloseable {
         boolean started=Boolean.TRUE.equals(tx.execute(s->{guard(account,owner);var current=db.one("SELECT cancel_requested FROM carrier_query_jobs WHERE id=:job FOR UPDATE",p);if(Values.id(current,"cancel_requested")==1)return false;db.update("UPDATE carrier_account_leases SET expires_at=DATE_ADD(NOW(6),INTERVAL 600 SECOND) WHERE account_id=:account AND owner=:owner",p);if(db.update("UPDATE carrier_query_items SET state='running',attempts=attempts+1,updated_at=NOW(6) WHERE id=:item AND state IN ('queued','retry')",p)!=1)return false;db.update("UPDATE carrier_query_jobs SET state='running',updated_at=NOW(6) WHERE id=:job",p);return true;}));
         if(!started)continue;
         // A card may have been cancelled, deleted, or moved after the schedule snapshot was queued.
-        if(Values.id(job,"priority")==0&&!Set.of("token","pool_sync").contains(CarrierGateway.text(job,"mode"))){
+        if(Values.id(job,"priority")==0&&!CarrierGateway.text(item,"iccid").isEmpty()){
           var scope=new HashMap<String,Object>(p);scope.put("iccid",item.get("iccid"));
           if(db.count("SELECT COUNT(*) FROM cards c WHERE c.iccid=:iccid AND c.deleted_at IS NULL AND EXISTS(SELECT 1 FROM sim_card_inventories i WHERE i.card_id=c.id AND i.carrier_account_id=:account)"+pollingScope(gateway.account(account),CarrierGateway.text(job,"mode"))
               +("fill_info".equals(job.get("mode"))&&Boolean.TRUE.equals(readMap(job.get("parameters_json")).get("activation_gap"))?activationGapScope():""),scope)==0){
@@ -129,21 +135,42 @@ public class CarrierJobs implements AutoCloseable {
           }
         }
         var previous=readMap(item.get("reading_json"));var oldErrors=readMap(item.get("errors_json"));var done=readSet(item.get("completed_json"));
+        boolean incrementalStatus="status_incremental".equals(job.get("mode"));
+        String iccid=CarrierGateway.text(item,"iccid");
+        boolean incrementalLookup=incrementalStatus&&iccid.isEmpty();
         var actor=new Actor(Values.id(job,"requested_by"),"admin","worker","Carrier worker","SUPER_ADMIN",Map.of());
         CarrierGateway.Reading result;
-        try{result=gateway.queryOne(actor,account,CarrierGateway.text(item,"iccid"),CarrierGateway.text(job,"mode"),readMap(job.get("parameters_json")),Values.id(job,"sync_local")==1,new CarrierContracts.Context(Values.id(job,"priority")==0?CarrierContracts.Priority.POLLING:Values.id(job,"priority")==3?CarrierContracts.Priority.DIAGNOSIS:CarrierContracts.Priority.MANUAL,false),done,()->guard(account,owner));}
+        try{result=gateway.queryOne(actor,account,iccid,incrementalStatus&&!incrementalLookup?"status":CarrierGateway.text(job,"mode"),readMap(job.get("parameters_json")),Values.id(job,"sync_local")==1,new CarrierContracts.Context(Values.id(job,"priority")==0?CarrierContracts.Priority.POLLING:Values.id(job,"priority")==3?CarrierContracts.Priority.DIAGNOSIS:CarrierContracts.Priority.MANUAL,false),done,()->guard(account,owner));}
         catch(Api.Failure e){result=new CarrierGateway.Reading(Map.of(),Map.of("request",e instanceof BaseCarrierClient.CarrierFailure f?f.error.name():e.getMessage()),done,e instanceof BaseCarrierClient.CarrierFailure, false);}
         if("pool_sync".equals(job.get("mode")) && result.synced())oldErrors.clear();
         previous.putAll(result.reading());
         for(String success:result.completed())if(!done.contains(success))oldErrors.remove(success);
         if(!result.errors().containsKey("request"))oldErrors.remove("request");
         oldErrors.putAll(result.errors());boolean synced=Values.id(item,"synced")==1||result.synced();
-        int attempt=(int)Values.id(item,"attempts")+1;boolean retry=result.retryable()&&attempt<3;
+        int attempt=(int)Values.id(item,"attempts")+1;boolean retry=result.retryable()&&attempt<3&&!incrementalLookup;
         String state=retry?"retry":oldErrors.isEmpty()?"succeeded":previous.isEmpty()&&!synced?"failed":"partial";
         p.putAll(Map.of("reading",write(previous),"errors",write(oldErrors),"done",write(result.completed()),"synced",synced?1:0,"state",state,"delay",Math.min(900,60*(1<<(attempt-1)))));
-        tx.executeWithoutResult(s->{guard(account,owner);db.update("UPDATE carrier_query_items SET state=:state,reading_json=:reading,errors_json=:errors,completed_json=:done,synced=:synced,next_run_at=DATE_ADD(NOW(6),INTERVAL :delay SECOND),updated_at=NOW(6) WHERE id=:item",p);finish(id);});
+        tx.executeWithoutResult(s->{guard(account,owner);
+          if(!retry&&incrementalStatus&&!incrementalLookup){
+            String error=Objects.toString(oldErrors.get("status"),"");
+            if(error.equals("EMPTY_RESULT（14008）")||error.equals("EMPTY_RESULT（14000）")||error.equals("EMPTY_RESULT（no_status）"))
+              recordMissing(account,iccid);
+          }
+          db.update("UPDATE carrier_query_items SET state=:state,reading_json=:reading,errors_json=:errors,completed_json=:done,synced=:synced,next_run_at=DATE_ADD(NOW(6),INTERVAL :delay SECOND),updated_at=NOW(6) WHERE id=:item",p);finish(id);});
       }while(System.nanoTime()<stop);
     }finally{db.update("UPDATE carrier_account_leases SET expires_at=NOW(6) WHERE account_id=:account AND owner=:owner",lease);}
+  }
+  private void recordMissing(long account,String iccid){
+    var args=Map.of("iccid",iccid,"account",account);
+    boolean incremented=db.update("""
+        UPDATE cards c SET carrier_status_missing_hits=carrier_status_missing_hits+1
+        WHERE c.iccid=:iccid AND c.deleted_at IS NULL AND NULLIF(TRIM(c.carrier_card_status),'') IS NULL
+          AND NULLIF(TRIM(c.msisdn),'') IS NOT NULL AND COALESCE(c.status,'') NOT IN ('cancelled','已销户','已销卡')
+          AND EXISTS(SELECT 1 FROM sim_card_inventories i WHERE i.card_id=c.id AND i.carrier_account_id=:account)
+        """,args)>0;
+    if(incremented&&db.count("SELECT COUNT(*) FROM cards WHERE iccid=:iccid AND carrier_status_missing_hits=5 AND deleted_at IS NULL",args)>0)
+      db.insert("notifications",Map.of("target_type","admin","target_id",0,"notify_type","carrier_status_missing",
+          "content","运营商账户 "+account+" 的卡 "+iccid+" 连续 5 轮查不到运营商状态，请核对后决定是否转预销户或销户。"));
   }
   void guard(long account,String owner){if(db.rows("SELECT account_id FROM carrier_account_leases WHERE account_id=:account AND owner=:owner AND expires_at>NOW(6) FOR UPDATE",Map.of("account",account,"owner",owner)).size()!=1)throw Api.conflict("后台任务租约已失效，等待恢复");db.update("UPDATE carrier_account_leases SET expires_at=DATE_ADD(NOW(6),INTERVAL 600 SECOND) WHERE account_id=:account AND owner=:owner",Map.of("account",account,"owner",owner));}
   private void finish(long job){

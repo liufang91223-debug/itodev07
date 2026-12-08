@@ -105,7 +105,7 @@ test("运营商原件筛选、资费ID保留、按当前条件导出Excel", asyn
   expect(writes[1]).toMatchObject({ status: "1" });
   await page.getByRole("button", { name: "编辑", exact: true }).click();
   const editor = page.getByRole("dialog", {
-    name: "编辑通用套餐（运营商）",
+    name: "编辑运营商套餐",
     exact: true,
   });
   await editor.getByRole("combobox", { name: /^计费规则/ }).selectOption("");

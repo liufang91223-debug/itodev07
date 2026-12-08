@@ -11,12 +11,14 @@ import Settings from "./pages/Settings.vue";
 import NotFound from "./pages/NotFound.vue";
 import WalletPage from "./pages/Wallet.vue";
 import Purchasing from "./pages/Purchasing.vue";
+import ProductPurchase from "./pages/ProductPurchase.vue";
 import PollingRules from "./pages/PollingRules.vue";
 import CarrierAccounts from "./pages/CarrierAccounts.vue";
 import CarrierProducts from "./pages/CarrierProducts.vue";
 import CarrierTrafficPools from "./pages/CarrierTrafficPools.vue";
 import Inventory from "./pages/Inventory.vue";
 import Orders from "./pages/Orders.vue";
+import CardFollowup from "./pages/CardFollowup.vue";
 import Cards from "./pages/Cards.vue";
 import ClientPools from "./pages/ClientPools.vue";
 import ClientExpiry from "./pages/ClientExpiry.vue";
@@ -59,6 +61,12 @@ export const router = createRouter({
         },
         { path: ":resource(cards)", component: Cards },
         {
+          path: ":resource(card-followup)",
+          component: CardFollowup,
+          beforeEnter: (to) =>
+            to.params.area === "admin" && useSession().can("cards") ? true : "/404",
+        },
+        {
           path: ":resource(agent-pools)",
           component: ClientPools,
           beforeEnter: (to) => (to.params.area === "client" ? true : "/admin"),
@@ -80,6 +88,11 @@ export const router = createRouter({
         },
         { path: ":resource(orders)", component: Orders },
         { path: ":resource(wallets)", component: WalletPage },
+        {
+          path: ":resource(products)/:productId(\\d+)",
+          component: ProductPurchase,
+          beforeEnter: (to) => (to.params.area === "client" ? true : "/admin"),
+        },
         {
           path: ":resource(products|shopping-cart|addresses)",
           component: Purchasing,
@@ -114,6 +127,11 @@ router.beforeEach(async (to) => {
     return `/${to.params.area}/login`;
   }
   if (to.params.area !== session.actor) return `/${to.params.area}/login`;
+  if (session.actor === "client") {
+    const level = Number(session.user?.agent_level);
+    const resource = String(to.params.resource || (to.path.endsWith("/settings") ? "settings" : "dashboard"));
+    if ((level === 2 || level === 3) && !session.can(resource)) return "/client/cards";
+  }
   if (to.path === "/admin" && !session.can("dashboard")) {
     const first = Object.entries(resources).find(
       ([key, item]) =>

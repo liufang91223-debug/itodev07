@@ -21,6 +21,7 @@ test("客户流量池支持搜索、查看卡片及分页", async ({ page }) => 
   const calls = await fixture(page);
   await page.goto("/client/agent-pools");
   await expect(page.getByRole("link", { name: "流量池" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "套餐名称", exact: true })).toBeVisible();
   await expect(page.locator("tbody").first()).toContainText("测试池");
   await expect(page.locator("tbody").first()).toContainText("—");
   await expect(page.locator("tbody").first()).toContainText("0");
@@ -47,8 +48,48 @@ test("到期管理展示完整统计并按档位筛选明细", async ({ page }) 
   await expect.poll(() => calls.filter(x => x.pathname.endsWith("/expiry-management")).at(-1)?.searchParams.get("remaining_months")).toBe("2");
   await expect(page.getByText("89860000000000000001")).toBeVisible();
   await expect(page.getByText("共 2 张，第 1 页")).toBeVisible();
+  const detailHeaders = page.locator("table").last().getByRole("columnheader");
+  await expect(detailHeaders).toHaveText(["ICCID", "手机号码", "IMSI", "套餐名称", "开通时间", "到期时间", "到期档位"]);
   const downloading = page.waitForEvent("download");
   await page.getByRole("button", { name: "导出明细" }).click();
   await downloading;
   expect(calls.find(x => x.pathname.endsWith("/expiry-management/export"))?.searchParams.get("remaining_months")).toBe("2");
+});
+
+test("客户可从流量池列表建池并分配卡片", async ({ page }) => {
+  await fixture(page);
+  const iccid = "89860000000000000000";
+  let created = false;
+  let assigned = false;
+  await page.route("**/api/v1/client/agent-pools**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/products"))
+      return route.fulfill({ json: { code: 0, total: 1, items: [{ id: 7, name: "测试套餐", package_capacity: 1, capacity_unit: "GB" }] } });
+    if (path.endsWith("/available-cards"))
+      return route.fulfill({ json: { code: 0, total: 1, items: [{ id: 9, iccid }] } });
+    if (path.endsWith("/cards") && route.request().method() === "POST") {
+      expect(route.request().postDataJSON()).toEqual({ card_ids: [9] });
+      assigned = true;
+      return route.fulfill({ json: { code: 0, data: { added: 1, total: 1 } } });
+    }
+    const items = created ? [{ id: 42, pool_name: "客户新池", product_name: "测试套餐", status: "正常", total_cards: assigned ? 1 : 0 }] : [];
+    return route.fulfill({ json: { code: 0, total: items.length, items } });
+  });
+  await page.route("**/api/v1/client/products/7/pools", async (route) => {
+    expect(route.request().postDataJSON()).toEqual({ name: "客户新池" });
+    created = true;
+    return route.fulfill({ json: { code: 0, data: { id: 42, name: "客户新池" } } });
+  });
+  await page.goto("/client/agent-pools");
+  await page.getByRole("button", { name: "新建流量池" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("流量池名称").fill("客户新池");
+  await dialog.getByRole("radio", { name: "选择套餐 测试套餐" }).check();
+  await dialog.getByRole("button", { name: "创建流量池" }).click();
+  await expect(page.getByRole("status")).toContainText("已创建流量池");
+  await page.getByRole("button", { name: "分配卡片" }).click();
+  await dialog.getByRole("checkbox", { name: `选择卡片 ${iccid}` }).check();
+  await dialog.getByRole("button", { name: "确认加入流量池" }).click();
+  await expect(page.getByRole("status")).toContainText("加入流量池 1 张卡");
+  await expect(page.getByRole("row").filter({ hasText: "客户新池" })).toContainText("1");
 });

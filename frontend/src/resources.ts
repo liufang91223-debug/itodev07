@@ -5,7 +5,6 @@ import {
   Package,
   ClipboardList,
   Wallet,
-  CreditCard,
   ArrowDownLeft,
   ReceiptText,
   ListChecks,
@@ -75,7 +74,7 @@ const col = (
 export const resources: Record<string, Resource> = {
   "base-carrier-products": {
     export: true,
-    title: "通用套餐（运营商）",
+    title: "运营商套餐",
     subtitle: "维护运营商套餐原件和资费，供账户绑定与库存入库使用。",
     group: "基础资料",
     icon: Package,
@@ -198,6 +197,8 @@ export const resources: Record<string, Resource> = {
       col("iccid", "ICCID"),
       col("msisdn", "手机号码"),
       col("imsi", "IMSI"),
+      col("customer_open_card_date", "客户开通时间", "date"),
+      col("expire_time", "客户周期结束时间", "date"),
       col("transfer_type_display", "操作类型"),
       col("from_agent_name", "原持有单位"),
       col("to_agent_name", "目标单位"),
@@ -229,7 +230,6 @@ export const resources: Record<string, Resource> = {
         options: [
           ["transfer", "划拨至直接下级"],
           ["revert", "收回至本单位"],
-          ["transfer_again", "转划拨至其他直接下级"],
         ],
       },
       {
@@ -398,12 +398,12 @@ export const resources: Record<string, Resource> = {
       col("customer_pool_name", "流量池"),
       col("customer_package_capacity", "套餐流量", "traffic"),
       col("current_topup", "加油包", "traffic"),
-      col("customer_open_card_date", "开卡时间", "date"),
       col("status", "SIM卡状态", "status"),
       col("online_status", "联网状态", "status"),
       col("activation_time", "激活时间", "date"),
       col("user_business_type", "业务模式"),
-      col("expire_time", "套餐到期时间", "date"),
+      col("customer_open_card_date", "开通时间", "date"),
+      col("expire_time", "到期时间", "date"),
       col("remaining_cycles", "剩余周期"),
       col("customer_used_mb", "本月已用流量", "traffic"),
       col("cycle_remaining", "当月剩余流量", "traffic"),
@@ -430,7 +430,7 @@ export const resources: Record<string, Resource> = {
     search: "搜索流量池名称",
     columns: [
       col("pool_name", "流量池名称"),
-      col("product_name", "客户套餐"),
+      col("product_name", "套餐名称"),
       col("package_capacity", "每卡套餐容量"),
       col("capacity_unit", "容量单位"),
       col("status", "状态"),
@@ -482,7 +482,9 @@ export const resources: Record<string, Resource> = {
       col("carrier_package_name", "供应商实际套餐"),
       col("carrier_expire_time", "供应商到期时间", "date"),
       col("flow_used", "运营商用量（MB）"),
-      col("open_date", "开卡日期", "date"),
+      col("open_date", "运营商开卡时间", "date"),
+      col("customer_open_card_date", "客户开通时间", "date"),
+      col("expire_time", "客户周期结束时间", "date"),
       col("status", "库存状态", "status"),
       col("current_holder_name", "当前持有单位"),
     ],
@@ -818,6 +820,8 @@ export const resources: Record<string, Resource> = {
       col("amount", "登记金额", "money"),
       col("payment_status", "支付状态", "status"),
       col("payment_request_note", "客户付款信息"),
+      col("voucher_file_name", "付款凭证"),
+      col("registration_note", "付款备注"),
       col("payment_requested_at", "付款提交时间", "date"),
       col("payment_note", "支付备注"),
       col("payment_confirmed_by", "确认人"),
@@ -872,40 +876,12 @@ export const resources: Record<string, Resource> = {
       col("created_at", "记录时间", "date"),
     ],
   },
-  "credit-logs": {
-    title: "信用流水",
-    subtitle: "查看还款及信用相关的资金记录。",
-    group: "财务中心",
-    icon: CreditCard,
-    client: true,
-    clientOnly: true,
-    columns: [
-      col("business_no", "流水编号"),
-      col("log_type", "业务类型"),
-      col("amount", "变动金额", "money"),
-      col("balance_after", "变动后余额", "money"),
-      col("credit_used_before", "变动前已用信用", "money"),
-      col("credit_used_after", "变动后已用信用", "money"),
-      col("remark", "说明"),
-      col("created_at", "记录时间", "date"),
-    ],
-  },
-  "credit-records": {
-    title: "授信记录",
-    subtitle: "查询历史授信额度与分配说明。",
-    group: "财务中心",
-    icon: ShieldCheck,
-    client: true,
-    clientOnly: true,
-    columns: [
-      col("id", "记录编号"),
-      col("credit_limit", "信用额度", "money"),
-      col("push_amount", "分配金额", "money"),
-      col("available_balance", "当时可用余额", "money"),
-      col("allocator", "分配人"),
-      col("remarks", "说明"),
-      col("created_at", "记录时间", "date"),
-    ],
+  "card-followup": {
+    title: "销卡管理",
+    subtitle: "核对预销户申请和卡状态通知。",
+    group: "工作事项",
+    icon: ListChecks,
+    columns: [],
   },
   "async-tasks": {
     title: "任务记录",
@@ -995,7 +971,6 @@ export const resources: Record<string, Resource> = {
     ],
     fields: [
       { key: "name", label: "供应商名称", required: true, max: 200 },
-      { key: "code", label: "供应商编码", max: 50 },
       {
         key: "contracting_party_id",
         label: "签约主体",
@@ -1273,6 +1248,7 @@ export const labels: Record<string, string> = {
   recharge: "充值",
   bill_payment: "账单支付",
   credit_repay: "信用还款",
+  order_lock: "订单锁定",
   order_deduct: "订单扣款",
   order_refund: "订单退款",
   admin: "管理员",
@@ -1295,6 +1271,27 @@ export function resourceFor(key: string, actor: string): Resource {
   const resource = resources[key]!;
   if (actor !== "client") return resource;
   const result = resource?.clientTitle ? { ...resource, title: resource.clientTitle } : resource;
+  if (key === "recharge-orders") {
+    const names: Record<string, string> = {
+      agent_name: "付款单位",
+      payment_request_note: "付款信息",
+    };
+    return {
+      ...result,
+      clientColumns: result.columns
+        .filter((column) => column.key !== "payment_confirmed_by")
+        .map((column) => ({ ...column, label: names[column.key] ?? column.label })),
+    };
+  }
+  if (key === "monthly-bills" || key === "wallet-logs") {
+    return {
+      ...result,
+      clientColumns: result.columns.filter(
+        (column) => column.key !== "agent_id" &&
+          (key !== "monthly-bills" || column.key !== "agent_name"),
+      ),
+    };
+  }
   if (key !== "orders") return result;
   const names: Record<string, string> = {
     sales_person_name: "商务人员",

@@ -164,7 +164,7 @@ onMounted(load);
             <dd><HolderBadge :value="card.current_holder_name" /></dd>
           </div>
           <div>
-            <dt>客户开卡时间</dt>
+            <dt>客户开通时间</dt>
             <dd>{{ date(card.customer_open_card_date) }}</dd>
           </div>
           <div>
@@ -172,7 +172,7 @@ onMounted(load);
             <dd>{{ date(card.activation_time) }}</dd>
           </div>
           <div>
-            <dt>套餐到期时间</dt>
+            <dt>客户周期结束时间</dt>
             <dd>{{ date(card.expire_time) }}</dd>
           </div>
           <div>

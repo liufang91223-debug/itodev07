@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 const titles =
-  "ICCID,手机号码,IMSI,运营商,靓号,运营商产品,运营商SIM卡状态,运营商状态变更时间,运营商开卡时间,运营商激活时间,管理停机,测试期,沉默期,APN 信息,归属群组,管理单位,PCCcode,供应商,网络状态,关停处置,复通处置,已用数据,客户名称,当前持有单位,业务套餐,客户SIM卡状态,客户开卡时间,客户卡激活时间,客户测试期,客户沉默期,客户联网状态,共享类型,客户流量池,套餐流量,本月已用流量,套餐到期时间,剩余周期,机卡分离状态,开关机状态".split(
+  "ICCID,手机号码,IMSI,运营商,靓号,运营商产品,运营商SIM卡状态,运营商状态变更时间,运营商开卡时间,运营商激活时间,管理停机,测试期,沉默期,APN 信息,归属群组,管理单位,PCCcode,供应商,网络状态,关停处置,复通处置,已用数据,客户名称,当前持有单位,业务套餐,客户SIM卡状态,客户开通时间,客户卡激活时间,客户测试期,客户沉默期,客户联网状态,共享类型,客户流量池,套餐流量,本月已用流量,客户周期结束时间,剩余周期,机卡分离状态,开关机状态".split(
     ",",
   );
 const keys =
@@ -40,6 +40,11 @@ async function fixture(page: Page, rowCount = 1) {
             title: "1 张卡复通待人工处理",
             desc: "请核对实际处理结果",
             target_route: "/admin/cards?reconnect_state=pending",
+          },
+          {
+            key: "carrier_status_missing",
+            title: "1 张卡缺少运营商状态",
+            target_route: "/admin/cards?carrier_status_missing=1",
           },
           {
             key: "pre_cancelled_matured",
@@ -369,4 +374,42 @@ test("人工处置提醒在同页切换时应用实际筛选", async ({ page }) 
     .toBe("1");
   await page.getByRole("button", { name: "更多查询 ▼" }).click();
   await expect(page.getByRole("dialog", { name: "更多查询" }).getByLabel("预销户满期")).toHaveValue("1");
+  await page.getByRole("dialog", { name: "更多查询" }).getByRole("button", { name: "关闭弹窗" }).click();
+  await page.getByRole("button", { name: "人工处置提醒" }).click();
+  await page.getByText("1 张卡缺少运营商状态").click();
+  await expect.poll(() => calls.filter((c) => c.path === "/cards").at(-1)?.url.searchParams.get("carrier_status_missing")).toBe("1");
+  await expect.poll(() => calls.filter((c) => c.path === "/cards").at(-1)?.url.searchParams.has("pre_cancelled_matured")).toBe(false);
+
+});
+
+test("销卡申请经确认后办结，站内信可标为已读", async ({ page }) => {
+  await fixture(page);
+  let approved = false;
+  let read = false;
+  await page.route("**/api/v1/admin/cards/followup/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith("/requests/17/approve") && request.method() === "POST")
+      approved = true;
+    if (path.endsWith("/notifications/19/read") && request.method() === "POST")
+      read = true;
+    const items = path.endsWith("/requests") && !approved
+      ? [{ id: 17, iccid, precancel_started_at: "2026-09-01T10:00:00" }]
+      : path.endsWith("/notifications")
+        ? [{ id: 19, content: "连续 5 轮查不到运营商状态", notify_type: "carrier_status_missing", read_by_me: read }]
+        : [];
+    await route.fulfill({ json: { code: 0, data: { items, total: items.length } } });
+  });
+  await page.goto("/admin/card-followup");
+  await page.getByRole("button", { name: "办结销户" }).click();
+  expect(approved).toBe(false);
+  await page.getByRole("group", { name: "确认处理销卡申请" })
+    .getByRole("button", { name: "确认", exact: true }).click();
+  await expect(page.getByText("暂无销卡申请")).toBeVisible();
+  expect(approved).toBe(true);
+  await page.getByRole("button", { name: "卡状态站内信" }).click();
+  await expect(page.getByText("连续 5 轮查不到运营商状态")).toBeVisible();
+  await page.getByRole("button", { name: "标为已读" }).click();
+  await expect(page.getByText("已读", { exact: true })).toBeVisible();
+  expect(read).toBe(true);
 });

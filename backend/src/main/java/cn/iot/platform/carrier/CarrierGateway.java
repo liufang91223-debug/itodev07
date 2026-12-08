@@ -39,7 +39,7 @@ public class CarrierGateway {
     if(third(r)&&YixiClient.CODE.equals(r.get("api_adapter")))return List.of("info","status","usage","both","details","package","daily","monthly");
     if(third(r))return "SUNMAO".equals(r.get("api_adapter"))?List.of("info","status"):List.of("info","status","usage","both","details");
     if(carrier(r).equals("移动"))return List.of("info","status","usage","both","details","package","group","apn","pcc","communication","frozen","monthly","daily");
-    if(carrier(r).equals("电信"))return List.of("info","status","usage","both","details","package","apn","communication","monthly","daily");
+    if(carrier(r).equals("电信"))return List.of("info","status","usage","both","details","package","group","apn","communication","monthly","daily");
     return List.of();
   }
   public CarrierResponse raw(long id,String key,Map<String,Object> params,CarrierContracts.Context context){
@@ -115,7 +115,13 @@ public class CarrierGateway {
   }
   Reading queryOne(Actor actor,long id,String iccid,String mode,Map<String,Object> params,boolean sync,CarrierContracts.Context context,Set<String> completed,Runnable guard){
     if(mode.equals("pool_sync"))return syncPools(id,context,guard);
-    var row=account(id);if(mode.equals("token")&&!tokenSupported(row))throw Api.bad("该账户协议不支持移动 Token 维护");var a=credentials(row);var reading=new LinkedHashMap<String,Object>();var errors=new LinkedHashMap<String,String>();var done=new HashSet<>(completed);boolean retry=false,saved=false;
+    var accountRow=account(id);
+    if(mode.equals("status_incremental"))return incrementalStatus(actor,id,context,guard);
+    if(mode.equals("group")&&!third(accountRow)&&carrier(accountRow).equals("电信")){
+      if(!sync||!iccid.isEmpty())throw Api.bad("电信群组同步须使用账户级任务");
+      return telecomGroups(id,context,guard);
+    }
+    var row=accountRow;if(mode.equals("token")&&!tokenSupported(row))throw Api.bad("该账户协议不支持移动 Token 维护");var a=credentials(row);var reading=new LinkedHashMap<String,Object>();var errors=new LinkedHashMap<String,String>();var done=new HashSet<>(completed);boolean retry=false,saved=false;
     String msisdn=db.rows("SELECT c.msisdn FROM cards c WHERE c.iccid=:iccid AND c.deleted_at IS NULL AND EXISTS(SELECT 1 FROM sim_card_inventories i WHERE i.card_id=c.id AND i.carrier_account_id=:account)",Map.of("iccid",iccid,"account",id)).stream().findFirst().map(r->text(r,"msisdn")).orElse("");
     for(String op:effectiveOperations(row,mode)){
       if(done.contains(op))continue;
@@ -164,8 +170,116 @@ public class CarrierGateway {
     }
     return new Reading(reading,errors,done,retry,saved);
   }
+  private static final String ACCOUNT_ACTIVE_CARD = """
+      c.deleted_at IS NULL AND COALESCE(c.status,'') NOT IN ('cancelled','已销户','已销卡')
+      AND EXISTS(SELECT 1 FROM sim_card_inventories i WHERE i.card_id=c.id AND i.carrier_account_id=:account)
+      """;
+
+  private Reading incrementalStatus(Actor actor,long account,CarrierContracts.Context context,Runnable guard){
+    var today=java.time.LocalDate.now(CmccClient.ZONE);
+    // Re-read yesterday to cover midnight and short interruptions; timestamps prevent stale overwrites.
+    int written=0;
+    for(var day:List.of(today.minusDays(1),today)){
+      boolean finished=false;
+      for(int page=1;page<=10000;page++){
+        tx.executeWithoutResult(s->guard.run());
+        var response=raw(account,"cmcc.CMIOT_API23E00",Map.of(
+            "change_date",day.format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE),
+            "card_status","-1","pageSize",50,"startNum",page),context);
+        check(response);
+        if(Set.of("14000","14008").contains(response.status())){finished=true;break;}
+        if(response.result() instanceof List<?> rows&&rows.isEmpty()){finished=true;break;}
+        var result=LegacySupplierClient.first(response.result());
+        var changes=requiredRows(result,"cardList");
+        written+=Objects.requireNonNull(tx.execute(s->{
+          guard.run();
+          int count=0;
+          for(var change:changes){
+            String number=text(change,"msisdn").trim();
+            if(number.isEmpty())continue;
+            Map<String,Object> fields;
+            try{fields=CmccClient.statusFields(change,"statusChgTime");}
+            catch(BaseCarrierClient.CarrierFailure e){continue;}
+            if(fields.get("carrier_status_changed_at")==null)continue;
+            var matches=db.rows("""
+                SELECT c.iccid,CAST((c.carrier_status_changed_at IS NULL OR c.carrier_status_changed_at<:changed
+                  OR (c.carrier_status_changed_at=:changed AND NULLIF(TRIM(c.carrier_card_status),'') IS NULL)) AS SIGNED) AS fresh
+                FROM cards c WHERE
+                """+ACCOUNT_ACTIVE_CARD+" AND c.msisdn=:number FOR UPDATE",
+                Map.of("account",account,"number",number,"changed",fields.get("carrier_status_changed_at")));
+            if(matches.size()==1&&Values.id(matches.getFirst(),"fresh")==1
+                &&persistence.apply(actor,account,text(matches.getFirst(),"iccid"),"status_incremental",fields,true))count++;
+          }
+          return count;
+        }));
+        if(changes.isEmpty()||"Y".equals(text(result,"flag"))){finished=true;break;}
+      }
+      if(!finished)throw Api.conflict("移动状态增量超过分页上限");
+    }
+    return new Reading(Map.of("updated",written),Map.of(),Set.of("status_incremental"),false,true);
+  }
+
+  private Reading telecomGroups(long account,CarrierContracts.Context context,Runnable guard){
+    var response=raw(account,"ct.CQ013",Map.of(),context);
+    check(response);
+    var groups=new TreeMap<String,String>();
+    for(var customer:requiredRows(LegacySupplierClient.first(response.result()),"custInfoList"))
+      for(var group:requiredRows(customer,"groupInfoList")){
+        String parent=text(group,"pGroupId").trim();
+        if(parent.isEmpty()||parent.equals("0"))continue;
+        String id=text(group,"groupId").trim(), name=text(group,"groupName").trim();
+        if(id.isEmpty()||name.isEmpty()||name.length()>128)throw Api.bad("电信业务群组字段不完整");
+        groups.putIfAbsent(id,name);
+      }
+    if(groups.isEmpty())return new Reading(Map.of("groups",0,"updated",0),Map.of(),Set.of("group"),false,false);
+    var memberships=new HashMap<String,String>();
+    for(var group:groups.entrySet()){
+      String cursor="";
+      var seen=new HashSet<String>();
+      do{
+        tx.executeWithoutResult(s->guard.run());
+        var args=new LinkedHashMap<String,Object>(Map.of("groupId",group.getKey(),"pageSize",5000));
+        if(!cursor.isEmpty())args.put("startQueryId",cursor);
+        var page=raw(account,"ct.CQ004",args,context);
+        check(page);
+        var result=LegacySupplierClient.first(page.result());
+        if(!(result.get("msisdnList") instanceof List<?> members))throw Api.bad("电信群组成员响应格式异常");
+        for(var number:members){
+          String msisdn=Objects.toString(number,"").trim();
+          if(!msisdn.matches("[0-9]{6,20}"))throw Api.bad("电信群组成员号码格式异常");
+          memberships.putIfAbsent(msisdn,group.getValue());
+        }
+        cursor=text(result,"nextQueryId").trim();
+        if(!cursor.isEmpty()&&(!seen.add(cursor)||seen.size()>10000||members.isEmpty()))
+          throw Api.bad("电信群组成员分页未完整返回");
+      }while(!cursor.isEmpty());
+    }
+    var count=tx.execute(s->{
+      guard.run();
+      var cards=db.rows("SELECT c.id,c.msisdn,c.group_name FROM cards c WHERE "+ACCOUNT_ACTIVE_CARD
+          +" AND NULLIF(TRIM(c.msisdn),'') IS NOT NULL FOR UPDATE",Map.of("account",account));
+      int updated=0;
+      for(var card:cards){
+        String group=memberships.getOrDefault(text(card,"msisdn").trim(),"");
+        boolean changed=!group.equals(text(card,"group_name"));
+        db.update("UPDATE cards SET carrier_group_checked_at=NOW(6)"
+            +(changed?",group_name=:group,updated_at=NOW(6)":"")+" WHERE id=:id",
+            Map.of("group",group,"id",Values.id(card,"id")));
+        if(changed)updated++;
+      }
+      return updated;
+    });
+    return new Reading(Map.of("groups",groups.size(),"members",memberships.size(),"updated",count),Map.of(),Set.of("group"),false,true);
+  }
+
+  private static List<Map<String,Object>> requiredRows(Map<String,Object> result,String key){
+    if(!(result.get(key) instanceof List<?> rows)||rows.stream().anyMatch(row->!(row instanceof Map<?,?>)))
+      throw Api.bad("运营商响应缺少有效的 "+key);
+    return CarrierReadings.rows(rows);
+  }
+
   List<String> operations(String mode){
-    if(mode.equals("pool_sync"))return List.of(mode);
+    if(Set.of("pool_sync","status_incremental").contains(mode))return List.of(mode);
     if(mode.equals("token"))return List.of("token");
     if(mode.startsWith("endpoint:")){var s=CarrierEndpointCatalog.require(mode.substring(9));if(!s.readOnly())throw Api.bad("写操作不能加入查询任务");return List.of(mode);}
     return switch(mode){case "info","fill_info"->List.of("identity","basic");case "details"->List.of("identity","basic","status","usage","package");case "both"->List.of("status","usage");case "status","usage","package","group","apn","pcc","communication","frozen","monthly","daily"->List.of(mode);default->throw Api.bad("未知查询类型");};

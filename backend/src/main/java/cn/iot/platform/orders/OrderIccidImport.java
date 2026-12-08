@@ -1,8 +1,7 @@
 package cn.iot.platform.orders;
 
-import cn.iot.platform.common.Api;
+import cn.iot.platform.common.IccidWorkbook;
 import java.io.*;
-import java.security.MessageDigest;
 import java.util.*;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -20,68 +19,8 @@ final class OrderIccidImport {
   record Checked(SortedSet<Long> ids, Map<String, Object> report) {}
 
   static Input parse(MultipartFile file) {
-    if (file == null
-        || file.isEmpty()
-        || file.getSize() > 2_000_000
-        || !Objects.toString(file.getOriginalFilename(), "")
-            .toLowerCase(Locale.ROOT)
-            .matches(".*\\.(xlsx|xls)")) throw Api.bad("请选择2MB以内的 .xlsx 或 .xls 文件");
-    try {
-      byte[] content = file.getBytes();
-      try (Workbook book = WorkbookFactory.create(new ByteArrayInputStream(content))) {
-        if (book.getNumberOfSheets() == 0) throw Api.bad("Excel 没有工作表");
-        var sheet = book.getSheetAt(0);
-        var formatter = new DataFormatter(Locale.ROOT);
-        Row header = null;
-        for (Row row : sheet)
-          if (hasContent(row)) {
-            header = row;
-            break;
-          }
-        if (header == null) throw Api.bad("Excel 没有数据，请在首行填写 ICCID 列名");
-        int column = -1;
-        for (Cell cell : header) {
-          if (cell.getCellType() == CellType.STRING
-              && cell.getStringCellValue().replace("\uFEFF", "").trim().equalsIgnoreCase("ICCID")) {
-            if (column != -1) throw Api.bad("Excel 存在多个 ICCID 列，请保留一个");
-            column = cell.getColumnIndex();
-          }
-        }
-        if (column == -1) throw Api.bad("未找到 ICCID 列，只识别列名为 ICCID 的数据");
-        var entries = new ArrayList<Entry>();
-        for (Row row : sheet) {
-          if (row.getRowNum() <= header.getRowNum() || !hasContent(row)) continue;
-          if (entries.size() == MAX_ROWS) throw Api.bad("文件最多包含10000行数据，请拆分文件");
-          Cell cell = row.getCell(column);
-          String value = cell == null ? "" : formatter.formatCellValue(cell).trim();
-          String error = "";
-          if (cell != null && cell.getCellType() == CellType.FORMULA)
-            error = "ICCID不允许使用公式，请粘贴为原始文本值";
-          else if (cell != null && cell.getCellType() == CellType.NUMERIC)
-            error = "ICCID为数值，长卡号可能已丢失精度，请使用原始文本卡号";
-          else if (value.isEmpty()) error = "ICCID为空";
-          else if (!value.matches("[0-9A-Za-z]{18,20}")) error = "ICCID格式错误，应为18至20位数字或字母";
-          entries.add(new Entry(row.getRowNum() + 1, value, error));
-        }
-        if (entries.isEmpty()) throw Api.bad("ICCID列没有数据");
-        return new Input(
-            List.copyOf(entries),
-            HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content)));
-      }
-    } catch (Api.Failure e) {
-      throw e;
-    } catch (Exception e) {
-      throw Api.bad("无法读取Excel，请上传未加密的 .xlsx 或 .xls 文件");
-    }
-  }
-
-  private static boolean hasContent(Row row) {
-    for (Cell cell : row) {
-      if (cell.getCellType() != CellType.BLANK
-          && !(cell.getCellType() == CellType.STRING && cell.getStringCellValue().isBlank()))
-        return true;
-    }
-    return false;
+    var input = IccidWorkbook.parse(file, MAX_ROWS);
+    return new Input(input.rows().stream().map(e -> new Entry(e.row(), e.iccid(), e.error())).toList(), input.digest());
   }
 
   static Checked check(

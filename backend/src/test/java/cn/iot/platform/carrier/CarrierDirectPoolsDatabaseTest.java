@@ -37,7 +37,7 @@ class CarrierDirectPoolsDatabaseTest {
     var actor=new Actor(1,"admin","fixture","Fixture","SUPER_ADMIN",Map.of());long supplier=0,account=0,other=0;
     try(var jobs=new CarrierJobs(db,gateway,json,manager,true)){
       String marker="direct_pool_test_"+UUID.randomUUID().toString().substring(0,8);
-      supplier=db.insert("suppliers",Map.of("name",marker));
+      supplier=db.insert("suppliers",Map.of("name",marker,"code",marker));
       account=db.insert("carrier_accounts",Map.of("name",marker,"supplier_id",supplier,"account_type","运营商API","carrier_type","移动","api_enabled",1,"api_app_code","app","api_password","secret","auth_method","appid_password","external_api_category","CMCC"));
       other=db.insert("carrier_accounts",Map.of("name",marker+"other","supplier_id",supplier,"carrier_type","移动"));
       long pool=db.insert("carrier_traffic_pools",Map.of("supplier_id",supplier,"carrier_account_id",account,"pool_code","1","name","old","capacity",999,"status","已停用","oversell_ratio_book",new BigDecimal("1.75"),"tariff_name","人工资费"));
@@ -48,7 +48,7 @@ class CarrierDirectPoolsDatabaseTest {
       assertEquals(new BigDecimal("6.00"),row.get("capacity"));assertEquals("已停用",row.get("status"));assertEquals(new BigDecimal("1.75"),row.get("oversell_ratio_book"));
       assertEquals("人工资费",row.get("tariff_name"));assertEquals(new BigDecimal("4.50"),row.get("remote_remaining_mb"));assertNotNull(row.get("remote_attempted_at"));
       assertEquals("succeeded",db.one("SELECT state FROM carrier_query_jobs WHERE id=:id",Map.of("id",id)).get("state"));
-      var display=(Map<?,?>)new CarrierTrafficPools(db).detail(actor,pool).get("data");
+      var display=(Map<?,?>)new CarrierTrafficPools(db, new cn.iot.platform.common.Audit(db)).detail(actor,pool).get("data");
       assertEquals("carrier",display.get("monthly_usage_source"));assertEquals(new BigDecimal("3.00"),display.get("monthly_usage"));assertEquals("人工资费",display.get("tariff_display"));
       assertEquals(new BigDecimal("88.00"),db.one("SELECT capacity FROM carrier_traffic_pools WHERE id=:id",Map.of("id",otherPool)).get("capacity"));
       fail.set(true);long retry=jobs.enqueue(actor.id(),account,Map.of("query","pool_sync","sync",true,"request_key",UUID.randomUUID().toString()),2);jobs.work(account);

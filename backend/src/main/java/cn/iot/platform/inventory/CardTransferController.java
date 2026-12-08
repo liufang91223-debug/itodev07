@@ -6,6 +6,7 @@ import java.time.LocalDate;
 import java.util.Map;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 @RestController
 public class CardTransferController {
@@ -42,6 +43,11 @@ public class CardTransferController {
   @PostMapping("/api/v1/client/card-transfers")
   Object transfer(@RequestBody Map<String, Object> body) {
     return Api.ok(transfers.transfer(Actor.current(), body));
+  }
+
+  @PostMapping("/api/v1/client/card-transfers/import-iccids")
+  Object importIccids(@RequestParam("file") MultipartFile file) {
+    return Api.ok(Map.of("iccids", transfers.readIccids(Actor.current(), file)));
   }
 
   @GetMapping("/api/v1/client/card-transfers/form-options")

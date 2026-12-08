@@ -43,7 +43,8 @@ public class CmccQueryPersistence {
     var args = new HashMap<String, Object>(data);
     args.put("account", account); args.put("iccid", iccid);
     String frozen="";
-    if(data.containsKey("carrier_frozen_status"))frozen=",c.carrier_frozen_checked_at=NOW(6)"+(data.get("carrier_frozen_status").equals("0")?",c.carrier_frozen_at=NULL":data.containsKey("carrier_frozen_at")?"":",c.carrier_frozen_at=COALESCE(c.carrier_frozen_at,NOW(6))");
+    if(data.containsKey("carrier_card_status") && !Objects.toString(data.get("carrier_card_status"),"").isBlank())frozen+=",c.carrier_status_missing_hits=0";
+    if(data.containsKey("carrier_frozen_status"))frozen+=",c.carrier_frozen_checked_at=NOW(6)"+(data.get("carrier_frozen_status").equals("0")?",c.carrier_frozen_at=NULL":data.containsKey("carrier_frozen_at")?"":",c.carrier_frozen_at=COALESCE(c.carrier_frozen_at,NOW(6))");
     return db.update("UPDATE cards c SET " + String.join(",", data.keySet().stream().map(k -> "c." + k + "="+(fillOnly?(Set.of("open_date","activate_time","carrier_expire_time").contains(k)?"COALESCE(c."+k+",:"+k+")":"COALESCE(NULLIF(c."+k+",''),:"+k+")"):":"+k)).toList())
         + frozen + ",c.updated_at=NOW(6) WHERE c.iccid=:iccid AND c.deleted_at IS NULL"
         + " AND EXISTS(SELECT 1 FROM sim_card_inventories i WHERE i.card_id=c.id AND i.carrier_account_id=:account)", args) > 0;

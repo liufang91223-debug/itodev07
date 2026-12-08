@@ -51,7 +51,7 @@ public class Db {
     if (!date.equals(((java.sql.Date) current.get("full_date")).toLocalDate()))
       throw Api.conflict("编号日期与历史记录冲突，请联系管理员");
     int value = ((Number) current.get("last_seq")).intValue();
-    if (value >= 999) throw Api.conflict("当天该类单据编号已用完（最多999个），请联系管理员");
+    if (value >= 999) throw Api.conflict("当天该类编号已用完（最多999个），请联系管理员");
     update("UPDATE business_number_sequences SET last_seq=last_seq+1 WHERE prefix=:prefix AND day_code=:day", args);
     return prefix + day + String.format(Locale.ROOT, "%03d", value + 1);
   }
@@ -66,6 +66,11 @@ public class Db {
     if ((table.equals("monthly_bills") || table.equals("wallet_logs")) && !data.containsKey("business_no")) {
       var numbered = new HashMap<String, Object>(data);
       numbered.put("business_no", nextBusinessNumber(table.equals("monthly_bills") ? "ZD" : "ZJ"));
+      data = numbered;
+    }
+    if (table.equals("suppliers") && data.get("code") == null) {
+      var numbered = new HashMap<String, Object>(data);
+      numbered.put("code", nextBusinessNumber("SU"));
       data = numbered;
     }
     var keys = new ArrayList<>(data.keySet());

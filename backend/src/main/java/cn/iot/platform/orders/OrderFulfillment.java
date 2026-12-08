@@ -23,6 +23,7 @@ public class OrderFulfillment {
   private final Audit audit;
   private final Purchasing purchasing;
   private final ObjectMapper json;
+  private final cn.iot.platform.inventory.CardCustomerDates customerDates;
   private static final Set<String> OPEN = Set.of("待审核", "处理中", "待划拨");
   private static final Set<String> LOGISTICS =
       Set.of(
@@ -34,11 +35,13 @@ public class OrderFulfillment {
           "delivery_address",
           "remarks");
 
-  public OrderFulfillment(Db db, Audit audit, Purchasing purchasing, ObjectMapper json) {
+  public OrderFulfillment(Db db, Audit audit, Purchasing purchasing, ObjectMapper json,
+      cn.iot.platform.inventory.CardCustomerDates customerDates) {
     this.db = db;
     this.audit = audit;
     this.purchasing = purchasing;
     this.json = json;
+    this.customerDates = customerDates;
   }
 
   private static BigDecimal money(Map<String, Object> row, String key) {
@@ -151,34 +154,9 @@ public class OrderFulfillment {
                 Values.integer(body.get("agent_product_id"), "客户套餐", 1, Long.MAX_VALUE),
                 "agent",
                 agent));
-    if (!db.rows(
-            "SELECT id FROM agent_traffic_pools WHERE agent_id=:agent AND pool_name=:name FOR"
-                + " UPDATE",
-            Map.of("agent", agent, "name", name))
-        .isEmpty()) throw Api.conflict("该客户已存在同名流量池，请更换名称或选择已有流量池");
-    String code = product.get("name").toString();
-    long pool =
-        db.insert(
-            "agent_traffic_pools",
-            Map.of(
-                "agent_id",
-                agent,
-                "base_product_id",
-                product.get("id"),
-                "pool_name",
-                name,
-                "package_code",
-                code.substring(0, Math.min(32, code.length())),
-                "package_capacity",
-                money(product, "package_capacity"),
-                "capacity_unit",
-                Objects.toString(product.get("capacity_unit"), "MB"),
-                "overage_exempt",
-                n(customer, "overage_exempt") == 1 ? 1 : 0,
-                "status",
-                "正常"));
+    var pool = purchasing.createPool(agent, Values.id(product,"id"), customer, product, name);
     audit.record(actor, "order_customer_pool_create", "purchase_orders", id);
-    return Api.ok(Map.of("id", pool, "name", name, "base_product_id", product.get("id")));
+    return Api.ok(pool);
   }
 
   @Transactional
@@ -969,8 +947,8 @@ public class OrderFulfillment {
     updates.put("opened", config.get("customer_open_card_date"));
     db.update(
         "UPDATE cards SET"
-            + " agent_id=:agent,current_holder_agent_id=:agent,base_product_id=:product,sharing_type=:sharing,agent_pool_id=:pool,package_capacity=:capacity,capacity_unit=:unit,customer_open_card_date=:opened,customer_open_card_date_manual=IF(:opened"
-            + " IS NULL,0,1),updated_at=NOW(6) WHERE id IN (:ids)",
+            + " agent_id=:agent,current_holder_agent_id=:agent,base_product_id=:product,sharing_type=:sharing,agent_pool_id=:pool,package_capacity=:capacity,capacity_unit=:unit,customer_open_card_date=COALESCE(:opened,customer_open_card_date,NOW(6)),customer_open_card_date_manual=IF(:opened"
+            + " IS NULL,customer_open_card_date_manual,1),updated_at=NOW(6) WHERE id IN (:ids)",
         updates);
     sub.put("allocated_count", n(sub, "allocated_count") + stock.size());
     sub.put("project_status", "已划拨");
@@ -1020,6 +998,7 @@ public class OrderFulfillment {
             complete ? "已完成" : "处理中",
             "project",
             complete ? "已划拨" : "待划拨"));
+    var dateWarnings = customerDates.recalculate(stock.stream().map(r -> n(r, "card_id")).toList(), true);
     audit.record(actor, "order_deliver", "purchase_orders", id);
     var result =
         new LinkedHashMap<String, Object>(
@@ -1037,6 +1016,7 @@ public class OrderFulfillment {
                 "idempotent",
                 false));
     if (checked != null) result.put("import", checked.report());
+    result.put("date_warnings", dateWarnings);
     return Api.ok(result);
   }
 
@@ -1092,11 +1072,20 @@ public class OrderFulfillment {
             + " r.id=:batch AND o.id=:id"
             + (actor.admin() ? "" : " AND o.agent_id=:agent"),
         Map.of("id", id, "batch", allocation, "agent", actor.id()));
+    var args = new HashMap<String, Object>(Map.of("id", allocation));
+    String cardScope = "";
+    if (!actor.admin()) {
+      args.put("agent", actor.id());
+      cardScope = " AND (c.agent_id=:agent OR c.current_holder_agent_id=:agent)";
+    }
     return db.paginate(
-        "FROM allocation_details d WHERE d.allocation_id=:id",
-        "d.id,d.iccid,d.status,d.fail_reason,d.created_at",
+        "FROM allocation_details d LEFT JOIN sim_card_inventories i ON i.id=d.sim_inventory_id"
+            + " LEFT JOIN cards c ON c.id=i.card_id AND c.deleted_at IS NULL" + cardScope
+            + " LEFT JOIN agent_sim_cards sc ON sc.iccid=c.iccid WHERE d.allocation_id=:id",
+        "d.id,d.iccid,d.status,d.fail_reason,d.created_at,"
+            + "COALESCE(c.customer_open_card_date,sc.allocated_at) customer_open_card_date,c.expire_time",
         "d.id",
-        new HashMap<>(Map.of("id", allocation)),
+        args,
         page,
         size);
   }

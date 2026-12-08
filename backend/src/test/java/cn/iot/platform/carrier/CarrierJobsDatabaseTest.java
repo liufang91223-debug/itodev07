@@ -24,17 +24,26 @@ class CarrierJobsDatabaseTest {
     var db=new Db(new NamedParameterJdbcTemplate(source));var manager=new DataSourceTransactionManager(source);var json=new ObjectMapper().findAndRegisterModules();
     var iccid="8986"+String.format("%016d",Math.floorMod(System.nanoTime(),10_000_000_000_000_000L));
     var fixtureImsi="460"+iccid.substring(iccid.length()-12);
-    var failFlow=new AtomicBoolean(true);var calls=new java.util.concurrent.ConcurrentHashMap<String,AtomicInteger>();
+    var failFlow=new AtomicBoolean(true);var failGroup=new AtomicBoolean(false);var emitChange=new AtomicBoolean(false);var missingStatus=new AtomicBoolean(false);var calls=new java.util.concurrent.ConcurrentHashMap<String,AtomicInteger>();
     var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
     server.createContext("/",exchange->{
       String path=exchange.getRequestURI().getPath();calls.computeIfAbsent(path,p->new AtomicInteger()).incrementAndGet();
       String result=path.endsWith("get/token")?"{\"token\":\"fixture-token\",\"ttl\":3500}"
         :path.endsWith("sim-card-info/batch")?"{\"status\":\"0\",\"iccid\":\""+iccid+"\",\"msisdn\":\"1440000000000\",\"imsi\":\""+fixtureImsi+"\"}"
         :path.endsWith("sim-basic-info")?"{\"openDate\":\"20261130\",\"activeDate\":\"20261201102030\"}"
+        :path.endsWith("changeable-sim-date")?(emitChange.get()?"{\"cardList\":[{\"msisdn\":\"1440000000000\",\"cardStatus\":\"2\",\"statusChgTime\":\"20261206120000\"}],\"flag\":\"Y\"}":"{\"cardList\":[],\"flag\":\"Y\"}")
         :path.endsWith("sim-status")?"{\"cardStatus\":\"2\"}"
         :path.endsWith("sim-data-margin")?"{\"packageName\":\"fixture-package\"}"
         :"{\"apnList\":[{\"apnUseAmount\":\"12939428\"}]}";
-      String body=path.endsWith("sim-data-usage-inpool")&&failFlow.get()?"{\"status\":\"10001\",\"message\":\"busy\",\"result\":[]}":"{\"status\":\"0\",\"result\":["+result+"]}";
+      String body=path.endsWith("sim-status")&&missingStatus.get()?"{\"status\":\"14008\",\"result\":[]}":path.endsWith("sim-data-usage-inpool")&&failFlow.get()?"{\"status\":\"10001\",\"message\":\"busy\",\"result\":[]}":"{\"status\":\"0\",\"result\":["+result+"]}";
+      if(path.endsWith("getCustAndGroupList"))body="""
+          {"status":"0","result":{"custInfoList":[{"groupInfoList":[{"groupId":"1","pGroupId":"0","groupName":"root"},{"groupId":"2","pGroupId":"1","groupName":"Fixture group"}]}]}}
+          """;
+      if(path.endsWith("getGroupMember")){
+        boolean second=exchange.getRequestURI().toString().contains("startQueryId");
+        body=second?(failGroup.get()?"{\"status\":\"20001\"}":"{\"status\":\"0\",\"result\":{\"msisdnList\":[\"1440000000000\"]}}")
+          :"{\"status\":\"0\",\"result\":{\"msisdnList\":[\"1440000000001\"],\"nextQueryId\":\"2\"}}";
+      }
       byte[] bytes=body.getBytes(java.nio.charset.StandardCharsets.UTF_8);exchange.sendResponseHeaders(200,bytes.length);exchange.getResponseBody().write(bytes);exchange.close();
     });server.start();
     String base="http://127.0.0.1:"+server.getAddress().getPort();
@@ -47,7 +56,7 @@ class CarrierJobsDatabaseTest {
     long supplier=0,operator=0,account=0,card=0;
     try(var jobs=new CarrierJobs(db,gateway,json,manager,true)){
       String marker="carrier_job_test_"+UUID.randomUUID().toString().substring(0,8);
-      supplier=db.insert("suppliers",Map.of("name",marker));operator=db.insert("operator_configs",Map.of("name",marker,"code",marker,"adapter_class","cmcc","config","{}"));
+      supplier=db.insert("suppliers",Map.of("name",marker,"code",marker));operator=db.insert("operator_configs",Map.of("name",marker,"code",marker,"adapter_class","cmcc","config","{}"));
       var service=new CarrierAccountService(db,audit,client);
       var saved=(Map<?,?>)service.save(actor,null,Map.of("name",marker,"supplier_id",supplier,"api_enabled",1,"api_app_code","fixture-app","api_password","fixture-secret"));
       account=((Number)((Map<?,?>)saved.get("data")).get("id")).longValue();
@@ -140,18 +149,61 @@ class CarrierJobsDatabaseTest {
       jobs.dispatch();
       for(int n=0;n<100 && !"succeeded".equals(db.one("SELECT state FROM carrier_query_jobs WHERE id=:id",Map.of("id",schedule.get("last_job_id"))).get("state"));n++)Thread.sleep(100);
       assertEquals("succeeded",db.one("SELECT state FROM carrier_query_jobs WHERE id=:id",Map.of("id",schedule.get("last_job_id"))).get("state"));
-      assertEquals(2,calls.get("/v5/ec/query/sim-status").get());
+      assertEquals(1,calls.get("/v5/ec/query/sim-status").get());
+      assertEquals(2,calls.get("/v5/ec/query/changeable-sim-date").get());
+      db.update("UPDATE cards SET carrier_card_status=NULL WHERE id=:card",p);
+      missingStatus.set(true);
+      for(int round=1;round<=7;round++){
+        if(round==7)missingStatus.set(false);
+        jobs.enqueue(0,account,Map.of("query","status_incremental","all_cards",true,"sync",true,
+            "request_key",UUID.randomUUID().toString()),0);
+        jobs.work(account);
+        assertEquals(round==7?0:round,Values.id(db.one("SELECT carrier_status_missing_hits FROM cards WHERE id=:card",p),"carrier_status_missing_hits"));
+      }
+      assertEquals(1,db.count("SELECT COUNT(*) FROM notifications WHERE notify_type='carrier_status_missing' AND content LIKE :match",Map.of("match","%"+iccid+"%")));
+      emitChange.set(true);
+      db.update("UPDATE cards SET carrier_card_status=NULL,carrier_status_changed_at=NULL WHERE id=:card",p);
+      int beforeIncremental=calls.get("/v5/ec/query/sim-status").get();
+      jobs.enqueue(0,account,Map.of("query","status_incremental","all_cards",true,"sync",true,
+          "request_key",UUID.randomUUID().toString()),0);
+      jobs.work(account);
+      assertEquals(beforeIncremental,calls.get("/v5/ec/query/sim-status").get());
+      assertEquals(java.time.LocalDateTime.of(2026,12,6,12,0),
+          db.one("SELECT carrier_status_changed_at FROM cards WHERE id=:card",p).get("carrier_status_changed_at"));
       // A manually submitted token job must never send another protocol's credentials to CMCC.
       var tokenJob=Map.<String,Object>of("query","token","request_key",UUID.randomUUID().toString());
-      db.update("UPDATE carrier_accounts SET carrier_type='电信' WHERE id=:account",p);
+      db.update("UPDATE carrier_accounts SET carrier_type='电信',external_api_category=NULL WHERE id=:account",p);
       assertThrows(Api.Failure.class,()->jobs.create(actor,fixedAccount,tokenJob));
+      db.update("UPDATE carrier_accounts SET auth_method='ak_sk',api_access_key='fixture-ak',api_secret_key='fixture-sk' WHERE id=:account",p);
+      db.update("UPDATE cards SET group_name='Previous group' WHERE id=:card",p);
+      var groupRequest=new HashMap<String,Object>(Map.of("query","group","all_cards",true,"sync",true,"request_key",UUID.randomUUID().toString()));
+      failGroup.set(true);
+      jobs.enqueue(0,account,groupRequest,0);jobs.work(account);
+      assertEquals("Previous group",db.one("SELECT group_name FROM cards WHERE id=:card",p).get("group_name"));
+      failGroup.set(false);
+      groupRequest.put("request_key",UUID.randomUUID().toString());
+      jobs.enqueue(0,account,groupRequest,0);jobs.work(account);
+      assertEquals("Fixture group",db.one("SELECT group_name FROM cards WHERE id=:card",p).get("group_name"),
+          ()->db.rows("SELECT i.errors_json FROM carrier_query_items i JOIN carrier_query_jobs j ON j.id=i.job_id WHERE j.account_id=:account AND j.mode='group'",p).toString());
       db.update("UPDATE carrier_accounts SET carrier_type='移动',auth_method='ak_sk' WHERE id=:account",p);
       assertThrows(Api.Failure.class,()->jobs.create(actor,fixedAccount,tokenJob));
       db.update("UPDATE carrier_accounts SET auth_method='appid_password',account_type='第三方API',api_adapter='CTBOSS',api_server_domain=:base WHERE id=:account",Map.of("base",base,"account",account));
       assertThrows(Api.Failure.class,()->jobs.create(actor,fixedAccount,tokenJob));
+      long fixtureCard=card;
+      new org.springframework.transaction.support.TransactionTemplate(manager).executeWithoutResult(transaction->{
+        transaction.setRollbackOnly();
+        var followup=new cn.iot.platform.inventory.CardFollowup(db,null,true);
+        db.update("UPDATE cards SET status='pre_cancelled',status_changed_at=DATE_SUB(NOW(6),INTERVAL 3 MONTH)+INTERVAL 1 DAY WHERE id=:card",p);
+        followup.generateRequests();
+        assertEquals(0,db.count("SELECT COUNT(*) FROM card_cancel_requests WHERE card_id=:card",p));
+        db.update("UPDATE cards SET status_changed_at=DATE_SUB(NOW(6),INTERVAL 3 MONTH)-INTERVAL 1 DAY WHERE id=:card",p);
+        followup.generateRequests();followup.generateRequests();
+        assertEquals(1,db.count("SELECT COUNT(*) FROM card_cancel_requests WHERE card_id=:card AND status='pending'",p));
+        assertEquals("pre_cancelled",db.one("SELECT status FROM cards WHERE id=:card",Map.of("card",fixtureCard)).get("status"));
+      });
       assertFalse(db.rows("SELECT event_content FROM api_call_logs WHERE carrier_account_id=:account",p).toString().contains("fixture-secret"));
     }finally{
-      server.stop(0);var p=Map.of("account",account,"supplier",supplier,"operator",operator,"card",card);
+      server.stop(0);db.update("DELETE FROM notifications WHERE notify_type='carrier_status_missing' AND content LIKE :match",Map.of("match","%"+iccid+"%"));var p=Map.of("account",account,"supplier",supplier,"operator",operator,"card",card);
       db.update("DELETE i FROM carrier_query_items i JOIN carrier_query_jobs j ON j.id=i.job_id WHERE j.account_id=:account",p);
       for(String table:List.of("carrier_query_jobs","carrier_schedule_runs","carrier_account_leases","carrier_api_permits","carrier_api_buckets","carrier_remote_snapshots","supplier_api_tokens"))db.update("DELETE FROM "+table+" WHERE account_id=:account",p);
       for(String table:List.of("api_call_rules","api_call_logs","one_link_tokens"))db.update("DELETE FROM "+table+" WHERE carrier_account_id=:account",p);

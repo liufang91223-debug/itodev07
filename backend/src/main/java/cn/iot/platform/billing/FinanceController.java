@@ -2,7 +2,14 @@ package cn.iot.platform.billing;
 
 import cn.iot.platform.common.*;
 import cn.iot.platform.identity.Actor;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
@@ -55,10 +62,35 @@ public class FinanceController {
     return Api.ok(service.confirmRepayment(Actor.current(), id, body));
   }
 
-  @PostMapping("/api/v1/client/recharge-orders")
+  @PostMapping(path = "/api/v1/client/recharge-orders", consumes = MediaType.APPLICATION_JSON_VALUE)
   @ResponseStatus(HttpStatus.CREATED)
   Object submit(@RequestBody Map<String, Object> body) {
     return Api.ok(service.submit(Actor.current(), body));
+  }
+
+  @PostMapping(path = "/api/v1/client/recharge-orders", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+  @ResponseStatus(HttpStatus.CREATED)
+  Object submitWithVoucher(
+      @RequestParam String amount,
+      @RequestParam String amount_type,
+      @RequestParam(defaultValue = "") String registration_note,
+      @RequestParam(required = false) MultipartFile voucher) {
+    return Api.ok(service.submitWithVoucher(Actor.current(), amount, amount_type, registration_note, voucher));
+  }
+
+  @GetMapping({
+    "/api/v1/admin/recharge-orders/{id}/voucher",
+    "/api/v1/client/recharge-orders/{id}/voucher"
+  })
+  ResponseEntity<byte[]> voucher(@PathVariable long id) {
+    var file = service.rechargeVoucher(Actor.current(), id);
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .contentType(MediaType.parseMediaType((String) file.get("content_type")))
+        .header("X-Content-Type-Options", "nosniff")
+        .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+            .filename((String) file.get("file_name"), StandardCharsets.UTF_8).build().toString())
+        .body((byte[]) file.get("file_content"));
   }
 
   @GetMapping({

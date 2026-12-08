@@ -55,8 +55,6 @@ const configs: Record<string, ListFilter[]> = {
   "card-types": [input("name", "卡板类型")],
   "sub-units": [input("name", "单位名称"), input("login_account", "登录账号"), input("phone", "手机号")],
   "agent-pools": [input("pool_name", "流量池名称")],
-  "credit-logs": [input("business_no", "业务编号"), input("remark", "备注")],
-  "credit-records": [person("allocator", "操作人"), input("remarks", "备注")],
   agents: [
     named("agent_name", "客户名称", "agent_id", "name"),
     status,

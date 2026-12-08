@@ -4,6 +4,7 @@ import cn.iot.platform.common.Db;
 import java.time.*;
 import java.util.*;
 import org.springframework.stereotype.Service;
+import org.springframework.scheduling.annotation.Scheduled;
 
 /**
  * Customer date import follows the original natural-month rule; carrier dates are never touched.
@@ -25,16 +26,14 @@ public class CardCustomerDates {
     long total = number(cfg.get("service_cycle"), number(row.get("service_cycle"), 0))
         * number(cfg.get("purchase_period_count"), 1) * number(cfg.get("period_count"), 1);
     var now = LocalDateTime.now(ZoneId.of("Asia/Shanghai"));
-    LocalDateTime expire = null;
-    if (total > 0) {
-      boolean postpaid = Set.of("after_pay", "后付", "后付费").contains(Objects.toString(cfg.getOrDefault("billing_mode", row.get("billing_mode")), ""));
-      expire = YearMonth.from(now).plusMonths(postpaid ? 1 : total + number(row.get("renewed_months"), 0)).atDay(1).atStartOfDay().minusSeconds(1);
-    }
+    boolean postpaid = postpaid(cfg.getOrDefault("billing_mode", row.get("billing_mode")));
+    LocalDateTime expire = postpaid ? monthEnd(now, 1)
+        : total > 0 ? monthEnd(now, total + number(row.get("renewed_months"), 0)) : null;
     var p = new HashMap<String,Object>(); p.put("id", id); p.put("now", now); p.put("expire", expire);
-    db.update("UPDATE cards SET status_before_change=status,status='active',status_changed_at=:now,customer_activate_time=:now,customer_activate_time_manual=1,expire_time=COALESCE(:expire,expire_time),updated_at=:now WHERE id=:id", p);
+    db.update("UPDATE cards SET status_before_change=status,status='active',status_changed_at=:now,customer_activate_time=:now,customer_activate_time_manual=1,expire_time=IF(expire_time_manual=1,expire_time,COALESCE(:expire,expire_time)),updated_at=:now WHERE id=:id", p);
     db.update("UPDATE agent_sim_cards sc JOIN cards c ON c.iccid=sc.iccid SET sc.lifecycle='已激活',sc.activation_time=:now,sc.updated_at=:now WHERE c.id=:id", p);
     db.update("UPDATE sim_card_inventories SET status='已激活',updated_at=:now WHERE card_id=:id", p);
-    return total > 0 ? List.of() : List.of("缺少客户套餐服务周期，保留原到期时间");
+    return postpaid || total > 0 ? List.of() : List.of("缺少客户套餐服务周期，保留原到期时间");
   }
 
   public List<String> recalculate(Collection<Long> ids, boolean importedOpening) {
@@ -55,6 +54,7 @@ public class CardCustomerDates {
         var now = LocalDateTime.now(ZoneId.of("Asia/Shanghai"));
         String old = Objects.toString(r.get("status"), "");
         if (Set.of("cancelled", "已销户", "suspend_keep", "停机保号").contains(old)) continue;
+        boolean postpaid = postpaid(cfg.getOrDefault("billing_mode", r.get("billing_mode")));
         long test = number(cfg.get("test_period"), 0),
             silence = number(cfg.get("silence_months"), 0),
             cycle = number(cfg.get("service_cycle"), number(r.get("service_cycle"), 0));
@@ -77,7 +77,7 @@ public class CardCustomerDates {
         if (activation == null && predicted != null && !predicted.isAfter(now))
           activation = predicted;
         String status = old;
-        if (!Set.of("paused", "停机").contains(old)) {
+        if (!Set.of("paused", "停机", "pre_cancelled", "预销户").contains(old)) {
           if (activation != null) status = "active";
           else if (opening != null) {
             LocalDateTime testEnd =
@@ -86,18 +86,12 @@ public class CardCustomerDates {
           }
         }
         LocalDateTime base = activation == null ? predicted : activation, expire = null;
-        boolean postpaid =
-            Set.of("after_pay", "后付", "后付费")
-                .contains(
-                    Objects.toString(cfg.getOrDefault("billing_mode", r.get("billing_mode")), ""));
-        if (postpaid) expire = YearMonth.from(now).plusMonths(1).atDay(1).atStartOfDay();
-        else if (total > 0 && base != null)
-          expire =
-              YearMonth.from(base)
-                  .plusMonths(total + number(r.get("renewed_months"), 0))
-                  .atDay(1)
-                  .atStartOfDay();
-        if (total <= 0 && !postpaid) warnings.add(r.get("iccid") + "：缺少客户套餐服务周期，保留原到期时间");
+        if (postpaid && !Set.of("pre_cancelled", "预销户").contains(old)) expire = monthEnd(now, 1);
+        else if (!postpaid && (Boolean.TRUE.equals(r.get("expire_time_manual")) || number(r.get("expire_time_manual"), 0) == 1)) expire = time(r.get("expire_time"));
+        else if (!postpaid && total > 0 && base != null)
+          expire = monthEnd(base, total + number(r.get("renewed_months"), 0));
+        if (!postpaid && expire == null && total <= 0)
+          warnings.add(r.get("iccid") + "：缺少客户套餐服务周期，保留原到期时间");
         if (expire != null && !postpaid && !now.isBefore(expire) && status.equals("active"))
           status = "pre_cancelled";
         var p = new HashMap<String, Object>();
@@ -121,6 +115,29 @@ public class CardCustomerDates {
     return warnings;
   }
 
+  static final Set<String> POSTPAID_MODES = Set.of("after_pay", "后付", "后付费");
+
+  static boolean postpaid(Object mode) {
+    return POSTPAID_MODES.contains(Objects.toString(mode, ""));
+  }
+
+  static LocalDateTime monthEnd(LocalDateTime start, long months) {
+    return YearMonth.from(start).plusMonths(months).atDay(1).atStartOfDay().minusSeconds(1);
+  }
+
+  @Scheduled(cron = "${cards.postpaid-rollover-cron:0 5 0 * * *}", zone = "Asia/Shanghai")
+  public void rollPostpaidCycles() {
+    var end = monthEnd(LocalDateTime.now(ZoneId.of("Asia/Shanghai")), 1);
+    db.update("""
+        UPDATE cards c LEFT JOIN agent_sim_cards sc ON sc.iccid=c.iccid
+        JOIN base_products bp ON bp.id=COALESCE(sc.base_product_id,c.base_product_id)
+        SET c.expire_time=:end,c.updated_at=NOW(6)
+        WHERE c.deleted_at IS NULL AND c.agent_id IS NOT NULL AND bp.billing_mode IN (:modes)
+          AND c.status NOT IN ('pre_cancelled','预销户','cancelled','已销户','已销卡')
+          AND (c.expire_time IS NULL OR c.expire_time<>:end)
+        """, Map.of("end",end,"modes",POSTPAID_MODES));
+  }
+
   private static long number(Object o, long fallback) {
     try {
       return Long.parseLong(o.toString());
@@ -129,9 +146,10 @@ public class CardCustomerDates {
     }
   }
 
-  private static LocalDateTime time(Object o) {
+  static LocalDateTime time(Object o) {
     if (o == null) return null;
     if (o instanceof LocalDateTime d) return d;
+    if (o instanceof java.sql.Timestamp t) return t.toLocalDateTime();
     try {
       return LocalDateTime.parse(o.toString().replace(' ', 'T'));
     } catch (Exception e) {

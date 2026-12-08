@@ -38,6 +38,8 @@ import Modal from "../components/Modal.vue";
 import PermissionMatrix from "../components/PermissionMatrix.vue";
 import DeleteConfirmation from "../components/DeleteConfirmation.vue";
 import ProductPricing from "../components/ProductPricing.vue";
+import CarrierProductImport from "../components/CarrierProductImport.vue";
+import CardPeriodEdit from "../components/CardPeriodEdit.vue";
 import CustomerForm from "../components/CustomerForm.vue";
 const props = defineProps<{
   externalEditor?: boolean;
@@ -111,9 +113,11 @@ const batchSupported = computed(
     ].includes(key) &&
     can("edit"),
 );
-const hasSelection = computed(() => !!props.selectable || batchSupported.value);
+const canEditTransferDates = computed(() => key === "card-transfers" &&
+  (session.actor === "admin" && session.can("cards", "edit")));
+const hasSelection = computed(() => !!props.selectable || batchSupported.value || canEditTransferDates.value);
 function isSelectable(row: Row) {
-  return props.selectable ? props.selectable(row) : batchSupported.value;
+  return props.selectable ? props.selectable(row) : batchSupported.value || (canEditTransferDates.value && !!row.iccid);
 }
 const batchAction = ref("");
 async function runBatch() {
@@ -322,6 +326,8 @@ function changePage(delta: number) {
 function showValue(row: Row, column: Column) {
   const v = row[column.key];
   if (v == null || v === "") return "—";
+  if (key === "wallet-logs" && column.key === "log_type" && row.log_type_name)
+    return String(row.log_type_name);
   if (key === "agents" && column.key === "agent_level")
     return ({ "1": "一级客户", "2": "二级客户", "3": "三级客户" } as Record<string, string>)[String(v)] || String(v);
   if (["orders", "recharge-orders"].includes(key) && column.key === "payment_status")
@@ -433,6 +439,7 @@ const showActions = computed(
 async function openDetail(row: Row) {
   error.value = "";
   paymentHistory.value = [];
+  voucherError.value = "";
   try {
     detail.value = [
       "agents",
@@ -449,6 +456,24 @@ async function openDetail(row: Row) {
         : [];
   } catch (e) {
     error.value = (e as Error).message;
+  }
+}
+const hideRechargeConfirmer = computed(
+  () => key === "recharge-orders" && session.actor === "client",
+);
+const voucherFile = ref<File | null>(null);
+function selectVoucher(event: Event) {
+  voucherFile.value = (event.target as HTMLInputElement).files?.[0] ?? null;
+  formError.value = "";
+}
+const voucherError = ref("");
+async function downloadVoucher(row: Row) {
+  voucherError.value = "";
+  try {
+    await download(`/recharge-orders/${row.id}/voucher`, row.voucher_file_name);
+  } catch (e) {
+    voucherError.value = (e as Error).message;
+    if (!detail.value && !action.value) error.value = voucherError.value;
   }
 }
 const detailColumns = computed(() => {
@@ -473,7 +498,8 @@ const detailColumns = computed(() => {
         format: "date" as const,
       },
     ])
-      if (!cols.some((existing) => existing.key === c.key)) cols.push(c);
+      if (!(hideRechargeConfirmer.value && c.key === "payment_confirmed_by") &&
+          !cols.some((existing) => existing.key === c.key)) cols.push(c);
   if (key === "orders")
     for (const c of [
       { key: "return_reason", label: "退回原因" },
@@ -494,6 +520,8 @@ const editing = ref(false),
   contractingPartyOptions = ref<[number, string][]>([]),
   productCustomerOptions = ref<[number, string][]>([]),
   baseProductOptions = ref<[number, string][]>([]);
+const showCarrierProductImport = ref(false);
+const importingCarrierProduct = ref(false);
 const fields = computed<Field[]>(() => {
   if (key === "recharge-orders")
     return [
@@ -509,13 +537,7 @@ const fields = computed<Field[]>(() => {
           ["wechat", "微信"],
         ],
       },
-      { key: "voucher_url", label: "凭证地址", max: 500 },
-      {
-        key: "promised_time",
-        label: "预计到账时间",
-        hint: "格式：2026-12-01T12:00:00，可留空",
-        max: 30,
-      },
+      { key: "registration_note", label: "备注", type: "textarea", max: 500 },
     ];
   return (config.fields || [])
     .filter(
@@ -552,6 +574,8 @@ const fields = computed<Field[]>(() => {
         ),
     )
     .map((f) => {
+      if (importingCarrierProduct.value && f.key === "billing_rule")
+        return { ...f, clearable: true };
       if (key === "agents" && f.key === "parent_id")
         return {
           ...f,
@@ -640,6 +664,33 @@ function confirmAccountDisable() {
   accountDisableConfirmed.value = true;
   confirmingAccountDisable.value = false;
 }
+const importingTransferIccids = ref(false);
+const transferIccidCount = ref(0);
+
+async function importTransferIccids(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+
+  importingTransferIccids.value = true;
+  formError.value = "";
+  try {
+    const body = new FormData();
+    body.append("file", file);
+    const { data } = await request<{ iccids: string[] }>("/card-transfers/import-iccids", {
+      method: "POST",
+      body,
+    });
+    model.value.iccids = data.iccids.join("\n");
+    transferIccidCount.value = data.iccids.length;
+  } catch (e) {
+    formError.value = (e as Error).message;
+  } finally {
+    importingTransferIccids.value = false;
+  }
+}
+
 const deepWarning = ref(""),
   deepConfirmed = ref(false);
 watch(
@@ -650,7 +701,25 @@ watch(
   },
   { deep: true },
 );
-async function openEdit(row?: Row) {
+function importCarrierProduct(source: Row) {
+  showCarrierProductImport.value = false;
+  const naturalMonth = source.service_cycle_type === "自然月";
+  const singlePeriodPrice = source.tiers.find((tier: Row) => Number(tier.period_count) === 1);
+  void openEdit(undefined, {
+    name: source.name,
+    carrier_type: "",
+    service_cycle: naturalMonth ? (source.service_cycle_value || 1) : "",
+    billing_mode: { 预付: "prepay", 后付: "after_pay" }[source.billing_mode as string] ?? "",
+    billing_rule: source.billing_rule === "单档位计费" ? "single_gear" : "",
+    sharing_type: source.share_type === "单卡" ? "non_shared" : "shared",
+    package_capacity: source.capacity,
+    status: Number(source.status) === 1 ? "有效" : "失效",
+    standard_price: naturalMonth ? (singlePeriodPrice?.price ?? "") : "",
+    floor_price: "",
+  });
+}
+
+async function openEdit(row?: Row, importDraft?: Row) {
   if (props.externalEditor) {
     if (row) emit("edit", row);
     else emit("create");
@@ -666,7 +735,9 @@ async function openEdit(row?: Row) {
       return;
     }
   }
+  voucherFile.value = null;
   editId.value = row?.id || null;
+  importingCarrierProduct.value = !!importDraft;
   originallyEnabled.value = Number(row?.account_enabled) === 1;
   hasLoginPassword.value = Number(row?.has_credentials) === 1;
   accountDisableConfirmed.value = false;
@@ -696,6 +767,7 @@ async function openEdit(row?: Row) {
     transfer_type: "transfer",
     type: "通知",
     priority: "普通",
+    ...importDraft,
   };
   if (key === "base-carrier-products")
     Object.assign(model.value, {
@@ -737,6 +809,7 @@ async function openEdit(row?: Row) {
     }
   }
   if (key === "card-transfers") {
+    transferIccidCount.value = 0;
     model.value.target_agent_id = "";
     try {
       transferTargets.value = (
@@ -849,6 +922,12 @@ async function openEdit(row?: Row) {
   editing.value = true;
 }
 async function save() {
+  if (importingTransferIccids.value) return;
+  const voucher = voucherFile.value;
+  if (voucher && (!voucher.size || voucher.size > 5 * 1024 * 1024)) {
+    formError.value = "付款凭证须为非空文件，且不超过 5 MB";
+    return;
+  }
   saving.value = true;
   formError.value = "";
   try {
@@ -873,6 +952,13 @@ async function save() {
             ? Number(value)
             : value;
     }
+    if (importingCarrierProduct.value && model.value.standard_price !== "") {
+      body.favorable_prices = [{
+        cycles: 1,
+        distributor_price: model.value.standard_price,
+        floor_price: model.value.floor_price === "" ? 0 : model.value.floor_price,
+      }];
+    }
     if (["orders", "recharge-orders"].includes(key)) {
       body.payment_status = key === "orders" ? "unpaid" : paymentStatus.value;
       body.payment_note = paymentNote.value || null;
@@ -882,12 +968,22 @@ async function save() {
         .split(/[\s,，;；]+/)
         .filter(Boolean);
       body.deep_confirm = deepConfirmed.value;
+      if (transferIccidCount.value) body.iccid_only = true;
+    }
+    let payload: string | FormData = JSON.stringify(body);
+    if (key === "recharge-orders" && session.actor === "client") {
+      const form = new FormData();
+      form.set("amount", String(body.amount));
+      form.set("amount_type", body.amount_type);
+      form.set("registration_note", body.registration_note ?? "");
+      if (voucher) form.set("voucher", voucher);
+      payload = form;
     }
     const result = await request(
       `/${key}${editId.value ? `/${editId.value}` : ""}`,
       {
         method: editId.value ? "PUT" : "POST",
-        body: JSON.stringify(body),
+        body: payload,
       },
     );
     if (key === "card-transfers" && result.data.need_confirm) {
@@ -901,7 +997,7 @@ async function save() {
         ? `操作完成，共处理${result.data.success_count}张卡片`
         : editId.value
           ? "修改已保存"
-          : "新增成功";
+          : importingCarrierProduct.value ? "运营商套餐已导入" : "新增成功";
     await load();
   } catch (e) {
     formError.value = (e as Error).message;
@@ -963,6 +1059,7 @@ function confirmAction(
     | "to-cart",
   row: Row,
 ) {
+  voucherError.value = "";
   action.value = { type, row };
   paymentAmount.value = Math.max(0, Number(row.total_amount || 0) - Number(row.confirmed_amount || 0)).toFixed(2);
   deferDays.value = "";
@@ -1193,7 +1290,7 @@ onMounted(load);
         <p>{{ config.subtitle }}</p>
       </div>
       <div class="heading-actions">
-        <slot name="heading-actions" />
+        <slot name="heading-actions" :reload="load" />
         <span id="list-column-tools" />
         <div
           v-if="accessible && batchSupported"
@@ -1224,6 +1321,8 @@ onMounted(load);
           </button>
         </div>
         <div v-if="accessible" class="list-extra-actions">
+        <CardPeriodEdit v-if="canEditTransferDates" :iccids="selectedRows.map(row => row.iccid)" :disabled="busy"
+          @changed="async (message) => { await load(); notice = message; }" />
         <slot
           name="table-actions"
           :selected="selectedRows"
@@ -1231,6 +1330,13 @@ onMounted(load);
           :refresh="load"
         />
         </div>
+        <button
+          v-if="key === 'base-products' && canCreate && session.can('base-carrier-products', 'view')"
+          class="button"
+          @click="showCarrierProductImport = true"
+        >
+          运营商套餐导入
+        </button>
         <button
           v-if="accessible && (session.actor === 'client' || session.can(key, 'export'))"
           class="button"
@@ -1559,6 +1665,9 @@ onMounted(load);
                   >
                     {{ detailLabel(row, c) }}
                   </button>
+                  <button v-else-if="c.key === 'voucher_file_name' && row.voucher_file_name"
+                    type="button" class="record-link cell-text" :title="row.voucher_file_name"
+                    @click="downloadVoucher(row)">下载凭证</button>
                   <HolderBadge
                     v-else-if="['current_holder_name', 'from_agent_name', 'to_agent_name'].includes(c.key)"
                     :value="row[c.key]"
@@ -1572,7 +1681,7 @@ onMounted(load);
                 </td>
                 <td v-if="showActions" class="table-actions sticky-actions">
                   <div class="row-actions">
-                    <slot name="row-actions" :row="row" />
+                    <slot name="row-actions" :row="row" :reload="load" />
                     <RouterLink
                       v-if="availableActions(row).pools"
                       class="text-button"
@@ -1733,8 +1842,13 @@ onMounted(load);
           >
             <dt>{{ c.label }}</dt>
             <dd>
+              <button v-if="c.key === 'voucher_file_name' && detail.voucher_file_name"
+                type="button" class="record-link" @click="downloadVoucher(detail)">
+                {{ detail.voucher_file_name }}
+              </button>
+              <span v-else-if="c.key === 'voucher_file_name' && detail.voucher_url">{{ detail.voucher_url }}</span>
               <HolderBadge
-                v-if="
+                v-else-if="
                   [
                     'current_holder_name',
                     'from_agent_name',
@@ -1751,6 +1865,7 @@ onMounted(load);
             </dd>
           </div>
         </dl>
+        <p v-if="voucherError" role="alert">{{ voucherError }}</p>
         <section v-if="paymentHistory.length" class="customer-section">
           <h3>支付确认历史</h3>
           <div class="list-table table-wrap">
@@ -1760,7 +1875,7 @@ onMounted(load);
                   <th class="field-finance">金额</th>
                   <th class="field-finance">支付状态</th>
                   <th>备注</th>
-                  <th>确认人</th>
+                  <th v-if="!hideRechargeConfirmer">确认人</th>
                   <th class="field-state">确认时间</th>
                 </tr>
               </thead>
@@ -1776,7 +1891,7 @@ onMounted(load);
                     />
                   </td>
                   <td>{{ entry.payment_note || "—" }}</td>
-                  <td>{{ entry.actor_name }}</td>
+                  <td v-if="!hideRechargeConfirmer">{{ entry.actor_name }}</td>
                   <td>{{ date(entry.created_at) }}</td>
                 </tr>
               </tbody>
@@ -1869,6 +1984,11 @@ onMounted(load);
         load();
       "
     />
+    <CarrierProductImport
+      v-if="showCarrierProductImport"
+      @close="showCarrierProductImport = false"
+      @select="importCarrierProduct"
+    />
     <Modal
       :open="editing"
       :title="
@@ -1876,9 +1996,9 @@ onMounted(load);
           ? session.actor === 'client'
             ? '登记付款'
             : '登记收款'
-          : `${editId ? '编辑' : '新增'}${config.title}`
+          : importingCarrierProduct ? '导入为通用套餐' : `${editId ? '编辑' : '新增'}${config.title}`
       "
-      :busy="saving"
+      :busy="saving || importingTransferIccids"
       :wide="fields.length > 5"
       @close="editing = false"
     >
@@ -1887,14 +2007,14 @@ onMounted(load);
           <button
             type="button"
             class="button"
-            :disabled="saving"
+            :disabled="saving || importingTransferIccids"
             @click="editing = false"
             :form="`${formId}-1`"
           >
             取消</button
           ><button
             class="button primary"
-            :disabled="saving"
+            :disabled="saving || importingTransferIccids"
             :form="`${formId}-1`"
           >
             {{ saving ? "正在保存…" : "确认保存" }}
@@ -1911,6 +2031,20 @@ onMounted(load);
             <p>通用套餐：{{ model.product_name }}</p>
             <small>客户和通用套餐关联创建后不能修改。</small>
           </div>
+          <div v-if="key === 'card-transfers' && session.actor === 'client'" class="field">
+            <label class="field">
+              <span>导入 Excel</span>
+              <input type="file" accept=".xlsx,.xls" :disabled="saving || importingTransferIccids"
+                @change="importTransferIccids" />
+            </label>
+            <small>读取首个工作表中名为 ICCID 的列。请将卡号保存为文本，导入成功后会替换当前卡号列表。</small>
+            <small v-if="importingTransferIccids" role="status">正在读取 Excel…</small>
+            <div v-else-if="transferIccidCount" class="heading-actions">
+              <small role="status">已导入 {{ transferIccidCount }} 个 ICCID，保存时仅按 ICCID 匹配。</small>
+              <button type="button" class="button" :disabled="saving"
+                @click="transferIccidCount = 0; model.iccids = ''; formError = ''">清空并手动输入</button>
+            </div>
+          </div>
           <CustomerForm
             v-if="key === 'agents'"
             :fields="fields"
@@ -1920,61 +2054,79 @@ onMounted(load);
             @toggle-account="toggleAccount"
           />
           <div v-else class="form-grid" :class="{ single: fields.length <= 5 }">
-            <label
-              v-for="f in fields"
-              :key="f.key"
-              class="field"
-              :class="{ 'full-width': f.type === 'textarea' }"
-              ><span
-                >{{ f.label }}<b v-if="f.required" class="required"> *</b></span
-              ><textarea
-                v-if="f.type === 'textarea'"
-                v-model="model[f.key]"
-                :required="f.required"
-                :maxlength="f.max"
-                rows="3"
-                :disabled="saving"
-              /><select
-                v-else-if="f.type === 'select'"
-                v-model="model[f.key]"
-                :required="f.required"
-                :disabled="saving"
-              >
-                <option value="" :disabled="!f.clearable">
-                  {{ f.clearable ? "不选择" : "请选择" }}
-                </option>
-                <option
-                  v-for="option in f.options"
-                  :key="option[0]"
-                  :value="option[0]"
+            <template v-for="f in fields" :key="f.key">
+              <label v-if="f.key === 'registration_note' && key === 'recharge-orders' && session.actor === 'client'" class="field">
+                <span>上传付款凭证</span>
+                <input type="file" accept=".pdf,.png,.jpg,.jpeg,.gif,.webp" :disabled="saving" @change="selectVoucher" />
+                <small>支持 PDF、PNG、JPG、GIF、WebP，最多 5 MB，可留空。</small>
+              </label>
+              <label
+                class="field"
+                :class="{ 'full-width': f.type === 'textarea' }"
+                ><span
+                  >{{ f.label }}<b v-if="f.required" class="required"> *</b></span
+                ><textarea
+                  v-if="f.type === 'textarea'"
+                  v-model="model[f.key]"
+                  :required="f.required"
+                  :maxlength="f.max"
+                  rows="3"
+                  :disabled="saving || importingTransferIccids"
+                /><select
+                  v-else-if="f.type === 'select'"
+                  v-model="model[f.key]"
+                  :required="f.required"
+                  :disabled="saving"
                 >
-                  {{ option[1] }}
-                </option></select
-              ><input
-                v-else
-                v-model="model[f.key]"
-                :type="
-                  ['money', 'number'].includes(f.type || '')
-                    ? 'number'
-                    : f.type || 'text'
-                "
-                :required="
-                  f.required ||
-                  (key === 'admin-users' && f.key === 'password' && !editId)
-                "
-                :maxlength="f.max"
-                :step="
-                  f.type === 'money'
-                    ? '0.01'
-                    : f.type === 'number'
-                      ? '1'
-                      : undefined
-                "
-                :min="['money', 'number'].includes(f.type || '') ? 0 : undefined"
-                :autocomplete="f.type === 'password' ? 'new-password' : 'off'"
-                :disabled="saving"
-              /><small v-if="f.hint">{{ f.hint }}</small></label
-            >
+                  <option value="" :disabled="!f.clearable">
+                    {{ f.clearable ? "不选择" : "请选择" }}
+                  </option>
+                  <option
+                    v-for="option in f.options"
+                    :key="option[0]"
+                    :value="option[0]"
+                  >
+                    {{ option[1] }}
+                  </option></select
+                ><input
+                  v-else
+                  v-model="model[f.key]"
+                  :type="
+                    ['money', 'number'].includes(f.type || '')
+                      ? 'number'
+                      : f.type || 'text'
+                  "
+                  :required="
+                    f.required ||
+                    (key === 'admin-users' && f.key === 'password' && !editId)
+                  "
+                  :maxlength="f.max"
+                  :step="
+                    f.type === 'money'
+                      ? '0.01'
+                      : f.type === 'number'
+                        ? '1'
+                        : undefined
+                  "
+                  :min="['money', 'number'].includes(f.type || '') ? 0 : undefined"
+                  :autocomplete="f.type === 'password' ? 'new-password' : 'off'"
+                  :disabled="saving"
+                /><small v-if="f.hint">{{ f.hint }}</small></label
+              >
+            </template>
+          </div>
+          <div v-if="importingCarrierProduct" class="form-grid">
+            <label class="field">
+              <span>标准价（元 / 周期）</span>
+              <input v-model="model.standard_price" type="number" min="0" step="0.01"
+                :required="model.floor_price !== ''" :disabled="saving" />
+              <small>可参考运营商单周期资费，留空则暂不设置价格。</small>
+            </label>
+            <label class="field">
+              <span>底价（元 / 周期）</span>
+              <input v-model="model.floor_price" type="number" min="0" step="0.01" :disabled="saving" />
+              <small>填写标准价时，底价留空按 0 元保存。</small>
+            </label>
           </div>
           <PaymentConfirmation
             v-if="key === 'recharge-orders' && session.actor !== 'client'"
@@ -2125,6 +2277,15 @@ onMounted(load);
             待确认金额：¥{{ money(action.row.pending_payment_amount) }}
           </p>
           <template v-else-if="['approve', 'pay'].includes(action.type)">
+            <template v-if="key === 'recharge-orders'">
+              <p>付款备注：{{ action.row.registration_note || '—' }}</p>
+              <p>付款凭证：
+                <button v-if="action.row.voucher_file_name" type="button" class="record-link"
+                  @click="downloadVoucher(action.row)">{{ action.row.voucher_file_name }}</button>
+                <span v-else>{{ action.row.voucher_url || '—' }}</span>
+              </p>
+              <p v-if="voucherError" role="alert">{{ voucherError }}</p>
+            </template>
             <PaymentConfirmation
               v-model:status="paymentStatus"
               v-model:note="paymentNote"

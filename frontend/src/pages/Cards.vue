@@ -4,6 +4,7 @@ import { useRoute } from "vue-router";
 import { ChevronLeft, ChevronRight } from "lucide-vue-next";
 import { request, download, date, type Row } from "../api/http";
 import { useSession } from "../stores/session";
+import CardPeriodEdit from "../components/CardPeriodEdit.vue";
 import ClientCards from "./ClientCards.vue";
 import Modal from "../components/Modal.vue";
 import DateRangePicker from "../components/DateRangePicker.vue";
@@ -62,8 +63,10 @@ const groups = [
   ["g2", "G2 运营商侧"],
   ["g3", "G3 客户侧"],
 ];
+const activationSelection = ref<string[]>([]);
 const activationRequestsOpen = ref(false), activationRequests = ref<Row[]>([]), activationBusy = ref(false);
 async function loadActivationRequests() {
+  activationSelection.value = [];
   activationRequestsOpen.value = true; activationBusy.value = true; error.value = "";
   try { activationRequests.value = (await request<Row[]>("/cards/activation-requests")).data; }
   catch (e) { error.value = (e as Error).message; } finally { activationBusy.value = false; }
@@ -406,12 +409,13 @@ async function inspectHistory(id: number) {
   await pollAction();
 }
 watch(
-  () => [route.query.disconnect_state, route.query.reconnect_state, route.query.pre_cancelled_matured],
-  ([disconnect, reconnect, matured]) => {
+  () => [route.query.disconnect_state, route.query.reconnect_state, route.query.pre_cancelled_matured, route.query.carrier_status_missing],
+  ([disconnect, reconnect, matured, missing]) => {
     const next: Row = {};
     if (disconnect === "pending") next.disconnect_state = "pending";
     if (reconnect === "pending") next.reconnect_state = "pending";
     if (matured === "1") next.pre_cancelled_matured = "1";
+    if (missing === "1") next.carrier_status_missing = "1";
     filters.value = next;
     applied.value = { ...next };
     page.value = 1;
@@ -452,6 +456,8 @@ onBeforeUnmount(() => {
       wide
       @close="activationRequestsOpen = false"
     >
+      <CardPeriodEdit v-if="canEdit" :iccids="activationSelection" :disabled="activationBusy"
+        @changed="async (message) => { await loadActivationRequests(); await load(); notice = message; }" />
       <p>
         请先在卡号列表对对应卡片执行“客户卡激活”，完成后再标记申请已处理；驳回不会改变卡片状态。
       </p>
@@ -460,20 +466,26 @@ onBeforeUnmount(() => {
         <ColumnTable list-key="Cards-1">
           <thead>
             <tr>
+              <th v-if="canEdit">选择</th>
               <th>ICCID</th>
               <th class="field-business">申请单位</th>
               <th class="field-state">申请时间</th>
               <th class="field-state">卡片状态</th>
+              <th class="field-state">客户开通时间</th>
+              <th class="field-state">客户周期结束时间</th>
               <th class="field-state">申请状态</th>
               <th class="table-actions-heading">操作</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="item in activationRequests" :key="item.id">
+              <td v-if="canEdit"><input type="checkbox" v-model="activationSelection" :value="item.iccid" :aria-label="`选择 ${item.iccid}`" /></td>
               <td>{{ item.iccid }}</td>
               <td>{{ item.agent_name }}</td>
               <td>{{ date(item.requested_at) }}</td>
               <td>{{ labels[String(item.card_status)] || item.card_status }}</td>
+              <td>{{ date(item.customer_open_card_date) }}</td>
+              <td>{{ date(item.expire_time) }}</td>
               <td>
                 {{ ({pending:"待处理",handled:"已处理",rejected:"已驳回"} as Row)[item.status] }}
               </td>
@@ -507,6 +519,8 @@ onBeforeUnmount(() => {
         <p>查看运营商信息与客户业务信息</p>
       </div>
         <div class="heading-actions card-heading-actions">
+        <CardPeriodEdit v-if="canEdit" :iccids="selected" :disabled="busy"
+          @changed="async (message) => { await load(); notice = message; }" />
         <details class="card-more-actions">
         <summary class="button">更多操作</summary>
         <div class="card-more-actions-menu" @click="($event.currentTarget as HTMLElement).parentElement?.removeAttribute('open')">
@@ -705,6 +719,13 @@ onBeforeUnmount(() => {
               >
             </div>
             <div class="advanced-filter-grid">
+              <label class="field">
+                运营商状态缺失
+                <select v-model="filters.carrier_status_missing">
+                  <option value="">全部</option>
+                  <option value="1">缺少运营商状态</option>
+                </select>
+              </label>
               <label class="field"
                 >预销户满期<select v-model="filters.pre_cancelled_matured">
                   <option value="">全部</option>
@@ -901,6 +922,20 @@ onBeforeUnmount(() => {
             /><template v-else>{{ format(details, c) }}</template>
           </dd></template
         >
+        <template v-for="[kind, title] in [['disconnect', '关停'], ['reconnect', '复通']]" :key="kind">
+          <template v-if="details[kind + '_manual_state'] || Number(details[kind + '_fail_count']) > 0">
+            <dt>{{ title }}失败次数</dt>
+            <dd>{{ details[kind + "_fail_count"] ?? 0 }}</dd>
+            <dt>{{ title }}最近失败</dt>
+            <dd>
+              {{ [details[kind + "_fail_last_at"], details[kind + "_fail_code"], details[kind + "_fail_msg"]].filter(Boolean).join(" · ") || "—" }}
+            </dd>
+            <dt>{{ title }}人工处置</dt>
+            <dd>
+              {{ [details[kind + "_manual_at"], details[kind + "_manual_by"]].filter(Boolean).join(" · ") || "—" }}
+            </dd>
+          </template>
+        </template>
       </dl></Modal
     >
     <Modal

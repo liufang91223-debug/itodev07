@@ -39,7 +39,7 @@ public class CtClient extends BaseCarrierClient {
         // CT gateway errors can use HTTP 797/799; parse their respCode before classifying.
         var raw=json.readerFor(Map.class).with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).<Map<String,Object>>readValue(response.body());
         if(raw==null)throw failure("电信响应为空","invalid_result");
-        String code=Objects.toString(raw.getOrDefault("code",raw.getOrDefault("respCode","-1")));
+        String code=Objects.toString(raw.getOrDefault("code",raw.getOrDefault("respCode", raw.getOrDefault("status","-1"))));
         Object data=raw.containsKey("result")?raw.get("result"):raw.get("data");
         CarrierResponse.Error error=switch(code){
           case "0","0000"->response.statusCode()!=200?CarrierResponse.Error.UPSTREAM:data==null&&!command?CarrierResponse.Error.INVALID_RESPONSE:CarrierResponse.Error.NONE;

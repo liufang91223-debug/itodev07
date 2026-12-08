@@ -15,7 +15,8 @@ const names: Record<string, string> = {
   both: "流量与卡状态",
   details: "卡资料、状态、流量及可用套餐信息",
   package: "运营商套餐信息",
-  group: "流量池归属",
+  group: "运营商群组",
+  status_incremental: "移动状态增量及缺失补查",
   apn: "APN 诊断",
   pcc: "PCC 诊断",
   communication: "通信状态",
@@ -99,6 +100,10 @@ const canSync = computed(
     session.can("cards", "edit") &&
     session.can("sim-card-inventories", "edit"),
 );
+const telecomGroup = computed(() =>
+  query.value === "group" && props.account.account_type !== "第三方API" &&
+  String(props.account.carrier_type).includes("电信"),
+);
 const selectedSpec = computed(() =>
   specs.value.find((s) => s.key === endpoint.value),
 );
@@ -140,7 +145,7 @@ async function choose(id: number) {
   }
 }
 async function submit() {
-  if (busy.value) return;
+  if (busy.value || (telecomGroup.value && !canSync.value)) return;
   busy.value = true;
   error.value = "";
   message.value = "";
@@ -161,8 +166,8 @@ async function submit() {
             : query.value,
         parameters: parsed,
         iccids: numbers.value.split(/[\s,，;；]+/).filter(Boolean),
-        all_cards: query.value === "endpoint" ? false : all.value,
-        sync: sync.value,
+        all_cards: query.value === "endpoint" ? false : telecomGroup.value || all.value,
+        sync: telecomGroup.value || sync.value,
         request_key: requestKey,
       }),
     });
@@ -218,12 +223,12 @@ onBeforeUnmount(() => {
     <template #actions="{ formId }">
       <template v-if="canEdit">
         <div class="actions">
-          <label v-if="canSync"
+          <label v-if="canSync && !telecomGroup"
             ><input v-model="sync" type="checkbox" />将成功结果写入本地</label
           >
           <button
             class="button primary"
-            :disabled="busy || (!modes.length && query !== 'endpoint')"
+            :disabled="busy || (telecomGroup && !canSync) || (!modes.length && query !== 'endpoint')"
             :form="`${formId}-1`"
           >
             {{ busy ? "提交中…" : "提交后台查询任务" }}
@@ -376,7 +381,8 @@ onBeforeUnmount(() => {
             </select></label
           >
         </div>
-        <template v-if="query !== 'endpoint'">
+        <p v-if="telecomGroup">按账户同步电信业务群组及成员到本地卡片。{{ canSync ? "" : "需要卡号和库存编辑权限。" }}</p>
+        <template v-else-if="query !== 'endpoint'">
           <label class="field"
             >ICCID（每行一张，支持逗号分隔）<textarea
               v-model="numbers"

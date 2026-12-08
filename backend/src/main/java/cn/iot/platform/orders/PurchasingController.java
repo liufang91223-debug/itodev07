@@ -27,6 +27,12 @@ public class PurchasingController {
     return Api.ok(service.productDetail(Actor.current(), id));
   }
 
+  @PostMapping("/api/v1/client/products/{id:[0-9]+}/pools")
+  @ResponseStatus(HttpStatus.CREATED)
+  Object createProductPool(@PathVariable long id,@RequestBody Map<String,Object> body) {
+    return Api.ok(service.createProductPool(Actor.current(),id,body));
+  }
+
   @GetMapping("/api/v1/client/shopping-cart")
   Object cart() {
     return Api.ok(service.cart(Actor.current()));

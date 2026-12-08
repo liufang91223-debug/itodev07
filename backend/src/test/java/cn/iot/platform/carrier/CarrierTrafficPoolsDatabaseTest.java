@@ -4,17 +4,36 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import cn.iot.platform.common.*;
 import cn.iot.platform.identity.Actor;
+import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
 import java.sql.DriverManager;
 import java.time.LocalDateTime;
 import java.util.*;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockMultipartFile;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 
 @EnabledIfEnvironmentVariable(named = "IOT_POOL_DB_TESTS", matches = "true")
 class CarrierTrafficPoolsDatabaseTest {
+  private MockMultipartFile workbook(String... iccids) throws Exception {
+    try (var book = new XSSFWorkbook(); var out = new ByteArrayOutputStream()) {
+      var sheet = book.createSheet();
+      var header = sheet.createRow(0);
+      header.createCell(0).setCellValue("无关字段");
+      header.createCell(1).setCellValue("ICCID");
+      for (int i = 0; i < iccids.length; i++) {
+        var row = sheet.createRow(i + 1);
+        row.createCell(0).setCellFormula("1/0");
+        row.createCell(1).setCellValue(iccids[i]);
+      }
+      book.write(out);
+      return new MockMultipartFile("file", "cards.xlsx", "", out.toByteArray());
+    }
+  }
+
   @SuppressWarnings("unchecked")
   private List<Map<String, Object>> items(Map<String, Object> result) {
     return (List<Map<String, Object>>) result.get("items");
@@ -35,7 +54,7 @@ class CarrierTrafficPoolsDatabaseTest {
         var db =
             new Db(
                 new NamedParameterJdbcTemplate(new SingleConnectionDataSource(connection, true)));
-        var service = new CarrierTrafficPools(db);
+        var service = new CarrierTrafficPools(db, new Audit(db));
         var viewer =
             new Actor(
                 1,
@@ -45,7 +64,7 @@ class CarrierTrafficPoolsDatabaseTest {
                 "OPERATOR",
                 Map.of("/carrier_traffic_pools", Map.of("view", true, "export", true)));
         String marker = "pool_test_" + UUID.randomUUID().toString().substring(0, 8);
-        long supplier = db.insert("suppliers", Map.of("name", marker));
+        long supplier = db.insert("suppliers", Map.of("name", marker, "code", marker));
         long account =
             db.insert(
                 "carrier_accounts",
@@ -236,6 +255,41 @@ class CarrierTrafficPoolsDatabaseTest {
             assertThrows(
                     Api.Failure.class, () -> service.cards(viewer, Long.MAX_VALUE, 1, 20, null))
                 .status);
+        long stockCard = db.insert("cards", Map.of("operator_id", operator, "iccid", "A" + number.substring(1), "status", "inventory"));
+        db.insert("sim_card_inventories", Map.of("card_id", stockCard, "supplier_id", supplier,
+            "carrier_account_id", account, "billing_mode", "预付"));
+        long foreignAccount = db.insert("carrier_accounts",
+            Map.of("name", marker + "其他账户", "supplier_id", supplier, "carrier_type", "移动"));
+        long foreignCard = db.insert("cards", Map.of("operator_id", operator, "iccid", "B" + number.substring(1), "status", "inventory"));
+        db.insert("sim_card_inventories", Map.of("card_id", foreignCard, "supplier_id", supplier,
+            "carrier_account_id", foreignAccount, "billing_mode", "预付"));
+        var ids = Map.<String, Object>of("card_ids", List.of(stockCard));
+        assertEquals(403, assertThrows(Api.Failure.class,
+            () -> service.changeMembership(viewer, pool, ids, true)).status);
+        assertEquals(1L, service.availableCards(editor, pool, 1, 20, number.substring(1)).get("total"));
+        assertEquals(409, assertThrows(Api.Failure.class,
+            () -> service.changeMembership(editor, pool, Map.of("card_ids", List.of(stockCard, foreignCard)), true)).status);
+        assertEquals(2L, service.cards(viewer, pool, 1, 20, null).get("total"));
+        String importedIccid = "A" + number.substring(1);
+        var file = workbook(importedIccid, importedIccid);
+        assertEquals(Api.ok(ids), service.previewMembership(editor, pool, true, file));
+        var foreignFile = workbook(importedIccid, "B" + number.substring(1));
+        assertTrue(assertThrows(Api.Failure.class,
+            () -> service.previewMembership(editor, pool, true, foreignFile)).getMessage().contains("第3行"));
+        assertThrows(Api.Failure.class, () -> service.previewMembership(editor, pool, false, file));
+        assertEquals(2L, service.cards(viewer, pool, 1, 20, null).get("total"));
+        service.changeMembership(editor, pool, ids, true);
+        service.changeMembership(editor, pool, ids, true);
+        assertEquals(3L, service.cards(viewer, pool, 1, 20, null).get("total"));
+        assertEquals(0L, service.availableCards(editor, pool, 1, 20, number.substring(1)).get("total"));
+        assertEquals(409, assertThrows(Api.Failure.class,
+            () -> service.changeMembership(editor, otherPool, ids, true)).status);
+        assertEquals(409, assertThrows(Api.Failure.class,
+            () -> service.changeMembership(editor, otherPool, ids, false)).status);
+        assertEquals(Api.ok(ids), service.previewMembership(editor, pool, false, file));
+        service.changeMembership(editor, pool, ids, false);
+        assertEquals(2L, service.cards(viewer, pool, 1, 20, null).get("total"));
+        assertEquals(1L, service.availableCards(editor, pool, 1, 20, number.substring(1)).get("total"));
       } finally {
         connection.rollback();
       }

@@ -22,7 +22,7 @@ public class CarrierScheduler {
     if(rule.equals("carrier_pool_sync"))return CarrierGateway.poolSyncSupported(row);
     if(CarrierGateway.third(row)&&YixiClient.CODE.equals(row.get("api_adapter")))return Set.of("status_change_interval","activate_time_fill_interval","reserved_2","package_sync_interval","monthly_usage_collect","daily_usage_collect").contains(rule);
     if(CarrierGateway.third(row))return Set.of("status_change_interval","activate_time_fill_interval","reserved_2").contains(rule)&&!(rule.equals("reserved_2")&&"SUNMAO".equals(row.get("api_adapter")));
-    if("电信".equals(CarrierGateway.carrier(row)))return !Set.of("token_refresh_interval","reserved_1","reserved_4","carrier_frozen_check").contains(rule);
+    if("电信".equals(CarrierGateway.carrier(row)))return !Set.of("token_refresh_interval","reserved_4","carrier_frozen_check").contains(rule);
     return "移动".equals(CarrierGateway.carrier(row));
   }
   @Scheduled(fixedDelayString="${carrier.scheduler-delay-ms:10000}")
@@ -41,6 +41,7 @@ public class CarrierScheduler {
         if(state.get("last_job_id")!=null&&db.count("SELECT COUNT(*) FROM carrier_query_jobs WHERE id=:job AND state IN ('queued','running')",Map.of("job",state.get("last_job_id")))>0)return;
         String request="schedule:"+key+":"+state.get("next_run_at").toString().replaceAll("[^0-9]","");
         var requestBody=new HashMap<String,Object>(Map.of("query",MODES.get(key),"all_cards",true,"sync",true,"request_key",request));
+        if(key.equals("status_change_interval")&&!CarrierGateway.third(routed)&&"移动".equals(CarrierGateway.carrier(routed)))requestBody.put("query","status_incremental");
         if(key.equals("activate_time_fill_interval"))requestBody.put("parameters",Map.of("activation_gap",true));
         long job=jobs.enqueue(0,account,requestBody,0);
         var q=new HashMap<String,Object>(p);q.put("job",job);

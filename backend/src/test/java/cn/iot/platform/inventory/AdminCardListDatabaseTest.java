@@ -51,7 +51,7 @@ class AdminCardListDatabaseTest {
         long
             agent =
                 db.insert("agents", Map.of("name", marker, "agent_level", 1, "path", "/" + marker)),
-            supplier = db.insert("suppliers", Map.of("name", marker));
+            supplier = db.insert("suppliers", Map.of("name", marker, "code", marker));
         long account =
             db.insert(
                 "carrier_accounts",
@@ -157,6 +157,21 @@ class AdminCardListDatabaseTest {
                     6,
                     "inbound_time",
                     "2026-12-03 23:59:59"));
+        var missingFilter = Map.of("carrier_status_missing", "1", "keyword", iccid);
+        assertEquals(0L, ((Map<?, ?>) service.list(actor, 1, 20, missingFilter)).get("total"));
+        db.update("UPDATE cards SET carrier_card_status=NULL WHERE id=:id", Map.of("id", card));
+        assertEquals(1L, ((Map<?, ?>) service.list(actor, 1, 20, missingFilter)).get("total"));
+        assertEquals(
+            ((Number) originalManualSummary.get("carrier_status_missing")).longValue() + 1,
+            service.manualSummary(actor).get("carrier_status_missing"));
+        db.update("UPDATE cards SET status='cancelled' WHERE id=:id", Map.of("id", card));
+        assertEquals(0L, ((Map<?, ?>) service.list(actor, 1, 20, missingFilter)).get("total"));
+        db.update("UPDATE cards SET status='pending',carrier_card_status='停机',"
+            + "disconnect_fail_last_at=NOW(6),disconnect_manual_by=:marker WHERE id=:id",
+            Map.of("id", card, "marker", marker));
+        var ledger = service.detail(actor, card);
+        assertNotNull(ledger.get("disconnect_fail_last_at"));
+        assertEquals(marker, ledger.get("disconnect_manual_by"));
         long filterBatch =
             db.insert(
                 "inventory_batches",
@@ -341,7 +356,7 @@ class AdminCardListDatabaseTest {
         imports.apply(actor, "activate_time", items, true);
         row = service.detail(actor, card);
         assertEquals(LocalDateTime.of(2026, 11, 2, 0, 0), row.get("g3_activate"));
-        assertEquals(LocalDateTime.of(2029, 1, 1, 0, 0), row.get("g3_expire"));
+        assertEquals(LocalDateTime.of(2028, 12, 31, 23, 59, 59), row.get("g3_expire"));
         assertEquals(LocalDateTime.of(2026, 2, 3, 0, 0), row.get("g2_activate"));
         assertEquals("停机", row.get("g3_status"));
         imports.apply(
@@ -365,6 +380,17 @@ class AdminCardListDatabaseTest {
           assertEquals("客户卡激活时间", sheet.getRow(0).getCell(activation).getStringCellValue());
           assertEquals("2026-11-02 00:00:00", sheet.getRow(1).getCell(activation).getStringCellValue());
         }
+        var dates = new CardCustomerDates(db, service);
+        var periods = new CardPeriods(db, new Audit(db), dates);
+        var manualEnd = LocalDateTime.of(2028, 10, 31, 23, 59, 59);
+        assertEquals(1, periods.update(actor, Map.of("iccids", List.of(iccid),
+            "opening", "2026-02-01T08:15:00", "ending", manualEnd.toString())).get("updated"));
+        dates.recalculate(List.of(card), false);
+        assertEquals(LocalDateTime.of(2026, 2, 1, 8, 15), service.detail(actor, card).get("g3_open"));
+        assertEquals(manualEnd, service.detail(actor, card).get("g3_expire"));
+        var outsider = new Actor(agent + 100000, "client", "test", "test", "CLIENT", Map.of());
+        assertThrows(Api.Failure.class, () -> periods.update(outsider,
+            Map.of("iccids", List.of(iccid), "opening", "2026-02-01T08:00:00")));
         var auth = SecurityContextHolder.getContext();
         var adminAuthentication = auth.getAuthentication();
         var client = new Actor(agent, "client", "test", "test", "CLIENT", Map.of());
@@ -384,6 +410,13 @@ class AdminCardListDatabaseTest {
         } finally {
           auth.setAuthentication(adminAuthentication);
         }
+        db.update("UPDATE base_products SET billing_mode='after_pay' WHERE id=:id", Map.of("id", bp));
+        dates.rollPostpaidCycles();
+        var currentCycleEnd = CardCustomerDates.monthEnd(
+            LocalDateTime.now(ZoneId.of("Asia/Shanghai")), 1);
+        assertEquals(currentCycleEnd, service.detail(actor, card).get("g3_expire"));
+        assertThrows(Api.Failure.class, () -> periods.update(actor,
+            Map.of("iccids", List.of(iccid), "ending", currentCycleEnd.plusMonths(1).toString())));
         var denied = new Actor(2, "admin", "test", "test", "ADMIN", Map.of());
         assertThrows(Api.Failure.class, () -> service.list(denied, 1, 20, Map.of()));
         assertThrows(

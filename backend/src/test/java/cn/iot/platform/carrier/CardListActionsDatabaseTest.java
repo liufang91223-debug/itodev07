@@ -58,7 +58,7 @@ class CardListActionsDatabaseTest {
             mock(CtClient.class),
             new DataSourceTransactionManager(source),
             true)) {
-      supplier = db.insert("suppliers", Map.of("name", marker));
+      supplier = db.insert("suppliers", Map.of("name", marker, "code", marker));
       account =
           db.insert(
               "carrier_accounts",

@@ -246,19 +246,11 @@ onMounted(load);
                 ><b>付款登记</b
                 ><small>确认付款情况，支持预付及后付</small></span
               ><ArrowUpRight :size="18" /></RouterLink
-            ><RouterLink to="/client/credit-logs"
-              ><span
-                ><b>信用流水</b><small>查询信用还款和相关资金记录</small></span
-              ><ArrowUpRight :size="18" /></RouterLink
             ><RouterLink to="/client/wallet-logs"
               ><span
                 ><b>全部资金流水</b><small>核对账户每一笔余额变动</small></span
               ><ArrowUpRight :size="18" /></RouterLink
-            ><RouterLink to="/client/credit-records"
-              ><span
-                ><b>授信记录</b><small>查看历史授信额度与分配说明</small></span
-              ><ArrowUpRight :size="18"
-            /></RouterLink>
+            >
           </section>
         </div>
       </template>

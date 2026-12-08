@@ -58,7 +58,7 @@ public class Purchasing {
   private Map<String, Object> lockClient(Actor actor) {
     actor.requireClient();
     return db.one(
-        "SELECT id,agent_level,postpaid_permission,manager_id FROM agents WHERE id=:id AND status=1 AND"
+        "SELECT id,agent_level,postpaid_permission,manager_id,overage_exempt FROM agents WHERE id=:id AND status=1 AND"
             + " deleted_at IS NULL FOR UPDATE",
         Map.of("id", actor.id()));
   }
@@ -67,12 +67,13 @@ public class Purchasing {
     actor.requireClient();
     return db.one(
         "SELECT"
-            + " ap.id,ap.base_product_id,ap.price,ap.status,b.name,b.carrier_type,b.traffic_property,b.billing_mode,b.billing_rule,b.user_business_type,b.service_cycle,b.package_capacity,b.capacity_unit,b.sharing_type"
+            + " ap.id,ap.base_product_id,ap.price,ap.status,b.name,b.carrier_type,b.traffic_property,b.billing_mode,b.billing_rule,b.user_business_type,b.service_cycle,b.package_capacity,b.capacity_unit,b.sharing_type,b.is_has_voice_function"
             + " FROM agent_products ap JOIN base_products b ON b.id=ap.base_product_id WHERE"
             + " ap.id=:id AND ap.agent_id=:agent AND ap.status='有效' AND b.status='有效' FOR SHARE",
         Map.of("id", id, "agent", actor.id()));
   }
 
+  @SuppressWarnings("unchecked")
   public Map<String, Object> products(Actor actor, int page, int size, String keyword) {
     policy.account(actor);
     var args = new HashMap<String, Object>();
@@ -83,28 +84,72 @@ public class Purchasing {
       filter = " AND b.name LIKE :keyword";
       args.put("keyword", "%" + keyword.trim() + "%");
     }
-    return db.paginate(
+    var result = db.paginate(
         "FROM agent_products ap JOIN base_products b ON b.id=ap.base_product_id WHERE"
             + " ap.agent_id=:agent AND ap.status='有效' AND b.status='有效'"
             + filter,
-        "ap.id,ap.base_product_id,ap.price,ap.status,b.name,b.carrier_type,b.billing_mode,b.user_business_type,b.service_cycle,b.package_capacity,b.capacity_unit,b.sharing_type",
+        "ap.id,ap.base_product_id,ap.price,ap.status,b.name,b.carrier_type,b.billing_mode,b.billing_rule,b.user_business_type,b.service_cycle,b.package_capacity,b.capacity_unit,b.sharing_type",
         "ap.id DESC",
         args,
         page,
         size);
+    var items = (List<Map<String, Object>>) result.get("items");
+    for (var item : items) item.putAll(pricing(item, PricingView.LIST));
+    return result;
   }
+
+  private static final String ELIGIBLE_POOLS =
+      " FROM agent_traffic_pools WHERE agent_id=:agent AND base_product_id=:product AND status='正常'";
 
   public Map<String, Object> productDetail(Actor actor, long id) {
     policy.account(actor);
     var result = new HashMap<>(product(actor, id));
-    result.putAll(pricing(result));
+    result.putAll(pricing(result, PricingView.DETAIL));
+    result.put(
+        "pools",
+        db.rows(
+            "SELECT id,pool_name AS name" + ELIGIBLE_POOLS + " ORDER BY pool_name,id",
+            Map.of("agent", actor.id(), "product", result.get("base_product_id"))));
     result.put("materials", MATERIALS);
     return result;
   }
 
+  @Transactional
+  public Map<String,Object> createProductPool(Actor actor,long id,Map<String,Object> body) {
+    var account=lockClient(actor);
+    Values.only(body,Set.of("name"));
+    var product=product(actor,id);
+    var pool=createPool(actor.id(),Values.id(product,"base_product_id"),account,product,
+        Values.text(body,"name",50,true));
+    audit.record(actor,"purchase_customer_pool_create","agent_traffic_pools",Values.id(pool,"id"));
+    return pool;
+  }
+
+  // The caller holds the customer row lock for both customer and admin creation.
+  Map<String,Object> createPool(long agent,long baseProduct,Map<String,Object> customer,
+      Map<String,Object> product,String name) {
+    if (!db.rows("SELECT id FROM agent_traffic_pools WHERE agent_id=:agent AND pool_name=:name FOR UPDATE",
+        Map.of("agent",agent,"name",name)).isEmpty())
+      throw Api.conflict("该客户已存在同名流量池，请更换名称或选择已有流量池");
+    String code=product.get("name").toString();
+    String packageCode=code.substring(0,code.offsetByCodePoints(0,Math.min(32,code.codePointCount(0,code.length()))));
+    long pool=db.insert("agent_traffic_pools",Map.of(
+        "agent_id",agent,"base_product_id",baseProduct,"pool_name",name,"package_code",packageCode,
+        "package_capacity",amount(product,"package_capacity"),
+        "capacity_unit",Objects.toString(product.get("capacity_unit"),"MB"),
+        "overage_exempt",enabled(customer.get("overage_exempt"))?1:0,"status","正常"));
+    return Map.of("id",pool,"name",name,"base_product_id",baseProduct);
+  }
+
+  private enum PricingView { CHECKOUT, DETAIL, LIST }
+
   // Preserve the original Agent -> Base favorable price -> Base tier fallback order.
   // A tier price is the complete tier price; cart unit_price snapshots that value.
   private Map<String, Object> pricing(Map<String, Object> product) {
+    return pricing(product, PricingView.CHECKOUT);
+  }
+
+  private Map<String, Object> pricing(Map<String, Object> product, PricingView view) {
     long ap = Values.id(product, "id"), bp = Values.id(product, "base_product_id");
     var args = Map.of("ap", ap, "bp", bp);
     var own =
@@ -122,8 +167,12 @@ public class Purchasing {
             "SELECT period_count,price,function_fee,card_price,overspeed_fee,overspeed_unit FROM"
                 + " base_product_tiers WHERE base_product_id=:bp ORDER BY period_count,id",
             args);
+    if (own.isEmpty() && base.isEmpty() && tiers.isEmpty()) {
+      if (view == PricingView.LIST) return Map.of();
+      throw Api.conflict("套餐尚未配置价格，请联系管理员");
+    }
     var cards =
-        db.rows(
+        view == PricingView.LIST ? List.of() : db.rows(
             own.isEmpty()
                 ? "SELECT card_type_name,is_enabled,distributor_price FROM base_product_card_prices"
                     + " WHERE base_product_id=:bp ORDER BY card_type_id,id"
@@ -148,11 +197,11 @@ public class Purchasing {
         var first = base.getFirst();
         cycles = Values.id(first, "cycles");
         price = amount(first, "distributor_price").multiply(BigDecimal.valueOf(cycles));
-      } else if (!tiers.isEmpty()) {
+      } else {
         var first = tiers.getFirst();
         cycles = Values.id(first, "period_count");
         price = amount(first, "price").multiply(BigDecimal.valueOf(cycles));
-      } else throw Api.conflict("套餐尚未配置价格，请联系管理员");
+      }
       if (!tiers.isEmpty()) function = amount(tiers.getFirst(), "function_fee");
       var fee =
           db.rows(
@@ -166,7 +215,35 @@ public class Purchasing {
     result.put("unit_price", Values.money(price, "套餐价格", true));
     result.put("function_fee", Values.money(function, "功能费", true));
     result.put("tier_period_count", cycles);
-    result.put("card_prices", cards);
+    if (view != PricingView.LIST) result.put("card_prices", cards);
+    if (view == PricingView.LIST) {
+      boolean favorable = !own.isEmpty() || !base.isEmpty();
+      var priceRows = !own.isEmpty() ? own : !base.isEmpty() ? base : tiers;
+      String periodColumn = favorable ? "cycles" : "period_count";
+      String priceColumn = favorable ? "distributor_price" : "price";
+      result.put("price_tiers", priceRows.stream().map(row -> {
+        long periods = Values.id(row, periodColumn);
+        return Map.of("period_count", periods, "price",
+            Values.money(amount(row, priceColumn).multiply(BigDecimal.valueOf(periods)), "套餐价格", true));
+      }).toList());
+    }
+    if (view != PricingView.CHECKOUT) {
+      var overage =
+          db.rows(
+              "SELECT excess_distributor_price AS overspeed_fee,"
+                  + " CONCAT(NULLIF(excess_rate_quantity,0),"
+                  + " COALESCE(NULLIF(excess_rate_unit,''),'MB')) AS overspeed_unit FROM "
+                  + (own.isEmpty()
+                      ? "base_product_excess_pricings WHERE base_product_id=:bp"
+                      : "agent_product_excess_pricings WHERE agent_product_id=:ap"),
+              args);
+      if (!overage.isEmpty() && overage.getFirst().get("overspeed_fee") != null) {
+        result.putAll(overage.getFirst());
+      } else if (own.isEmpty() && !tiers.isEmpty()) {
+        result.put("overspeed_fee", tiers.getFirst().get("overspeed_fee"));
+        result.put("overspeed_unit", tiers.getFirst().get("overspeed_unit"));
+      }
+    }
     return result;
   }
 
@@ -181,8 +258,7 @@ public class Purchasing {
     if ("shared".equals(sharing) && pool == null) throw Api.bad("共享卡必须选择客户流量池");
     if (pool != null
         && db.count(
-                "SELECT COUNT(*) FROM agent_traffic_pools WHERE id=:id AND agent_id=:agent AND"
-                    + " base_product_id=:product AND status='正常'",
+                "SELECT COUNT(*)" + ELIGIBLE_POOLS + " AND id=:id",
                 Map.of(
                     "id",
                     Values.integer(pool, "agent_pool_id", 1, Long.MAX_VALUE),
@@ -288,9 +364,11 @@ public class Purchasing {
     return db.rows(
         "SELECT"
             + " c.id,c.agent_product_id,c.base_product_id,c.quantity,c.period_count,c.card_material,c.card_size,c.remark,c.unit_price,c.sharing_type,c.agent_pool_id,c.created_at,b.name"
-            + " product_name,b.billing_mode,ap.status product_status FROM shopping_cart_items c"
+            + " product_name,b.billing_mode,ap.status product_status,p.pool_name FROM shopping_cart_items c"
             + " JOIN agent_products ap ON ap.id=c.agent_product_id JOIN base_products b ON"
-            + " b.id=c.base_product_id WHERE c.agent_id=:agent ORDER BY c.id DESC",
+            + " b.id=c.base_product_id LEFT JOIN agent_traffic_pools p ON p.id=c.agent_pool_id"
+            + " AND p.agent_id=c.agent_id AND p.base_product_id=c.base_product_id"
+            + " WHERE c.agent_id=:agent ORDER BY c.id DESC",
         Map.of("agent", actor.id()));
   }
 

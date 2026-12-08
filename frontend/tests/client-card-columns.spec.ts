@@ -87,12 +87,12 @@ test("客户端卡号展示指定字段及客户套餐数据，保留零值、�
     "流量池",
     "套餐流量",
     "加油包",
-    "开卡时间",
     "SIM卡状态",
     "联网状态",
     "激活时间",
     "业务模式",
-    "套餐到期时间",
+    "开通时间",
+    "到期时间",
     "剩余周期",
     "本月已用流量",
     "当月剩余流量",
@@ -112,11 +112,11 @@ test("客户端卡号展示指定字段及客户套餐数据，保留零值、�
     card.customer_pool_name,
     "2.50 GB",
     "128.25 MB",
-    "2026-11-30 10:20:30",
     "在用",
     "停机",
     "2026-12-01 11:22:33",
     "—",
+    "2026-11-30 10:20:30",
     "—",
     "—",
     "—",
@@ -126,7 +126,7 @@ test("客户端卡号展示指定字段及客户套餐数据，保留零值、�
   ]);
   await expect(rows.nth(1).locator("td").nth(8)).toHaveText("0.00 MB");
   await expect(rows.nth(1).locator("td").nth(9)).toHaveText("0.00 MB");
-  await expect(rows.nth(1).locator("td").nth(13)).toHaveText("—");
+  await expect(rows.nth(1).locator("td").nth(12)).toHaveText("—");
   await expect(rows.first().locator(".status-badge")).toHaveText([
     "在用",
     "停机",
@@ -216,3 +216,33 @@ test("仅可测试卡显示右上角激活按钮且不会重复激活", async ({
   await expect(page.getByRole("button", { name: "激活此卡片" })).toHaveCount(0);
   await expect(page.getByRole("status")).toContainText("卡片已激活");
 });
+
+for (const level of [2, 3]) {
+  test(`客户层级 ${level} 仅显示开放的菜单`, async ({ page }) => {
+    await page.addInitScript(() => {
+      sessionStorage.setItem("iot_token", "client-navigation-fixture");
+      sessionStorage.setItem("iot_area", "client");
+    });
+    await page.route("**/api/v1/**", (route) => route.fulfill({
+      json: {
+        code: 0,
+        items: [],
+        total: 0,
+        data: { user: { name: "测试客户", agent_level: level, id: 1 }, permissions: {} },
+      },
+    }));
+
+    await page.goto("/client");
+    await expect(page).toHaveURL(/\/client\/cards$/);
+    const nav = page.getByRole("navigation", { name: "主导航" });
+    const expected = level === 2 ? ["单位管理", "卡号管理"] : ["卡号管理"];
+    await expect(nav.locator(".nav-group-toggle")).toHaveText(expected);
+    await expect(nav.getByRole("link", { name: "工作台" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "批量修改卡片时间" })).toHaveCount(0);
+
+    await page.goto("/client/products");
+    await expect(page).toHaveURL(/\/client\/cards$/);
+    await page.goto("/client/sub-units");
+    await expect(page).toHaveURL(level === 2 ? /\/client\/sub-units$/ : /\/client\/cards$/);
+  });
+}

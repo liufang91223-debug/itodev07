@@ -380,7 +380,7 @@ function switchTab(value: string) {
     <template #default>
       <div v-if="error" class="alert error" role="alert">{{ error }}</div>
       <p>
-        套餐由“通用套餐（运营商）”维护；导入后只建立账户绑定，可单独维护账户资费。
+        套餐由“运营商套餐”维护；导入后只建立账户绑定，可单独维护账户资费。
       </p>
       <form
         class="form-actions"

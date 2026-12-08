@@ -7,6 +7,7 @@ import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /** Carrier pools, supplier readings, local membership and editable accounting settings. */
 @Service
@@ -22,9 +23,11 @@ public class CarrierTrafficPools {
       "FROM carrier_traffic_pools p LEFT JOIN suppliers s ON s.id=p.supplier_id "
           + "LEFT JOIN carrier_accounts a ON a.id=p.carrier_account_id WHERE 1=1";
   private final Db db;
+  private final Audit audit;
 
-  public CarrierTrafficPools(Db db) {
+  public CarrierTrafficPools(Db db, Audit audit) {
     this.db = db;
+    this.audit = audit;
   }
 
   private record Query(String from, Map<String, Object> args) {}
@@ -233,6 +236,89 @@ public class CarrierTrafficPools {
         args,
         page,
         size);
+  }
+
+  private static final String BINDABLE = """
+      FROM cards c JOIN sim_card_inventories i ON i.card_id=c.id
+      WHERE c.deleted_at IS NULL AND i.carrier_account_id=:account
+        AND COALESCE(c.status,'') NOT IN ('cancelled','pre_cancelled','已销户','已销卡','预销户')
+      """;
+
+  public Map<String, Object> availableCards(Actor actor, long id, int page, int size, String keyword) {
+    actor.require(MODULE, "view");
+    actor.require(MODULE, "edit");
+    var pool = db.one("SELECT carrier_account_id FROM carrier_traffic_pools WHERE id=:id", Map.of("id", id));
+    var args = new HashMap<String, Object>();
+    args.put("account", pool.get("carrier_account_id"));
+    String from = BINDABLE + " AND c.pool_id IS NULL";
+    String term = keyword(keyword);
+    if (!term.isEmpty()) {
+      args.put("keyword", "%" + term + "%");
+      from += " AND (c.iccid LIKE :keyword OR c.msisdn LIKE :keyword OR c.imsi LIKE :keyword)";
+    }
+    return db.paginate(from, "c.id,c.iccid,c.msisdn,c.imsi,c.status", "c.id DESC", args, page, size);
+  }
+
+  @Transactional(readOnly = true)
+  public Object previewMembership(Actor actor, long poolId, boolean bind,
+      org.springframework.web.multipart.MultipartFile file) {
+    actor.require(MODULE, "view");
+    actor.require(MODULE, "edit");
+    var pool = db.one("SELECT carrier_account_id FROM carrier_traffic_pools WHERE id=:pool", Map.of("pool", poolId));
+    var entries = new LinkedHashMap<String, IccidWorkbook.Entry>();
+    for (var entry : IccidWorkbook.parse(file, 1000).rows()) {
+      if (!entry.error().isEmpty()) throw Api.bad("第" + entry.row() + "行：" + entry.error());
+      entries.putIfAbsent(entry.iccid().toUpperCase(Locale.ROOT), entry);
+    }
+    var args = new HashMap<String, Object>(Map.of("pool", poolId, "iccids", entries.keySet()));
+    args.put("account", pool.get("carrier_account_id"));
+    var matches = new HashMap<String, List<Long>>();
+    for (var card : db.rows("SELECT c.id,c.iccid " + membershipFilter(bind)
+        + " AND UPPER(c.iccid) IN (:iccids)", args)) {
+      matches.computeIfAbsent(card.get("iccid").toString().toUpperCase(Locale.ROOT), key -> new ArrayList<>())
+          .add(Values.id(card, "id"));
+    }
+    var ids = new ArrayList<Long>();
+    for (var item : entries.entrySet()) {
+      var entry = item.getValue();
+      var found = matches.getOrDefault(item.getKey(), List.of());
+      if (found.size() != 1) throw Api.bad("第" + entry.row() + "行 ICCID " + entry.iccid()
+          + (found.isEmpty() ? (bind ? " 不存在或不符合入池条件" : " 不在当前池") : " 对应多张卡，请核对卡片资料"));
+      ids.add(found.getFirst());
+    }
+    return Api.ok(Map.of("card_ids", ids));
+  }
+
+  private static String membershipFilter(boolean bind) {
+    return bind
+        ? BINDABLE + " AND (c.pool_id IS NULL OR c.pool_id=:pool)"
+        : " FROM cards c WHERE c.deleted_at IS NULL AND c.pool_id=:pool";
+  }
+
+  @Transactional
+  public Object changeMembership(Actor actor, long poolId, Map<String, Object> body, boolean bind) {
+    actor.require(MODULE, "view");
+    actor.require(MODULE, "edit");
+    Values.only(body, Set.of("card_ids"));
+    if (!(body.get("card_ids") instanceof List<?> raw) || raw.isEmpty() || raw.size() > 1000)
+      throw Api.bad("每次请选择1至1000张卡");
+    var ids = new TreeSet<Long>();
+    for (Object value : raw) ids.add(Values.integer(value, "卡片ID", 1, Long.MAX_VALUE));
+    var pool = db.one("SELECT carrier_account_id FROM carrier_traffic_pools WHERE id=:pool FOR UPDATE", Map.of("pool", poolId));
+    var args = new HashMap<String, Object>(Map.of("pool", poolId, "ids", ids));
+    args.put("account", pool.get("carrier_account_id"));
+    var cards = db.rows("SELECT c.id,c.pool_id " + membershipFilter(bind) + " AND c.id IN (:ids) ORDER BY c.id FOR UPDATE", args);
+    if (cards.size() != ids.size()) throw Api.conflict(bind
+        ? "部分卡片已入其他池、归属其他账户或已不可用，请刷新后重新选择"
+        : "部分卡片已不在当前池，请刷新后重新选择");
+    var changed = cards.stream().filter(card -> !bind || card.get("pool_id") == null)
+        .map(card -> Values.id(card, "id")).toList();
+    if (!changed.isEmpty()) {
+      args.put("ids", changed);
+      db.update("UPDATE cards SET pool_id=" + (bind ? ":pool" : "NULL") + ",updated_at=NOW(6) WHERE id IN (:ids)", args);
+      for (long card : changed) audit.record(actor, bind ? "carrier_pool_card_bind" : "carrier_pool_card_unbind", "cards", card);
+    }
+    return Api.ok(Map.of("affected", changed.size(), "pool_id", poolId));
   }
 
   public List<Map<String, Object>> export(

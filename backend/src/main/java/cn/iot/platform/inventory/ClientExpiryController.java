@@ -62,7 +62,7 @@ public class ClientExpiryController {
     var rows=db.rows("SELECT c.iccid,c.msisdn,c.imsi,"+PACKAGE+" base_product_name,c.customer_activate_time,c.expire_time,"+LEVEL+" remaining_months"+from+" ORDER BY c.expire_time,c.id",args);
     try (var book=new SXSSFWorkbook(100); var out=new ByteArrayOutputStream()) {
       var keys=List.of("iccid","msisdn","imsi","base_product_name","customer_activate_time","expire_time","remaining_months");
-      var titles=List.of("ICCID","手机号码","IMSI","客户套餐","客户激活时间","套餐到期时间","到期档位");
+      var titles=List.of("ICCID","手机号码","IMSI","套餐名称","开通时间","到期时间","到期档位");
       var export = new ExportSheet(book, "到期卡片", sheet -> {
         var header = sheet.createRow(0);
         for (int i = 0; i < titles.size(); i++) {

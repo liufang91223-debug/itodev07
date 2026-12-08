@@ -5,6 +5,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { request, date, money, type Row } from "../api/http";
 import { useSession } from "../stores/session";
+import CardPeriodEdit from "../components/CardPeriodEdit.vue";
 import DataPage from "./DataPage.vue";
 import Modal from "../components/Modal.vue";
 import InventoryBatchDetails from "../components/InventoryBatchDetails.vue";
@@ -20,6 +21,7 @@ const history = computed(() => route.query.scope === "history");
 const canCreate = computed(
   () => visible.value && session.can("sim-card-inventories", "create"),
 );
+const canEditDates = computed(() => visible.value && session.can("cards", "edit"));
 const canQuery = computed(
   () => visible.value && session.can("carrier-accounts", "edit"),
 );
@@ -134,7 +136,10 @@ const detailFields: [string, string][] = [
   ["cycle_quantity", "周期数量"],
   ["apn_params", "APN参数"],
   ["other_services", "其他服务"],
-  ["open_date", "开卡时间"],
+  ["open_date", "运营商开卡时间"],
+  ["carrier_expire_time", "供应商到期时间"],
+  ["customer_open_card_date", "客户开通时间"],
+  ["expire_time", "客户周期结束时间"],
   ["silence_period", "运营商沉默期（月）"],
   ["test_months", "运营商测试期（月）"],
   ["test_traffic", "测试流量（MB）"],
@@ -468,17 +473,19 @@ async function runQuery(sync: boolean) {
       :key="`${version}-${route.query.batch_id || ''}-${history}`"
       :external-editor="canCreate"
       external-create-only
-      :selectable="canQuery && !history ? canSelectCard : undefined"
+      :selectable="canEditDates ? (row) => !!row.iccid : canQuery && !history ? canSelectCard : undefined"
       @create="openInbound"
     >
       <template
-        v-if="canQuery && !history"
+        v-if="canEditDates || (canQuery && !history)"
         #table-actions="{ selected: cards, busy: loading, refresh }"
       >
         <div class="form-actions manual-actions">
-          <button
+          <CardPeriodEdit v-if="canEditDates" :iccids="cards.map(row => row.iccid)" :disabled="loading"
+            @changed="async (message) => { await refresh(); notice = message; }" />
+          <button v-if="canQuery && !history"
             class="button primary"
-            :disabled="loading || !cards.length"
+            :disabled="loading || !cards.length || !cards.every(canSelectCard)"
             @click="openManual(cards, refresh)"
           >
             手动获取供应商信息（{{ cards.length }}）
@@ -859,7 +866,7 @@ async function runQuery(sync: boolean) {
         <div v-for="[key, label] in detailFields" :key="key" class="field">
           <span>{{ label }}</span
           ><strong>{{
-            ["inbound_time", "outbound_time"].includes(key)
+            ["inbound_time", "outbound_time", "open_date", "customer_open_card_date", "expire_time", "carrier_expire_time"].includes(key)
               ? date(stockDetail[key])
               : (stockDetail[key] ?? "—")
           }}</strong>

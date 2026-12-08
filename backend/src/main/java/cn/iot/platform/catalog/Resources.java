@@ -51,8 +51,6 @@ public class Resources {
                   Map.of(
                       "name",
                       200,
-                      "code",
-                      50,
                       "status",
                       -3,
                       "contracting_party_id",
@@ -137,7 +135,28 @@ public class Resources {
               "wallet-logs",
               new Spec(
                   "wallet_logs",
-                  "r.id,COALESCE(r.business_no,CAST(r.id AS CHAR)) business_no,r.wallet_id,w.agent_id,r.amount,r.balance_before,r.balance_after,r.log_type,r.ref_id,r.remark,r.created_at,r.updated_at",
+                  "r.id,COALESCE(r.business_no,CAST(r.id AS CHAR)) business_no,r.wallet_id,w.agent_id,r.amount,r.balance_before,r.balance_after,r.log_type,r.ref_id,r.remark,r.created_at,r.updated_at,"
+                      + """
+                        CASE r.log_type
+                          WHEN 'recharge' THEN '充值'
+                          WHEN 'withdraw' THEN '提现'
+                          WHEN 'profit' THEN '分润'
+                          WHEN 'refund' THEN '退款'
+                          WHEN 'order_deduct' THEN '订单扣款'
+                          WHEN 'order_refund' THEN '订单退款'
+                          WHEN 'order_lock' THEN '订单锁定'
+                          WHEN 'order_unlock' THEN '订单解锁'
+                          WHEN 'admin' THEN '管理操作'
+                          WHEN 'renewal_deduct' THEN '续费扣款'
+                          WHEN 'renewal_refund' THEN '续费退款'
+                          WHEN 'topup_deduct' THEN '加油包扣款'
+                          WHEN 'topup_refund' THEN '加油包退款'
+                          WHEN 'plan_change_deduct' THEN '套餐变更补款'
+                          WHEN 'plan_change_refund' THEN '套餐变更退款'
+                          WHEN 'bill_payment' THEN '账单支付'
+                          WHEN 'credit_repay' THEN '信用还款'
+                        END AS log_type_name
+                        """,
                   "r.remark",
                   true,
                   Map.of(),
