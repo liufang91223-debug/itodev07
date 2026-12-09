@@ -3,14 +3,18 @@ package cn.iot.platform.inventory;
 import cn.iot.platform.common.Api;
 import cn.iot.platform.common.Audit;
 import cn.iot.platform.common.Db;
+import cn.iot.platform.common.IccidWorkbook;
+import cn.iot.platform.common.ListFilters;
 import cn.iot.platform.common.Values;
 import cn.iot.platform.identity.Actor;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 @RestController
 @RequestMapping("/api/v1/client/agent-pools")
@@ -62,10 +66,14 @@ public class ClientPoolMembership {
         + " AND status='正常' AND base_product_id IS NOT NULL" + (lock ? " FOR UPDATE" : ""), args);
   }
 
+  Object available(long id, int page, String keyword) {
+    return available(id, page, keyword, Map.of());
+  }
+
   @GetMapping("/{id:[0-9]+}/available-cards")
   @Transactional(readOnly = true)
   Object available(@PathVariable long id, @RequestParam(defaultValue = "1") int page,
-                   @RequestParam(required = false) String keyword) {
+                   @RequestParam(required = false) String keyword, @RequestParam Map<String, String> filters) {
     var actor = Actor.current();
     actor.requireClient();
     var args = new LinkedHashMap<String, Object>(Map.of("pool", id, "agent", actor.id()));
@@ -77,7 +85,37 @@ public class ClientPoolMembership {
       args.put("keyword", term + "%");
       from += " AND (c.iccid LIKE :keyword OR c.msisdn LIKE :keyword OR c.imsi LIKE :keyword)";
     }
-    return db.paginate(from, "c.id,c.iccid,c.msisdn,c.imsi", "c.id DESC", args, page, 20);
+    var independent = new ListFilters(filters, args)
+        .like("iccid", "c.iccid").like("msisdn", "c.msisdn").like("imsi", "c.imsi");
+    return db.paginate(from + independent, "c.id,c.iccid,c.msisdn,c.imsi", "c.id DESC", args, page, 20);
+  }
+
+  @PostMapping("/{id:[0-9]+}/import-iccids")
+  @Transactional(readOnly = true)
+  Object importIccids(@PathVariable long id, @RequestParam("file") MultipartFile file) {
+    var actor = Actor.current();
+    actor.requireClient();
+    var args = new LinkedHashMap<String, Object>(Map.of("pool", id, "agent", actor.id()));
+    usablePool(args, false);
+
+    var entries = IccidWorkbook.parse(file, 100).rows();
+    var rowByIccid = new LinkedHashMap<String, Integer>();
+    for (var entry : entries) {
+      if (!entry.error().isEmpty()) throw Api.bad("第" + entry.row() + "行：" + entry.error());
+      rowByIccid.putIfAbsent(entry.iccid().toUpperCase(Locale.ROOT), entry.row());
+    }
+
+    args.put("iccids", rowByIccid.keySet());
+    var cards = db.rows("SELECT c.id,c.iccid " + ELIGIBLE
+        + " AND " + UNASSIGNED + " AND c.iccid IN (:iccids)", args);
+    var cardIds = new LinkedHashMap<String, Long>();
+    for (var card : cards)
+      cardIds.put(card.get("iccid").toString().toUpperCase(Locale.ROOT), Values.id(card, "id"));
+    for (var entry : rowByIccid.entrySet()) {
+      if (!cardIds.containsKey(entry.getKey()))
+        throw Api.bad("第" + entry.getValue() + "行的 ICCID 不在可分配卡片中，请核对后重新导入");
+    }
+    return Api.ok(Map.of("card_ids", rowByIccid.keySet().stream().map(cardIds::get).toList()));
   }
 
   @PostMapping("/{id:[0-9]+}/cards")

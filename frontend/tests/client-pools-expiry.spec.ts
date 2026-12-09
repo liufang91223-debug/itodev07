@@ -1,4 +1,17 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
+
+async function expectAligned(dialog: Locator, action: string) {
+  const filter = dialog.getByLabel("ICCID", { exact: true });
+  const query = dialog.getByRole("button", { name: "查询", exact: true });
+  const tool = dialog.getByRole("button", { name: action });
+  await expect(tool).toBeVisible();
+  const [fieldBox, queryBox, toolBox] = await Promise.all(
+    [filter, query, tool].map((control) => control.boundingBox()),
+  );
+  const center = (box: NonNullable<typeof fieldBox>) => box.y + box.height / 2;
+  expect(Math.abs(center(fieldBox!) - center(queryBox!))).toBeLessThan(1);
+  expect(Math.abs(center(fieldBox!) - center(toolBox!))).toBeLessThan(1);
+}
 
 async function fixture(page: Page) {
   const calls: URL[] = [];
@@ -31,6 +44,7 @@ test("客户流量池支持搜索、查看卡片及分页", async ({ page }) => 
   await page.getByRole("button", { name: "查看池内卡" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("已激活");
+  await expectAligned(dialog, "列设置");
   await expect(dialog).toContainText("89860000000000000000");
   await dialog.getByLabel("ICCID").fill("898600");
   await dialog.getByRole("button", { name: "查询" }).click();
@@ -61,12 +75,19 @@ test("客户可从流量池列表建池并分配卡片", async ({ page }) => {
   const iccid = "89860000000000000000";
   let created = false;
   let assigned = false;
+  let lastCardSearch: URLSearchParams | undefined;
   await page.route("**/api/v1/client/agent-pools**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith("/products"))
       return route.fulfill({ json: { code: 0, total: 1, items: [{ id: 7, name: "测试套餐", package_capacity: 1, capacity_unit: "GB" }] } });
-    if (path.endsWith("/available-cards"))
+    if (path.endsWith("/available-cards")) {
+      lastCardSearch = new URL(route.request().url()).searchParams;
       return route.fulfill({ json: { code: 0, total: 1, items: [{ id: 9, iccid }] } });
+    }
+    if (path.endsWith("/import-iccids")) {
+      expect(route.request().headers()["content-type"]).toContain("multipart/form-data");
+      return route.fulfill({ json: { code: 0, data: { card_ids: [9] } } });
+    }
     if (path.endsWith("/cards") && route.request().method() === "POST") {
       expect(route.request().postDataJSON()).toEqual({ card_ids: [9] });
       assigned = true;
@@ -88,7 +109,21 @@ test("客户可从流量池列表建池并分配卡片", async ({ page }) => {
   await dialog.getByRole("button", { name: "创建流量池" }).click();
   await expect(page.getByRole("status")).toContainText("已创建流量池");
   await page.getByRole("button", { name: "分配卡片" }).click();
-  await dialog.getByRole("checkbox", { name: `选择卡片 ${iccid}` }).check();
+  await expectAligned(dialog, "导入 Excel");
+  await dialog.getByLabel("ICCID", { exact: true }).fill("8986");
+  await dialog.getByLabel("手机号码", { exact: true }).fill("106");
+  await dialog.getByLabel("IMSI", { exact: true }).fill("460");
+  await dialog.getByRole("button", { name: "查询", exact: true }).click();
+  await expect.poll(() => ["iccid", "msisdn", "imsi"].map(key => lastCardSearch?.get(key)))
+    .toEqual(["8986", "106", "460"]);
+  await dialog.getByLabel("选择卡片 Excel 文件").setInputFiles({
+    name: "cards.xlsx",
+    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: Buffer.from("mock workbook"),
+  });
+  await expect(dialog.getByText("已匹配 1 张卡，请确认加入流量池。")).toBeVisible();
+  await expect(dialog.getByRole("checkbox", { name: `选择卡片 ${iccid}` })).toBeChecked();
+  expect(assigned).toBe(false);
   await dialog.getByRole("button", { name: "确认加入流量池" }).click();
   await expect(page.getByRole("status")).toContainText("加入流量池 1 张卡");
   await expect(page.getByRole("row").filter({ hasText: "客户新池" })).toContainText("1");

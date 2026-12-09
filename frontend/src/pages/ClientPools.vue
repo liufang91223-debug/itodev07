@@ -2,6 +2,7 @@
 import { ref } from "vue";
 import DataPage from "./DataPage.vue";
 import Modal from "../components/Modal.vue";
+import ClientPoolCardFilters from "../components/ClientPoolCardFilters.vue";
 import { request, date, type Row } from "../api/http";
 import StatusBadge from "../components/StatusBadge.vue";
 import UsageProgress from "../components/UsageProgress.vue";
@@ -78,6 +79,12 @@ const choicePage = ref(1),
 const term = ref(""),
   searched = ref(""),
   poolName = ref("");
+const choiceFilters = ref<Record<string, string>>({}),
+  appliedChoiceFilters = ref<Record<string, string>>({});
+const excelInput = ref<HTMLInputElement>();
+const importing = ref(false);
+const importFeedback = ref("");
+const importError = ref("");
 const loadingChoices = ref(false),
   submitting = ref(false);
 const editError = ref(""),
@@ -87,6 +94,9 @@ let choiceVersion = 0;
 function openEditor(target: Row | null, reload: () => Promise<void>) {
   editor.value = { target, reload };
   chosen.value = [];
+  choiceFilters.value = {};
+  appliedChoiceFilters.value = {};
+  importFeedback.value = importError.value = "";
   selectedProduct.value = undefined;
   term.value = searched.value = poolName.value = success.value = "";
   choicePage.value = 1;
@@ -108,8 +118,13 @@ async function loadChoices() {
   try {
     const params = new URLSearchParams({
       page: String(choicePage.value),
-      keyword: searched.value,
     });
+    if (target) {
+      for (const [key, value] of Object.entries(appliedChoiceFilters.value))
+        if (value) params.set(key, value);
+    } else {
+      params.set("keyword", searched.value);
+    }
     const path = target
       ? `/agent-pools/${target.id}/available-cards`
       : "/agent-pools/products";
@@ -128,14 +143,46 @@ async function loadChoices() {
 }
 
 function searchChoices() {
+  appliedChoiceFilters.value = { ...choiceFilters.value };
   searched.value = term.value.trim();
   choicePage.value = 1;
   void loadChoices();
 }
 
+async function importExcel(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  const target = editor.value?.target;
+  if (!file || !target || importing.value || submitting.value) return;
+
+  importing.value = true;
+  importError.value = importFeedback.value = "";
+  try {
+    const body = new FormData();
+    body.append("file", file);
+    const result = await request(`/agent-pools/${target.id}/import-iccids`, {
+      method: "POST",
+      body,
+    });
+    const merged = [
+      ...new Set<number>([...chosen.value, ...result.data.card_ids]),
+    ];
+    if (merged.length > 100)
+      throw new Error("每次最多选择 100 张卡，请取消部分勾选后重新导入");
+    chosen.value = merged;
+    importFeedback.value = `已匹配 ${result.data.card_ids.length} 张卡，请确认加入流量池。`;
+  } catch (e) {
+    importError.value = (e as Error).message;
+  } finally {
+    importing.value = false;
+  }
+}
+
 async function saveEditor() {
   const active = editor.value;
-  if (!active || submitting.value || loadingChoices.value) return;
+  if (!active || submitting.value || loadingChoices.value || importing.value)
+    return;
   const target = active.target;
   if (
     target
@@ -144,7 +191,7 @@ async function saveEditor() {
   )
     return;
   submitting.value = true;
-  editError.value = "";
+  editError.value = importFeedback.value = importError.value = "";
   try {
     const result = await request(
       target
@@ -200,21 +247,15 @@ async function saveEditor() {
     :title="`${pool.pool_name} · 池内卡`"
     @close="close"
   >
-    <form class="list-filters" @submit.prevent="search">
-      <label
-        v-for="field in ['iccid', 'msisdn', 'imsi']"
-        :key="field"
-        class="field"
-        >{{ field === "msisdn" ? "手机号码" : field.toUpperCase()
-        }}<input
-          v-model="filters[field]"
-          :aria-label="field === 'msisdn' ? '手机号码' : field.toUpperCase()"
-      /></label>
-      <button class="button primary" :disabled="busy">查询</button>
-    </form>
+    <ClientPoolCardFilters v-model="filters" :disabled="busy" @search="search">
+      <div id="client-pool-card-column-tools"></div>
+    </ClientPoolCardFilters>
     <div v-if="error" class="alert error" role="alert">{{ error }}</div>
     <div class="list-table table-scroll">
-      <ColumnTable list-key="ClientPools-1" class="data-table"
+      <ColumnTable
+        list-key="ClientPools-1"
+        tools-target="#client-pool-card-column-tools"
+        class="data-table"
         ><thead>
           <tr>
             <th class="field-basic">ICCID</th>
@@ -281,7 +322,7 @@ async function saveEditor() {
     v-if="editor"
     :open="true"
     wide
-    :busy="submitting"
+    :busy="submitting || importing"
     :title="
       editor.target ? `${editor.target.pool_name} · 分配卡片` : '新建流量池'
     "
@@ -291,21 +332,47 @@ async function saveEditor() {
       流量池名称
       <input v-model="poolName" maxlength="50" :disabled="submitting" />
     </label>
-    <form class="list-filters" @submit.prevent="searchChoices">
-      <label class="field"
-        >{{ editor.target ? "ICCID、手机号码或 IMSI" : "套餐名称" }}
-        <input
-          v-model="term"
-          :maxlength="editor.target ? 50 : 100"
-          :disabled="submitting"
-        />
+    <ClientPoolCardFilters
+      v-if="editor.target"
+      v-model="choiceFilters"
+      :disabled="loadingChoices || submitting || importing"
+      @search="searchChoices"
+    >
+      <button
+        type="button"
+        class="button"
+        :disabled="submitting || importing"
+        @click="excelInput?.click()"
+      >
+        {{ importing ? "导入中…" : "导入 Excel" }}
+      </button>
+      <input
+        ref="excelInput"
+        type="file"
+        accept=".xls,.xlsx"
+        aria-label="选择卡片 Excel 文件"
+        hidden
+        @change="importExcel"
+      />
+    </ClientPoolCardFilters>
+    <form v-else class="list-filters" @submit.prevent="searchChoices">
+      <label class="field">
+        套餐名称
+        <input v-model="term" maxlength="100" :disabled="submitting" />
       </label>
       <button class="button" :disabled="loadingChoices || submitting">
         查询
       </button>
     </form>
     <p v-if="editor.target" class="field-hint">
-      只显示本客户名下、同套餐同容量、尚未入池的卡片。
+      只显示本客户名下、同套餐同容量、尚未入池的卡片。Excel 须包含 ICCID
+      列，卡号使用文本格式，每次最多 100 张。
+    </p>
+    <div v-if="importError" class="alert error" role="alert">
+      {{ importError }}
+    </div>
+    <p v-if="importFeedback" class="field-hint" role="status">
+      {{ importFeedback }}
     </p>
     <div v-if="editError" class="alert error" role="alert">{{ editError }}</div>
     <p v-if="loadingChoices">加载中…</p>
@@ -338,6 +405,7 @@ async function saveEditor() {
                   :aria-label="`选择卡片 ${row.iccid}`"
                   :disabled="
                     submitting ||
+                    importing ||
                     (chosen.length >= 100 && !chosen.includes(row.id))
                   "
                 />
@@ -370,7 +438,7 @@ async function saveEditor() {
       <span>共 {{ choiceTotal }} 条，第 {{ choicePage }} 页</span>
       <button
         class="button"
-        :disabled="loadingChoices || submitting || choicePage <= 1"
+        :disabled="loadingChoices || submitting || importing || choicePage <= 1"
         @click="
           choicePage--;
           loadChoices();
@@ -381,7 +449,10 @@ async function saveEditor() {
       <button
         class="button"
         :disabled="
-          loadingChoices || submitting || choicePage * 20 >= choiceTotal
+          loadingChoices ||
+          submitting ||
+          importing ||
+          choicePage * 20 >= choiceTotal
         "
         @click="
           choicePage++;
@@ -397,6 +468,7 @@ async function saveEditor() {
         :disabled="
           loadingChoices ||
           submitting ||
+          importing ||
           (editor.target
             ? !chosen.length
             : !selectedProduct || !poolName.trim())

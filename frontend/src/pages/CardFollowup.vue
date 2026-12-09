@@ -87,33 +87,43 @@ async function markRead(row: Row) {
 
 <template>
   <section class="data-page">
-    <header class="page-header">
+    <header class="page-heading">
       <h1>销卡管理</h1>
     </header>
-    <div class="toolbar">
-      <button
-        class="button"
-        :class="{ primary: !inbox }"
-        @click="router.push({ query: {} })"
-      >
-        销卡申请
-      </button>
-      <button
-        class="button"
-        :class="{ primary: inbox }"
-        @click="router.push({ query: { tab: 'notifications' } })"
-      >
-        卡状态站内信
-      </button>
-      <label v-if="!inbox"
-        >申请状态
-        <select v-model="status">
-          <option value="pending">待确认</option>
-          <option value="done">已办结</option>
-          <option value="rejected">已驳回</option>
-        </select>
-      </label>
-      <button class="button" :disabled="loading" @click="load">刷新</button>
+    <div class="panel list-controls followup-controls">
+      <div class="followup-views" role="group" aria-label="销卡管理视图">
+        <button
+          type="button"
+          class="button"
+          :class="{ primary: !inbox }"
+          :aria-pressed="!inbox"
+          @click="router.push({ query: {} })"
+        >
+          销卡申请
+        </button>
+        <button
+          type="button"
+          class="button"
+          :class="{ primary: inbox }"
+          :aria-pressed="inbox"
+          @click="router.push({ query: { tab: 'notifications' } })"
+        >
+          卡状态站内信
+        </button>
+      </div>
+      <div class="list-filters">
+        <label v-if="!inbox" class="field filter-select">
+          申请状态
+          <select v-model="status">
+            <option value="pending">待确认</option>
+            <option value="done">已办结</option>
+            <option value="rejected">已驳回</option>
+          </select>
+        </label>
+        <button type="button" class="button" :disabled="loading" @click="load">
+          刷新
+        </button>
+      </div>
     </div>
     <p v-if="error" class="alert error" role="alert">{{ error }}</p>
     <div
@@ -235,6 +245,29 @@ async function markRead(row: Row) {
 </template>
 
 <style scoped>
+.followup-controls {
+  align-items: center;
+  gap: 10px 20px;
+  margin-bottom: 10px;
+}
+.followup-views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.followup-controls .list-filters {
+  align-items: center;
+  flex: 0 1 auto;
+}
+.followup-controls :is(.followup-views, .list-filters) .button {
+  height: 32px;
+  padding-inline: 12px;
+}
+.followup-controls select {
+  height: 32px;
+  width: 96px;
+}
+
 .notice-content {
   white-space: normal;
   overflow-wrap: anywhere;
