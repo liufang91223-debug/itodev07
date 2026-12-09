@@ -141,6 +141,9 @@ public class CarrierGateway {
       if(done.contains(op))continue;
       try{
         Map<String,Object> fields;Object snapshot=null;
+        Object yiranStatusQueryStarted = sync && third(row) && YiranCmClient.CODE.equals(row.get("api_adapter"))
+            && Set.of("status", "basic_status").contains(op)
+            ? db.one("SELECT NOW(6) AS started", Map.of()).get("started") : null;
         if(op.equals("token")){cmcc.maintainToken(a,context);fields=Map.of();}
         else if(mode.startsWith("endpoint:")){
           var r=raw(id,mode.substring(9),params,context);check(r);snapshot=r.result();fields=Map.of();
@@ -183,7 +186,19 @@ public class CarrierGateway {
           saved|=Boolean.TRUE.equals(tx.execute(s->{guard.run();boolean wrote=false;
             if(remote!=null){snapshot(id,iccid,mode.startsWith("endpoint:")?mode.substring(9):op,remote);wrote=true;}
             if(data.containsKey("history_mb"))wrote|=saveHistory(id,iccid,op,params,data.get("history_mb"));
-            if(!data.isEmpty()&&!data.containsKey("history_mb"))wrote|=persistence.apply(actor,id,iccid,mode.equals("fill_info")?"fill_info":"details",data,true);return wrote;}));}
+            var currentData = data;
+            if (yiranStatusQueryStarted != null && data.containsKey("carrier_card_status")
+                && db.rows("""
+                    SELECT CAST(COALESCE(c.yiran_cm_callback_applied_at>=:started, 0) AS SIGNED) AS changed
+                    FROM cards c WHERE c.iccid=:iccid AND c.deleted_at IS NULL
+                      AND EXISTS (SELECT 1 FROM sim_card_inventories i
+                        WHERE i.card_id=c.id AND i.carrier_account_id=:account) FOR UPDATE
+                    """, Map.of("account", id, "iccid", iccid, "started", yiranStatusQueryStarted)).stream().anyMatch(card -> Values.id(card, "changed") == 1)) {
+              currentData = new LinkedHashMap<>(data);
+              currentData.remove("carrier_card_status");
+              currentData.remove("carrier_status_code");
+            }
+            if(!currentData.isEmpty()&&!currentData.containsKey("history_mb"))wrote|=persistence.apply(actor,id,iccid,mode.equals("fill_info")?"fill_info":"details",currentData,true);return wrote;}));}
         done.add(op);
       }catch(BaseCarrierClient.CarrierFailure e){errors.put(op,e.error.name()+"（"+e.vendorCode+"）");boolean temporary=Set.of(CarrierResponse.Error.RATE_LIMITED,CarrierResponse.Error.TRANSPORT,CarrierResponse.Error.UPSTREAM,CarrierResponse.Error.CIRCUIT_OPEN).contains(e.error);retry|=temporary;if(!temporary)done.add(op);}
       catch(Api.Failure e){errors.put(op,e.getMessage());done.add(op);}

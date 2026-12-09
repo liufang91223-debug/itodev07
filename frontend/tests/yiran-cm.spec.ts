@@ -8,7 +8,7 @@ test("意然CM 使用服务端凭据并在独立入口预览 ICCID", async ({ pa
     account_type: "第三方API",
     status: 1,
   };
-  const iccid = "89860476232090349913";
+  const iccid = "89860476232D90349913";
   const account = {
     id: 52,
     name: "意然CM 测试账户",

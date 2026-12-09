@@ -327,7 +327,7 @@ onBeforeUnmount(() => {
             >供应商单卡预览（无需入库）<input
               v-model="previewIccid"
               required
-              :pattern="isYiranCm ? '[0-9]{18,20}' : '[0-9A-Za-z]{18,20}'"
+              pattern="[0-9A-Za-z]{18,20}"
               maxlength="20"
               placeholder="输入供应商 ICCID"
           /></label>

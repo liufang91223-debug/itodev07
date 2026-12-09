@@ -1,5 +1,6 @@
 package cn.iot.platform.config;
 
+import cn.iot.platform.carrier.YiranCmLifecycleCallback;
 import cn.iot.platform.common.*;
 import cn.iot.platform.identity.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -8,6 +9,7 @@ import jakarta.servlet.http.*;
 import java.io.IOException;
 import java.util.*;
 import org.springframework.context.annotation.*;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -36,6 +38,8 @@ public class SecurityConfig {
             a ->
                 a.requestMatchers(
                         "/actuator/health", "/api/v1/admin/auth/login", "/api/v1/client/auth/login")
+                    .permitAll()
+                    .requestMatchers(HttpMethod.POST, YiranCmLifecycleCallback.PATH)
                     .permitAll()
                     .anyRequest()
                     .authenticated())

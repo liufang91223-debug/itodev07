@@ -35,6 +35,29 @@ class YiranCmClientTest {
   }
 
   @Test
+  void acceptsAlphanumericIccidsForSupplierQueries() {
+    String iccid = "89860476232D90349913";
+    assertTrue(CarrierJobs.validIccid(Map.of("api_adapter", YiranCmClient.CODE), iccid));
+    assertTrue(CarrierJobs.validIccid(Map.of("api_adapter", YixiClient.CODE), iccid));
+    assertFalse(CarrierJobs.validIccid(Map.of(), iccid));
+    assertFalse(YiranCmClient.validIccid(iccid.replace('D', '-')));
+  }
+
+  @Test
+  void readsWrappedUsageForTheRequestedAlphanumericIccid() {
+    String iccid = "89860476232D90349913";
+    var response = YiranCmClient.parseResponse(Map.of("code", "000", "data",
+        Map.of("data", List.of(Map.of("iccid", iccid, "usage", "0.13")))));
+    assertEquals(CarrierResponse.Error.NONE, response.error());
+    assertEquals(new BigDecimal("0.13"),
+        CarrierReadings.parse(YiranCmClient.CODE, "usage", response.result(), iccid).get("flow_used"));
+    assertThrows(BaseCarrierClient.CarrierFailure.class,
+        () -> CarrierReadings.parse(YiranCmClient.CODE, "usage", response.result(), ICCID));
+    assertEquals(CarrierResponse.Error.INVALID_RESPONSE,
+        YiranCmClient.parseResponse(Map.of("code", "000", "data", Map.of("usage", "0.13"))).error());
+  }
+
+  @Test
   void mapsCmpLifecycleAndKeepsItsExpirySeparate() {
     var reading = CarrierReadings.parse(YiranCmClient.CODE, "basic_status",
         List.of(Map.of("iccid", ICCID, "phaseStatus", "42", "expireTime", "20261231235959")), ICCID);

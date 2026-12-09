@@ -25,18 +25,23 @@ final class YiranCmReadings {
     }
     if (operation.equals("status") || operation.equals("basic_status")) {
       String code = Objects.toString(row.get("phaseStatus"), "");
-      String label = switch (code) {
-        case "10" -> "待激活";
-        case "20" -> "可测试";
-        case "30" -> "已激活";
-        case "40", "41", "42", "99" -> "停机";
-        case "60" -> "已销户";
-        default -> throw BaseCarrierClient.failure("意然CM 返回未知卡状态", "invalid_result");
-      };
+      String label = phaseLabel(code);
+      if (label == null) throw BaseCarrierClient.failure("意然CM 返回未知卡状态", "invalid_result");
       out.put("carrier_card_status", label);
       out.put("carrier_status_code", code);
     }
     return out;
+  }
+
+  static String phaseLabel(String code) {
+    return switch (code) {
+      case "10" -> "待激活";
+      case "20" -> "可测试";
+      case "30" -> "已激活";
+      case "40", "41", "42", "99" -> "停机";
+      case "60" -> "已销户";
+      default -> null;
+    };
   }
 
   private static void copyNumber(Map<String, Object> row, Map<String, Object> out, String key, String pattern) {

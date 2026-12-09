@@ -139,12 +139,13 @@ final class YiranCmClient extends BaseCarrierClient {
   }
 
   static boolean validIccid(String iccid) {
-    return iccid != null && iccid.matches("[0-9]{18,20}");
+    return iccid != null && iccid.matches("[0-9A-Za-z]{18,20}");
   }
 
   static CarrierResponse parseResponse(Map<String, Object> raw) {
     String code = raw == null ? "" : Objects.toString(raw.get("code"), "");
     Object data = raw == null ? null : raw.get("data");
+    if (data instanceof Map<?, ?> wrapped) data = wrapped.get("data");
     var error = switch (code) {
       case "000" -> data instanceof List<?> ? CarrierResponse.Error.NONE : CarrierResponse.Error.INVALID_RESPONSE;
       case "403" -> CarrierResponse.Error.SIGNATURE_INVALID;
