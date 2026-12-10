@@ -42,6 +42,7 @@ import CarrierProductImport from "../components/CarrierProductImport.vue";
 import CardPeriodEdit from "../components/CardPeriodEdit.vue";
 import CustomerForm from "../components/CustomerForm.vue";
 const props = defineProps<{
+  statusOptions?: [string, string][];
   externalEditor?: boolean;
   externalCreateOnly?: boolean;
   selectable?: (row: Row) => boolean;
@@ -193,6 +194,15 @@ const listFilters = ref(
         : config.fields?.find((x) => x.key === f.key)?.options || f.options,
   })),
 );
+watch(
+  () => props.statusOptions,
+  (options) => {
+    if (!options) return;
+    const status = listFilters.value.find((field) => field.key === "status");
+    if (status) status.options = options;
+  },
+  { immediate: true },
+);
 const primaryFilterCount = computed(() => key === "agents" && session.actor === "admin" ? 4 : batchSupported.value || slots["table-actions"] ? 1 : 2);
 const moreFilters = ref(false);
 const defaultFilters = (): Record<string, string> => key === "agents" && session.actor === "admin"
@@ -326,6 +336,8 @@ function changePage(delta: number) {
 function showValue(row: Row, column: Column) {
   const v = row[column.key];
   if (v == null || v === "") return "—";
+  if (column.key === "status" && props.statusOptions)
+    return props.statusOptions.find(([code]) => code === String(v))?.[1] ?? String(v);
   if (key === "wallet-logs" && column.key === "log_type" && row.log_type_name)
     return String(row.log_type_name);
   if (key === "agents" && column.key === "agent_level")

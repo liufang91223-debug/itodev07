@@ -58,6 +58,11 @@ public class TaskRecords {
     if (source.equals("carrier")) actor.require("carrier-accounts", "view");
   }
 
+  public List<Map<String, Object>> statusOptions(Actor actor) {
+    actor.require("async-tasks", "view");
+    return db.rows("SELECT code, label FROM task_status_dictionary ORDER BY sort_order, code", Map.of());
+  }
+
   public Map<String, Object> detail(
       Actor actor, String source, long id, int page, int size, boolean failedOnly) {
     access(actor, source);
@@ -125,7 +130,7 @@ public class TaskRecords {
 }
 
 @RestController
-@RequestMapping("/api/v1/admin/async-tasks/{source:async|batch|carrier}/{id}")
+@RequestMapping("/api/v1/admin/async-tasks")
 class TaskRecordController {
   private final TaskRecords service;
 
@@ -133,7 +138,12 @@ class TaskRecordController {
     this.service = service;
   }
 
-  @GetMapping("/details")
+  @GetMapping("/status-options")
+  Object statusOptions() {
+    return Map.of("data", service.statusOptions(Actor.current()));
+  }
+
+  @GetMapping("/{source:async|batch|carrier}/{id}/details")
   Object details(
       @PathVariable String source,
       @PathVariable long id,
@@ -143,7 +153,7 @@ class TaskRecordController {
     return service.detail(Actor.current(), source, id, page, size, failed_only);
   }
 
-  @GetMapping("/export")
+  @GetMapping("/{source:async|batch|carrier}/{id}/export")
   ResponseEntity<String> export(
       @PathVariable String source,
       @PathVariable long id,

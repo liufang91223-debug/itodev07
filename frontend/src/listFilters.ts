@@ -151,22 +151,7 @@ const configs: Record<string, ListFilter[]> = {
   wallets: [named("agent_name", "客户名称", "agent_id"), status],
   "async-tasks": [
     input("task_type", "任务类型"),
-    choices("status", "任务状态", [
-      "pending",
-      "running",
-      "success",
-      "failed",
-      "completed",
-      "queued",
-      "retry",
-      "partial",
-      "succeeded",
-      "cancelled",
-      "待处理",
-      "处理中",
-      "成功",
-      "失败",
-    ]),
+    select("status", "任务状态", []),
     ...dates,
   ],
   announcements: [

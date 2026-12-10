@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useId, watch } from "vue";
+import { computed, provide, ref, useId, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
   LayoutDashboard,
@@ -21,6 +21,10 @@ const session = useSession(),
   router = useRouter(),
   mobileOpen = ref(false);
 const branding = ref<Row>({});
+const customerLogo = computed<string | null>(
+  () => branding.value.logo_data || null,
+);
+provide("customerLogo", customerLogo);
 watch(() => [session.actor, session.user?.id], async ([actor], _previous, onCleanup) => {
   branding.value = {};
   if (actor !== "client") return;
@@ -62,7 +66,8 @@ const groups = computed(() => {
   }
   return result;
 });
-const remindersOpen = ref(false),
+const reminderTrigger = ref<HTMLButtonElement | null>(null),
+  remindersOpen = ref(false),
   remindersBusy = ref(false),
   remindersError = ref(""),
   reminders = ref<Row[]>([]);
@@ -81,6 +86,10 @@ async function refreshReminders() {
 function toggleReminders() {
   remindersOpen.value = !remindersOpen.value;
   if (remindersOpen.value) void refreshReminders();
+}
+function closeReminders() {
+  remindersOpen.value = false;
+  reminderTrigger.value?.focus();
 }
 const expandedGroup = ref<string | null>(null);
 const navigationId = useId();
@@ -118,7 +127,7 @@ function logout() {
     ></button>
     <aside class="sidebar" :class="{ open: mobileOpen }">
       <RouterLink class="brand" :to="`/${session.actor}`"
-        ><BrandLogo :src="session.actor === 'client' ? branding.logo_data : null" />
+        ><BrandLogo :src="session.actor === 'client' ? customerLogo : null" />
         <span>{{ (session.actor === 'client' && branding.short_name) || '砚云物联' }}<small v-if="session.actor !== 'client' || !branding.short_name">YANYUN CONNECT</small></span></RouterLink
       ><button
         class="icon-button mobile-close"
@@ -129,7 +138,7 @@ function logout() {
       </button>
       <div class="workspace-tag">
         <span class="live-dot" />{{
-          session.actor === "admin" ? "物联业务管理平台" : "客户服务中心"
+          session.actor === "admin" ? "ERP管理平台" : "CRM管理中心"
         }}
       </div>
       <nav class="navigation" aria-label="主导航">
@@ -195,16 +204,19 @@ function logout() {
             @click="mobileOpen = true"
           >
             <Menu :size="22" /></button
-          ><span>{{ session.actor === "admin" ? "运营平台" : "客户中心" }}</span
+          ><span>{{ session.actor === "admin" ? "运营平台" : "CRM管理中心" }}</span
           ><ChevronRight :size="14" /><strong>{{ title }}</strong>
         </div>
         <div class="topbar-actions">
           <div
             v-if="session.actor === 'admin' && session.can('cards')"
             class="reminder-wrap"
+            @keydown.esc.stop="closeReminders"
           >
             <button
               class="icon-button"
+              ref="reminderTrigger"
+              type="button"
               aria-label="人工处置提醒"
               :aria-expanded="remindersOpen"
               @click="toggleReminders"
@@ -213,20 +225,36 @@ function logout() {
             </button>
             <div v-if="remindersOpen" class="reminder-panel">
               <div class="reminder-heading">
-                <strong>人工处置提醒</strong
-                ><button
-                  type="button"
-                  :disabled="remindersBusy"
-                  @click="refreshReminders"
-                >
-                  刷新
-                </button>
+                <strong>人工处置提醒</strong>
+                <div class="reminder-actions">
+                  <button
+                    class="button"
+                    type="button"
+                    :disabled="remindersBusy"
+                    @click="refreshReminders"
+                  >
+                    刷新
+                  </button>
+                  <button
+                    class="icon-button"
+                    type="button"
+                    aria-label="关闭人工处置提醒"
+                    title="关闭"
+                    @click="closeReminders"
+                  >
+                    <X :size="17" />
+                  </button>
+                </div>
               </div>
-              <p v-if="remindersError" class="error" role="alert">
+              <p v-if="remindersError" class="alert error" role="alert">
                 {{ remindersError }}
               </p>
-              <p v-else-if="remindersBusy">加载中…</p>
-              <p v-else-if="!reminders.length">暂无待处理提醒</p>
+              <p v-else-if="remindersBusy" class="reminder-status" role="status">
+                加载中…
+              </p>
+              <p v-else-if="!reminders.length" class="reminder-status" role="status">
+                暂无待处理提醒
+              </p>
               <RouterLink
                 to="/admin/card-followup?tab=notifications"
                 class="reminder-item"
@@ -259,19 +287,11 @@ function logout() {
             ><Settings :size="19"
           /></RouterLink>
           <div class="profile">
-            <span class="avatar">{{
-              session.user?.name?.slice(0, 1) || "砚"
-            }}</span>
-            <div>
-              <strong>{{ session.user?.name }}</strong
-              ><small>{{
-                session.isSuper
-                  ? "超级管理员"
-                  : session.actor === "client"
-                    ? "客户账户"
-                    : "平台管理员"
-              }}</small>
-            </div>
+            <BrandLogo
+              class="avatar account-logo"
+              :src="session.actor === 'client' ? customerLogo : null"
+            />
+            <strong>{{ session.user?.name }}</strong>
           </div>
           <button
             class="icon-button"

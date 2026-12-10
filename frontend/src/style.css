@@ -208,6 +208,9 @@ small {
   object-fit: contain;
   transform: scale(1.48);
 }
+.account-logo img {
+  transform: none;
+}
 .live-dot {
   display: inline-block;
   width: 6px;
@@ -1889,6 +1892,12 @@ td.table-actions {
   gap: 24px;
   align-items: start;
 }
+.client-settings-grid {
+  grid-template-columns: minmax(180px, 1fr) repeat(2, minmax(0, 2fr));
+}
+.client-settings-grid .password-panel > form {
+  max-width: none;
+}
 .settings-profile {
   text-align: center;
   padding: 32px 24px;
@@ -2611,8 +2620,19 @@ td.table-actions {
   }
 }
 
-.profile-edit {
-  margin-top: 24px;
+@media (max-width: 1200px) {
+  .client-settings-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .client-settings-grid .settings-profile {
+    display: block;
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 760px) {
+  .client-settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .product-grid {
   display: grid;
@@ -2896,23 +2916,60 @@ td.table-actions {
   right: 0;
   top: calc(100% + 10px);
   z-index: 50;
-  width: min(340px, 90vw);
-  padding: 16px;
-  background: white;
-  border: 1px solid #dce3eb;
-  border-radius: 8px;
-  box-shadow: 0 8px 24px #15263d26;
+  width: min(340px, calc(100vw - 32px));
+  max-height: min(420px, calc(100dvh - 76px));
+  overflow: auto;
+  padding: 14px;
+  background: #fff;
+  border: 1px solid #e1ecea;
+  border-radius: 14px;
+  box-shadow: 0 12px 32px #15263d26;
 }
-.reminder-heading {
+.reminder-heading,
+.reminder-actions {
   display: flex;
   align-items: center;
+  gap: 6px;
+}
+.reminder-heading {
   justify-content: space-between;
+  margin-bottom: 10px;
+}
+.reminder-actions :is(.button, .icon-button) {
+  min-height: 32px;
+  height: 32px;
+}
+.reminder-actions .icon-button {
+  width: 32px;
+}
+.reminder-status {
+  padding: 14px 10px;
+  border-radius: 8px;
+  background: #f3f8f7;
+  color: #536e76;
 }
 .reminder-item {
   display: block;
-  padding: 10px 0;
-  border-top: 1px solid #e6ebf0;
-  color: inherit;
+  padding: 10px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  color: var(--primary);
+}
+.reminder-item:hover,
+.reminder-item:focus-visible {
+  background: #edf8f5;
+}
+@media (max-width: 760px) {
+  .topbar {
+    position: relative;
+  }
+  .reminder-wrap {
+    position: static;
+  }
+  .reminder-panel {
+    right: 16px;
+    top: 100%;
+  }
 }
 .reminder-item small {
   display: block;

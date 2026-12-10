@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { onMounted, ref } from "vue";
 import DataPage from "./DataPage.vue";
+import StatusBadge from "../components/StatusBadge.vue";
 import Modal from "../components/Modal.vue";
 import { request, download, type Row } from "../api/http";
 import { useSession } from "../stores/session";
@@ -31,6 +32,19 @@ const session = useSession(),
   failed = ref(false),
   busy = ref(false),
   error = ref("");
+const statusOptions = ref<[string, string][]>([]);
+const statusError = ref("");
+onMounted(async () => {
+  try {
+    const options = (await request("/async-tasks/status-options")).data as Row[];
+    statusOptions.value = options.map(({ code, label }) => [String(code), String(label)]);
+  } catch (e) {
+    statusError.value = (e as Error).message;
+  }
+});
+function statusLabel(value: unknown) {
+  return statusOptions.value.find(([code]) => code === String(value))?.[1];
+}
 async function show(row: Row, reset = true) {
   if (reset) {
     page.value = 1;
@@ -83,8 +97,9 @@ function resultText(value: unknown) {
 }
 </script>
 <template>
-  <p v-if="error" class="alert error" role="alert">{{ error }}</p>
-  <DataPage
+  <p v-if="error && !task" class="alert error" role="alert">{{ error }}</p>
+  <p v-if="statusError" class="alert error" role="alert">任务状态字典加载失败：{{ statusError }}</p>
+  <DataPage :status-options="statusOptions"
     ><template #row-actions="{ row }"
       ><button class="text-button" @click="show(row)">
         任务详情
@@ -96,20 +111,28 @@ function resultText(value: unknown) {
     :open="true"
     :busy="busy"
     title="任务详情"
+    class="task-detail-modal"
     wide
+    draggable
     @close="task = null"
   >
-    <p>
-      {{ task.task_type }} · {{ task.source }} · {{ task.status }} · 总数
-      {{ task.total }} · 已完成 {{ task.completed_count }} · 失败
-      {{ task.fail_count }}
-    </p>
-    <p>{{ task.result_message || "未保存结果摘要" }}</p>
-    <div class="heading-actions">
-      <label
+    <div class="task-detail-summary">
+      <dl>
+        <div><dt>任务类型</dt><dd>{{ task.task_type }}</dd></div>
+        <div><dt>来源</dt><dd>{{ task.source }}</dd></div>
+        <div><dt>状态</dt><dd><StatusBadge :value="task.status" :label="statusLabel(task.status)" /></dd></div>
+        <div><dt>总数</dt><dd>{{ task.total }}</dd></div>
+        <div><dt>已完成</dt><dd>{{ task.completed_count }}</dd></div>
+        <div><dt>失败</dt><dd>{{ task.fail_count }}</dd></div>
+      </dl>
+      <p>{{ task.result_message || "未保存结果摘要" }}</p>
+    </div>
+    <div class="task-detail-toolbar">
+      <label class="task-detail-filter"
         ><input
           v-model="failed"
           type="checkbox"
+          :disabled="busy"
           @change="
             page = 1;
             show(task, false);
@@ -128,9 +151,14 @@ function resultText(value: unknown) {
       >
         下载已保存结果
       </button>
+      <div id="task-detail-column-tools" />
     </div>
     <div v-if="rows.length" class="list-table table-scroll">
-      <ColumnTable list-key="TaskRecords-1" class="data-table">
+      <ColumnTable
+        list-key="TaskRecords-1"
+        tools-target="#task-detail-column-tools"
+        class="data-table"
+      >
         <thead>
           <tr>
             <th
@@ -147,16 +175,19 @@ function resultText(value: unknown) {
             <td
               v-for="(v, k) in row"
               :key="k"
-              style="white-space: pre-wrap; max-width: 480px"
+              class="task-detail-cell"
             >
-              {{ resultText(v) }}
+              <StatusBadge v-if="k === 'status'" :value="v" :label="statusLabel(v)" />
+              <template v-else>{{ resultText(v) }}</template>
             </td>
           </tr>
         </tbody>
       </ColumnTable>
     </div>
-    <p v-else class="muted">该任务没有保存逐条明细。</p>
-    <div class="heading-actions">
+    <p v-else class="task-detail-empty muted">
+      {{ failed ? "没有失败或异常明细。" : "该任务没有保存逐条明细。" }}
+    </p>
+    <div v-if="total > 0" class="task-detail-pagination">
       <button
         class="button"
         :disabled="page <= 1 || busy"
@@ -178,12 +209,85 @@ function resultText(value: unknown) {
         下一页
       </button>
     </div>
-    <details v-if="task.result_data">
+    <details v-if="task.result_data" class="task-detail-result">
       <summary>已保存的任务结果</summary>
-      <pre style="white-space: pre-wrap; max-height: 400px; overflow: auto">{{
+      <pre>{{
         resultText(task.result_data)
       }}</pre>
     </details>
-    <p v-if="error" class="alert error">{{ error }}</p>
+    <p v-if="error" class="alert error" role="alert">{{ error }}</p>
   </Modal>
 </template>
+
+<style scoped>
+.modal.task-detail-modal {
+  width: min(1040px, calc(100vw - 32px));
+}
+.task-detail-summary {
+  padding: 12px 14px;
+  border: 1px solid #e4eeec;
+  border-radius: 10px;
+  background: #f5faf9;
+  overflow-wrap: anywhere;
+}
+.task-detail-summary dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(95px, 1fr));
+  gap: 8px 14px;
+  margin: 0;
+}
+.task-detail-summary dt,
+.task-detail-summary p {
+  color: #536e76;
+}
+.task-detail-summary dd {
+  margin: 3px 0 0;
+  font-weight: 600;
+}
+.task-detail-summary p {
+  margin: 10px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid #e4eeec;
+}
+.task-detail-toolbar,
+.task-detail-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+}
+.task-detail-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 4px;
+}
+#task-detail-column-tools {
+  margin-left: auto;
+}
+.task-detail-modal .data-table {
+  min-width: 760px;
+}
+.task-detail-modal .data-table .task-detail-cell {
+  max-width: 480px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.task-detail-pagination {
+  justify-content: flex-end;
+}
+.task-detail-empty {
+  padding: 12px;
+  text-align: center;
+}
+.task-detail-result {
+  margin-top: 10px;
+}
+.task-detail-result pre {
+  max-height: 280px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+</style>

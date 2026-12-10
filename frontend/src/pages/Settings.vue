@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { inject, ref, type Ref } from "vue";
+import BrandLogo from "../components/BrandLogo.vue";
 import ClientProfile from "../components/ClientProfile.vue";
 import { useRouter } from "vue-router";
-import { ShieldCheck, UserRound, LockKeyhole } from "lucide-vue-next";
+import { ShieldCheck, LockKeyhole } from "lucide-vue-next";
 import { request } from "../api/http";
 import { useSession } from "../stores/session";
 import { clearSavedLogin } from "../stores/saved-login";
@@ -13,6 +14,8 @@ const session = useSession(),
   confirm = ref(""),
   busy = ref(false),
   error = ref("");
+const customerLogo = inject<Readonly<Ref<string | null>>>("customerLogo");
+
 async function save() {
   error.value = "";
   if (newPassword.value !== confirm.value) {
@@ -52,9 +55,15 @@ async function save() {
         <p>管理你的登录信息，让日常使用更安心。</p>
       </div>
     </div>
-    <div class="settings-grid">
+    <div
+      class="settings-grid"
+      :class="{ 'client-settings-grid': session.actor === 'client' }"
+    >
       <section class="panel settings-profile">
-        <span class="large-avatar"><UserRound :size="34" /></span>
+        <BrandLogo
+          class="large-avatar account-logo"
+          :src="session.actor === 'client' ? customerLogo : null"
+        />
         <h2>{{ session.user?.name }}</h2>
         <span class="badge positive">{{
           session.isSuper
@@ -121,7 +130,7 @@ async function save() {
           </div>
         </form>
       </section>
+      <ClientProfile v-if="session.actor === 'client'" />
     </div>
-    <ClientProfile v-if="session.actor === 'client'" />
   </section>
 </template>

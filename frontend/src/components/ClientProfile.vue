@@ -39,7 +39,7 @@ async function save() {
 }
 </script>
 <template>
-  <section class="panel password-panel profile-edit">
+  <section class="panel password-panel">
     <header class="panel-heading">
       <div>
         <h2>个人资料</h2>
