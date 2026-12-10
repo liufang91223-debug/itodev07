@@ -265,8 +265,8 @@ onMounted(() => {
     <p v-if="notice" role="status">{{ notice }}</p>
     <form v-if="accounts.length" @submit.prevent="runQuery">
       <fieldset :disabled="occupied" class="cmcc-fields">
-        <div class="form-grid">
-          <label class="field"
+        <div class="cmcc-query-fields">
+          <label class="field cmcc-account-field"
             >移动账户<select v-model="accountId" @change="result = null">
               <option v-for="a in accounts" :key="a.id" :value="String(a.id)">
                 {{ a.name }} ·
@@ -275,7 +275,14 @@ onMounted(() => {
               </option>
             </select></label
           >
-          <label class="field"
+          <label class="field cmcc-query-type"
+            >查询内容<select v-model="query" @change="result = null">
+              <option value="both">流量与卡状态</option>
+              <option value="usage">流量</option>
+              <option value="status">卡状态</option>
+            </select></label
+          >
+          <label class="field cmcc-iccid-field"
             >测试卡 ICCID<input
               v-model="iccid"
               required
@@ -286,13 +293,6 @@ onMounted(() => {
               placeholder="18至22位数字"
               @input="result = null"
           /></label>
-          <label class="field"
-            >查询内容<select v-model="query" @change="result = null">
-              <option value="both">流量与卡状态</option>
-              <option value="usage">流量</option>
-              <option value="status">卡状态</option>
-            </select></label
-          >
           <div class="cmcc-buttons">
             <button
               v-if="canEdit"
@@ -429,6 +429,28 @@ onMounted(() => {
   margin: 0 0 20px;
   border: 0;
   min-width: 0;
+}
+.cmcc-query-fields {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+}
+.cmcc-query-fields > .field {
+  margin: 0;
+}
+.cmcc-query-fields > .cmcc-iccid-field {
+  width: min(100%, 250px);
+}
+.cmcc-query-fields > .cmcc-account-field {
+  width: min(100%, 280px);
+}
+.cmcc-query-fields > .cmcc-query-type {
+  width: min(100%, 136px);
+}
+.cmcc-query-fields > .cmcc-buttons {
+  justify-content: flex-start;
+  margin-top: 0;
 }
 .cmcc-buttons {
   display: flex;

@@ -410,7 +410,7 @@ onMounted(async () => {
   flex-wrap: wrap;
 }
 .polling-account > .field {
-  width: min(100%, 380px);
+  width: min(100%, 280px);
 }
 .polling-account-meta {
   flex-wrap: wrap;

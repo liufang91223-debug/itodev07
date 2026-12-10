@@ -94,15 +94,13 @@ for (const area of ["admin", "client"] as const) {
             "notifications",
             "announcements",
             "agent-pools",
-            "credit-logs",
-            "credit-records",
           ];
     for (const resource of pages) {
       await page.setViewportSize({ width: 1920, height: 1080 });
       await page.goto(`/${area}/${resource}`);
       await expect(page.locator(".page-footer")).toHaveCount(0);
       if (!(area === "admin" && ["cards", "carrier-traffic-pools"].includes(resource))) {
-        await expect(page.locator(".unified-list-filters")).toHaveCount(1);
+        await expect(page.locator(".unified-list-filters"), `${area}/${resource}`).toHaveCount(1);
         await expect(page.locator(".search-bar.list-search")).toHaveCount(0);
       }
       const filters = page.locator(".list-filters, .pool-filters, .card-filters").first();

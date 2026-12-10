@@ -99,6 +99,28 @@ test("移动账户配置保留已存密码，展示流量、状态和部分失�
   await expect(
     page.getByRole("heading", { name: "中国移动接入与查询" }),
   ).toBeVisible();
+  const queryFields = page.locator(".cmcc-query-fields");
+  const controls = queryFields.locator("select, input");
+  await expect(controls.nth(0)).toHaveAccessibleName(/^移动账户/);
+  await expect(controls.nth(1)).toHaveAccessibleName(/^查询内容/);
+  await expect(controls.nth(2)).toHaveAccessibleName("测试卡 ICCID");
+  const layout = await controls.evaluateAll((elements) =>
+    elements.map((element) => {
+      const { bottom, width } = element.getBoundingClientRect();
+      return { bottom, width };
+    }),
+  );
+  expect(new Set(layout.map(({ bottom }) => bottom)).size).toBe(1);
+  expect(layout[0]!.width).toBeLessThanOrEqual(280);
+  expect(layout[1]!.width).toBeLessThanOrEqual(136);
+  expect(layout[2]!.width).toBe(250);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await queryFields.evaluate(
+      (element) => element.scrollWidth <= element.clientWidth,
+    ),
+  ).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.getByRole("button", { name: "配置账户", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("textbox", { name: /^查询密码/ })).toHaveValue(
