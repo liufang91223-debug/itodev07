@@ -487,7 +487,7 @@ onBeforeUnmount(() => {
               <td>{{ date(item.customer_open_card_date) }}</td>
               <td>{{ date(item.expire_time) }}</td>
               <td>
-                {{ ({pending:"待处理",handled:"已处理",rejected:"已驳回"} as Row)[item.status] }}
+                <StatusBadge :value="item.status" :label="({ pending: '待处理', handled: '已处理', rejected: '已驳回' } as Row)[item.status]" />
               </td>
               <td>
                 <template v-if="item.status === 'pending' && canOperate"

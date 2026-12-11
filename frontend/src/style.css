@@ -1057,45 +1057,46 @@ td strong {
   color: #d67b82;
   background: #fff0f1;
 }
-table .badge {
+table .badge:not(.status-badge) {
   font-size: 12px;
   padding: 4px 10px;
 }
 .status-badge {
-  padding: 3px 9px;
+  padding: 1px 12px;
   border: 1px solid transparent;
+  border-radius: 999px;
   font-size: 12px;
-  line-height: 18px;
+  line-height: 1.35;
   vertical-align: middle;
 }
 .status-badge.positive {
-  color: #000;
-  background: #e5f5eb;
-  border-color: #b7dfc4;
+  color: #367918;
+  background: #eef8e8;
+  border-color: #d5edca;
 }
 .status-badge.warning {
-  color: #000;
-  background: #fff5db;
-  border-color: #efd18a;
+  color: #9b580c;
+  background: #fff6e9;
+  border-color: #fae6c9;
 }
 .status-badge.info {
-  color: #000;
-  background: #e8f1ff;
-  border-color: #bdd2f3;
+  color: #1764b9;
+  background: #eaf4ff;
+  border-color: #accfff;
 }
 .status-badge.negative {
-  color: #000;
-  background: #ffebed;
-  border-color: #efbdc3;
+  color: #b62c36;
+  background: #fff0f0;
+  border-color: #f8d5d7;
 }
 .status-badge.neutral {
-  color: #000;
-  background: #f0f2f5;
-  border-color: #d6dbe2;
+  color: #59636f;
+  background: #f2f3f5;
+  border-color: #dce0e5;
 }
-table .badge.positive,
-table .badge.neutral,
-table .badge.negative,
+table .badge.positive:not(.status-badge),
+table .badge.neutral:not(.status-badge),
+table .badge.negative:not(.status-badge),
 table .amount,
 table .muted,
 table .cell-subtext,
@@ -3046,7 +3047,7 @@ td.table-actions {
   font-weight: 400;
   letter-spacing: normal;
 }
-.list-table .badge { padding: 1px 6px; line-height: 1.35; }
+.list-table .badge:not(.status-badge) { padding: 1px 6px; line-height: 1.35; }
 .list-table:has(> table > thead > tr > th.table-actions-heading:last-child)
   > table > :is(thead, tbody) > tr > :last-child:not([colspan]) { max-width: none; }
 .list-table .table-actions .row-actions { width: max-content; max-width: none; flex-wrap: nowrap; gap: 4px; }
@@ -3161,18 +3162,6 @@ table > thead > tr > th.field-basic { --table-header-background: #e8f4ff; }
 table > thead > tr > th.field-business { --table-header-background: #f1fbe6; }
 table > thead > tr > th.field-state,
 table > thead > tr > th.field-finance { --table-header-background: #fff6e5; }
-:is(.list-table, .table-wrap, .card-table) > table > tbody .status-badge {
-  border: 0;
-  border-radius: 999px;
-  padding: 1px 12px;
-  line-height: 20px;
-  font-weight: 400;
-}
-:is(.list-table, .table-wrap, .card-table) > table > tbody .status-badge.positive { color: #67b947; background: #eff8eb; }
-:is(.list-table, .table-wrap, .card-table) > table > tbody .status-badge.warning { color: #d99a35; background: #fdf6e9; }
-:is(.list-table, .table-wrap, .card-table) > table > tbody .status-badge.info { color: #4090d1; background: #edf5fd; }
-:is(.list-table, .table-wrap, .card-table) > table > tbody .status-badge.negative { color: #d55b5b; background: #fdf0f0; }
-:is(.list-table, .table-wrap, .card-table) > table > tbody .status-badge.neutral { color: #8c9099; background: #f2f3f5; }
 table .record-link, table .record-link:hover,
 table .card-link, table .card-link:hover,
 table td:not(.table-actions) a:not(.button) { color: #1677ff; }

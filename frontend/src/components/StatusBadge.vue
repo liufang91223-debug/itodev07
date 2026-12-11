@@ -15,6 +15,12 @@ const text = computed(
 const tones: Record<string, string[]> = {
   positive: [
     "正常",
+    "已分配",
+    "已审核",
+    "已处理",
+    "审批完成",
+    "执行成功",
+    "已完结",
     "库存",
     "有效",
     "启用",
@@ -29,6 +35,7 @@ const tones: Record<string, string[]> = {
     "已完成",
     "成功",
     "已支付",
+    "资金已释放",
     "已发布",
     "已生效",
     "激活",
@@ -53,8 +60,19 @@ const tones: Record<string, string[]> = {
     "paid",
   ],
   negative: [
-    "已分配",
     "无效",
+    "已取消",
+    "取消",
+    "异常结束",
+    "已终止",
+    "已退款",
+    "已销卡",
+    "cancelled",
+    "canceled",
+    "terminated",
+    "closed",
+    "refunded",
+    "offline",
     "失效",
     "停用",
     "已停用",
@@ -102,21 +120,26 @@ const tones: Record<string, string[]> = {
     "待确认结算",
     "后付费待出账",
     "未出",
+    "未入库",
+    "未出库",
+    "未关闭",
+    "待确认",
+    "延期支付",
+    "草稿",
+    "沉默期",
+    "draft",
+    "deferred",
+    "pending_confirm",
+    "silence",
     "排队中",
     "等待重试",
-    "部分失败",
-    "部分成功",
     "预销卡",
     "pending",
     "queued",
     "retry",
-    "partial",
     "pre_cancelled",
     "unpaid",
-  ],
-  info: [
     "订单金额已锁定",
-    "资金已释放",
     "处理中",
     "执行中",
     "运行中",
@@ -124,8 +147,26 @@ const tones: Record<string, string[]> = {
     "running",
     "processing",
   ],
+  info: [
+    "部分失败",
+    "部分成功",
+    "部分完成",
+    "部分完结",
+    "部分入库",
+    "部分出库",
+    "部分支付",
+    "partial",
+    "partially_completed",
+    "partially_paid",
+  ],
 };
 const tone = computed(() => {
+  // Prefer the business-specific label: numeric codes differ between resources.
+  for (const candidate of [text.value, String(props.value ?? "")]) {
+    const normalized = candidate.trim().toLowerCase();
+    for (const [name, values] of Object.entries(tones))
+      if (values.includes(normalized)) return name;
+  }
   if (props.simStatus) {
     if (text.value === "—") return "neutral";
     const status = String(props.value ?? "").trim().toLowerCase() || text.value;
@@ -137,12 +178,6 @@ const tone = computed(() => {
       return "negative";
     }
     return "positive";
-  }
-  // Prefer the business-specific label: numeric codes differ between resources.
-  for (const candidate of [text.value, String(props.value ?? "")]) {
-    const normalized = candidate.trim().toLowerCase();
-    for (const [name, values] of Object.entries(tones))
-      if (values.includes(normalized)) return name;
   }
   return "neutral";
 });
