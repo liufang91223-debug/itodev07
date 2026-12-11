@@ -140,7 +140,7 @@ class TaskRecordController {
 
   @GetMapping("/status-options")
   Object statusOptions() {
-    return Map.of("data", service.statusOptions(Actor.current()));
+    return Api.ok(service.statusOptions(Actor.current()));
   }
 
   @GetMapping("/{source:async|batch|carrier}/{id}/details")
