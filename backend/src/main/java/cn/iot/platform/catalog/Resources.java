@@ -3,7 +3,11 @@ package cn.iot.platform.catalog;
 import cn.iot.platform.common.*;
 import cn.iot.platform.identity.Actor;
 import cn.iot.platform.identity.ClientPolicy;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
 import java.util.*;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -168,10 +172,10 @@ public class Resources {
               "announcements",
               new Spec(
                   "announcements",
-                  "r.id,r.title,r.content,r.type,r.priority,r.status,r.creator,r.published_at,r.created_at,r.updated_at",
+                  "r.id,r.title,r.content,r.type,r.priority,r.status,r.creator,r.published_at,r.audience,r.expires_on,r.created_at,r.updated_at",
                   "CONCAT_WS(' ',r.title,r.creator)",
                   true,
-                  Map.of("title", 200, "content", 100000, "status", 10, "type", 30, "priority", 20),
+                  Map.of("title", 200, "content", 100000, "status", 10, "type", 30, "priority", 20, "audience", 10, "expires_on", 10),
                   Set.of("title", "content"))),
           Map.entry(
               "card-types",
@@ -280,7 +284,13 @@ public class Resources {
     if (resource.equals("async-tasks") && !actor.allowed("carrier-accounts", "view"))
       from += " AND r.source<>'carrier'";
     if (!actor.admin()) {
-      if (resource.equals("announcements")) from += " AND r.status='已发布'";
+      if (resource.equals("announcements")) {
+        from += " AND r.status='已发布' AND (r.expires_on IS NULL OR r.expires_on>=:today)"
+            + " AND (r.audience='all' OR EXISTS (SELECT 1 FROM announcement_recipients ar"
+            + " WHERE ar.announcement_id=r.id AND ar.agent_id=:agent))";
+        args.put("today", announcementToday());
+        args.put("agent", actor.id());
+      }
       else {
         from += " AND " + (resource.equals("wallet-logs") ? "w" : "r") + ".agent_id=:agent";
         args.put("agent", actor.id());
@@ -377,9 +387,12 @@ public class Resources {
     return db.paginate(
         q.from(),
         spec(resource).columns(),
-        resource.equals("async-tasks") || resource.equals("audit-events")
-            ? "r.created_at DESC,r.id DESC"
-            : "r.id DESC",
+        resource.equals("announcements") && !actor.admin()
+            ? "CASE r.priority WHEN '紧急' THEN 1 WHEN '重要' THEN 2 ELSE 3 END,"
+                + "r.published_at DESC,r.id DESC"
+            : resource.equals("async-tasks") || resource.equals("audit-events")
+                ? "r.created_at DESC,r.id DESC"
+                : "r.id DESC",
         q.args(),
         page,
         size);
@@ -399,8 +412,11 @@ public class Resources {
     access(actor, resource, "view");
     var q = query(actor, resource, null, null);
     q.args().put("id", id);
-    return db.one(
+    var result = db.one(
         "SELECT " + spec(resource).columns() + " " + q.from() + " AND r.id=:id", q.args());
+    if (actor.admin() && resource.equals("announcements"))
+      result.put("recipient_ids", announcementRecipients(id));
+    return result;
   }
 
   public List<Map<String, Object>> export(
@@ -422,13 +438,16 @@ public class Resources {
     access(actor, resource, "create");
     var spec = spec(resource);
     if (spec.writable().isEmpty()) throw Api.denied();
-    var data = validate(spec, body, true);
+    var data = validate(spec, announcementFields(resource, body), true);
+    Set<Long> recipients = Set.of();
     if (resource.equals("announcements")) {
+      recipients = validateAnnouncement(data, Map.of(), body, null);
       data.put("creator", actor.name());
       if ("已发布".equals(data.get("status")))
         data.put("published_at", java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai")));
     }
     long id = db.insert(spec.table(), data);
+    if (resource.equals("announcements")) saveAnnouncementRecipients(id, recipients);
     audit.record(actor, "create", spec.table(), id);
     return id;
   }
@@ -467,7 +486,7 @@ public class Resources {
     }
     if (spec.table().equals("announcements")
         && data.containsKey("status")
-        && !Set.of("草稿", "已发布", "已下架").contains(Objects.toString(data.get("status"), "")))
+        && !Set.of("草稿", "已发布", "已下架", "已过期").contains(Objects.toString(data.get("status"), "")))
       throw Api.bad("公告状态不正确");
     if (spec.table().equals("announcements")
         && data.containsKey("priority")
@@ -481,24 +500,112 @@ public class Resources {
     access(actor, resource, "edit");
     var spec = spec(resource);
     if (spec.writable().isEmpty()) throw Api.denied();
-    var data = validate(spec, body, false);
-    if (data.isEmpty()) throw Api.bad("没有需要更新的字段");
+    var data = validate(spec, announcementFields(resource, body), false);
+    boolean announce = resource.equals("announcements");
+    if (data.isEmpty() && !(announce && body.containsKey("recipient_ids")))
+      throw Api.bad("没有需要更新的字段");
     var current =
         db.one(
             "SELECT id"
-                + (resource.equals("announcements") ? ",published_at" : "")
+                + (announce ? ",status,audience,expires_on" : "")
                 + " FROM "
                 + spec.table()
                 + " WHERE id=:id FOR UPDATE",
             Map.of("id", id));
-    if (resource.equals("announcements")
-        && "已发布".equals(data.get("status"))
-        && current.get("published_at") == null)
-      data.put("published_at", java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai")));
-    String sets = String.join(",", data.keySet().stream().map(k -> "`" + k + "`=:" + k).toList());
+    if (announce) {
+      var recipients = validateAnnouncement(data, current, body, id);
+      if ("已发布".equals(data.get("status")) && !"已发布".equals(current.get("status")))
+        data.put("published_at", java.time.LocalDateTime.now(ZoneId.of("Asia/Shanghai")));
+      if (body.containsKey("recipient_ids") || data.containsKey("audience"))
+        saveAnnouncementRecipients(id, recipients);
+    }
+    String sets = String.join("", data.keySet().stream().map(k -> "`" + k + "`=:" + k + ",").toList());
     data.put("id", id);
-    db.update("UPDATE " + spec.table() + " SET " + sets + ",updated_at=NOW(6) WHERE id=:id", data);
+    db.update("UPDATE " + spec.table() + " SET " + sets + "updated_at=NOW(6) WHERE id=:id", data);
     audit.record(actor, "update", spec.table(), id);
+  }
+
+  public List<Map<String, Object>> announcementCustomerOptions(Actor actor) {
+    if (!actor.admin()
+        || (!actor.allowed("announcements", "create") && !actor.allowed("announcements", "edit")))
+      throw Api.denied();
+    return db.rows(
+        "SELECT id,name FROM agents WHERE deleted_at IS NULL ORDER BY name,id", Map.of());
+  }
+
+  private static LocalDate announcementToday() {
+    return LocalDate.now(ZoneId.of("Asia/Shanghai"));
+  }
+
+  @Scheduled(fixedDelayString = "${announcements.expiry-delay-ms:60000}")
+  public void expireAnnouncements() {
+    db.update(
+        "UPDATE announcements SET status='已过期',updated_at=NOW(6)"
+            + " WHERE status='已发布' AND expires_on<:today",
+        Map.of("today", announcementToday()));
+  }
+
+  private static Map<String, Object> announcementFields(String resource, Map<String, Object> body) {
+    if (!resource.equals("announcements") || !body.containsKey("recipient_ids")) return body;
+    var fields = new LinkedHashMap<>(body);
+    fields.remove("recipient_ids");
+    return fields;
+  }
+
+  private List<Long> announcementRecipients(long id) {
+    return db.rows(
+            "SELECT agent_id FROM announcement_recipients WHERE announcement_id=:id ORDER BY agent_id",
+            Map.of("id", id)).stream()
+        .map(row -> ((Number) row.get("agent_id")).longValue()).toList();
+  }
+
+  private Set<Long> validateAnnouncement(
+      Map<String, Object> data, Map<String, Object> current, Map<String, Object> body, Long id) {
+    Object audience = data.getOrDefault("audience", current.getOrDefault("audience", "all"));
+    if (!"all".equals(audience) && !"targeted".equals(audience))
+      throw Api.bad("公告发布范围不正确");
+    Object status = data.getOrDefault("status", current.getOrDefault("status", "草稿"));
+    if ("已过期".equals(status) && !"已过期".equals(current.get("status")))
+      throw Api.bad("公告过期状态由系统更新");
+    Object expiry = data.getOrDefault("expires_on", current.get("expires_on"));
+    if (expiry != null) {
+      LocalDate day;
+      try {
+        day = LocalDate.parse(expiry.toString());
+      } catch (DateTimeParseException e) {
+        throw Api.bad("公告失效日期不正确");
+      }
+      if (day.getYear() < 1000 || ("已发布".equals(status) && day.isBefore(announcementToday())))
+        throw Api.bad("公告失效日期不正确或已过期");
+      if (data.containsKey("expires_on")) data.put("expires_on", day);
+    }
+    if ("all".equals(audience)) return Set.of();
+
+    var recipients = new LinkedHashSet<Long>();
+    if (body.containsKey("recipient_ids")) {
+      if (!(body.get("recipient_ids") instanceof List<?> ids))
+        throw Api.bad("请选择公告接收客户");
+      for (Object value : ids) {
+        if (value == null) throw Api.bad("客户编号不正确");
+        recipients.add(Values.integer(value, "客户编号", 1, Long.MAX_VALUE));
+      }
+      if (!recipients.isEmpty() && db.count(
+              "SELECT COUNT(*) FROM agents WHERE id IN (:ids) AND deleted_at IS NULL",
+              Map.of("ids", recipients)) != recipients.size())
+        throw Api.bad("所选客户不存在或已删除");
+    } else if (id != null) {
+      recipients.addAll(announcementRecipients(id));
+    }
+    if (recipients.isEmpty() && !"已下架".equals(status) && !"已过期".equals(status))
+      throw Api.bad("定向公告至少选择一个客户");
+    return recipients;
+  }
+
+  private void saveAnnouncementRecipients(long id, Set<Long> recipients) {
+    db.update("DELETE FROM announcement_recipients WHERE announcement_id=:id", Map.of("id", id));
+    for (long agent : recipients)
+      db.update("INSERT INTO announcement_recipients(announcement_id,agent_id) VALUES(:id,:agent)",
+          Map.of("id", id, "agent", agent));
   }
 
   @Transactional

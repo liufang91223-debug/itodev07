@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { keepListState } from "../layouts/workspacePages";
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { ChevronLeft, ChevronRight } from "lucide-vue-next";
 import { request, download, date, type Row } from "../api/http";
@@ -52,6 +53,7 @@ const filters = ref<Row>({}),
   page = ref(1),
   size = ref(20),
   total = ref(0),
+  loaded = ref(false),
   busy = ref(false),
   error = ref(""),
   notice = ref(""),
@@ -79,7 +81,8 @@ async function resolveActivationRequest(id: number, status: string) {
 const details = ref<Row | null>(null);
 let generation = 0,
   timer: ReturnType<typeof setTimeout> | undefined,
-  disposed = false;
+  disposed = false,
+  visible = true;
 function stopPolling() {
   clearTimeout(timer);
 }
@@ -102,6 +105,7 @@ async function load() {
     if (n !== generation) return;
     rows.value = r.items;
     total.value = r.total;
+    loaded.value = true;
     selected.value = [];
   } catch (e) {
     if (n === generation) error.value = (e as Error).message;
@@ -265,7 +269,7 @@ async function refreshSubmit() {
   }
 }
 async function pollRefresh() {
-  if (disposed || !refreshMode.value || !refreshResult.value) return;
+  if (disposed || !visible || !refreshMode.value || !refreshResult.value) return;
   try {
     const ids = refreshResult.value.jobs as Row[];
     refreshTasks.value = await Promise.all(
@@ -274,6 +278,7 @@ async function pollRefresh() {
         query: j.query,
       })),
     );
+    if (!visible || disposed) return;
     if (
       refreshTasks.value.some((j) =>
         ["queued", "running", "pending"].includes(j.state),
@@ -367,11 +372,12 @@ async function actionSubmit() {
   }
 }
 async function pollAction() {
-  if (disposed || !action.value || !actionJob.value) return;
+  if (disposed || !visible || !action.value || !actionJob.value) return;
   try {
     actionJob.value = (
       await request("/cards/actions/" + actionJob.value.id)
     ).data;
+    if (!visible || disposed) return;
     if (
       actionJob.value!.counts.some((c: Row) =>
         ["queued", "running"].includes(c.state),
@@ -423,6 +429,17 @@ watch(
   },
   { immediate: true },
 );
+if (allowed.value) keepListState({ filters, applied, more, page, size, total, rows, loaded });
+onDeactivated(() => {
+  visible = false;
+  stopPolling();
+});
+onActivated(() => {
+  if (visible) return;
+  visible = true;
+  if (refreshMode.value && refreshResult.value) void pollRefresh();
+  else if (action.value && actionJob.value) void pollAction();
+});
 onMounted(async () => {
   if (!allowed.value) return;
   try {
@@ -435,7 +452,7 @@ onMounted(async () => {
     options.value = opts.data;
     actions.value = catalog.data;
     initialized = true;
-    await load();
+    if (!loaded.value) await load();
   } catch (e) {
     error.value = (e as Error).message;
   }

@@ -188,7 +188,7 @@ async function submitTransfer(deep = false) {
       </div></template
     >
   </DataPage>
-  <Modal
+  <Modal configuration
     :open="true"
     v-if="importing"
     title="批量修改备注"
@@ -211,10 +211,10 @@ async function submitTransfer(deep = false) {
         </button>
       </div>
     </template>
+    <template #notice>
+      上传 Excel 后先预览校验，通过后再保存。首行需包含 ICCID（或手机号码 / IMSI）和备注列，号码使用文本格式，最多 5000 行。空备注会清除原值。
+    </template>
     <template #default>
-      <p>
-        Excel首行包含ICCID（或手机号码/IMSI）和备注列；号码使用文本格式，最多5000行，空备注会清除原值。预览全部通过后才能保存。
-      </p>
       <input
         type="file"
         accept=".xlsx,.xls"
@@ -237,7 +237,7 @@ async function submitTransfer(deep = false) {
       </div>
     </template>
   </Modal>
-  <Modal
+  <Modal configuration
     :open="true"
     v-if="transfer"
     title="卡号划拨"

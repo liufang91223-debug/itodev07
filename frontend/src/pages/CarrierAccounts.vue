@@ -358,7 +358,7 @@ onMounted(() => {
       </p>
     </div>
   </section>
-  <Modal
+  <Modal configuration
     :open="editing"
     :title="editId ? '编辑运营商账户' : '新增运营商账户'"
     :busy="saving"

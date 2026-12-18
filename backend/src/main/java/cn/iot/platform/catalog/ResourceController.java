@@ -25,6 +25,12 @@ public class ResourceController {
     return service.list(Actor.current(), resource, page, size, keyword, status, filters);
   }
 
+  @GetMapping("/customer-options")
+  Object customerOptions(@PathVariable String resource) {
+    if (!"announcements".equals(resource)) throw Api.missing();
+    return Api.ok(service.announcementCustomerOptions(Actor.current()));
+  }
+
   @GetMapping("/{id:[0-9]+}")
   Object detail(@PathVariable String resource, @PathVariable long id) {
     return Api.ok(service.detail(Actor.current(), resource, id));

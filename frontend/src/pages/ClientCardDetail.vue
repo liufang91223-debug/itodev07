@@ -262,7 +262,7 @@ onMounted(load);
     >
       <template #actions>
         <div class="modal-footer">
-          <button class="button" @click="confirming = false">取消</button
+          <button class="button modal-dismiss" @click="confirming = false">取消</button
           ><button class="button primary" :disabled="busy" @click="activate">
             确认激活
           </button>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { trackWorkspaceEdit } from "../layouts/workspacePages";
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ArrowLeft, ShoppingCart } from "lucide-vue-next";
@@ -133,6 +134,9 @@ const fees = computed(() => {
   ].map((cents) => cents / 100);
 });
 
+const purchaseEdited = ref(false);
+trackWorkspaceEdit(purchaseEdited);
+
 async function addToCart() {
   if (!fees.value || !poolSelected.value || saving.value) return;
   saving.value = true;
@@ -150,6 +154,7 @@ async function addToCart() {
             : null,
       }),
     });
+    purchaseEdited.value = false;
     await router.replace({ path: "/client/products", query: { added: "1" } });
   } catch (e) {
     saveError.value = (e as Error).message;
@@ -258,6 +263,8 @@ async function addToCart() {
       <form
         aria-label="采购信息"
         class="purchase-form"
+        @input="purchaseEdited = true"
+        @change="purchaseEdited = true"
         @submit.prevent="addToCart"
       >
         <section

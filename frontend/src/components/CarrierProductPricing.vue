@@ -80,34 +80,35 @@ async function save() {
 }
 </script>
 <template>
-  <Modal
+  <Modal configuration
     open
     :title="`${name} · ${binding ? '账户套餐配置' : '资费档位'}`"
     :busy="busy"
     wide
     @close="emit('close')"
   >
-    <template #actions="{ formId }">
-      <template v-if="!loading">
-        <div class="form-actions">
-          <button
-            type="button"
-            class="button"
-            :disabled="busy"
-            @click="emit('close')"
-            :form="`${formId}-1`"
-          >
-            {{ readonly ? "关闭" : "取消" }}</button
-          ><button
-            v-if="!readonly"
-            class="button primary"
-            :disabled="busy || !loaded"
-            :form="`${formId}-1`"
-          >
-            {{ busy ? "保存中…" : "保存配置" }}
-          </button>
-        </div>
-      </template>
+    <template v-if="!loading" #actions="{ formId }">
+      <div class="form-actions">
+        <button
+          type="button"
+          class="button modal-dismiss"
+          :disabled="busy"
+          @click="emit('close')"
+          :form="`${formId}-1`"
+        >
+          {{ readonly ? "关闭" : "取消" }}</button
+        ><button
+          v-if="!readonly"
+          class="button primary"
+          :disabled="busy || !loaded"
+          :form="`${formId}-1`"
+        >
+          {{ busy ? "保存中…" : "保存配置" }}
+        </button>
+      </div>
+    </template>
+    <template v-if="loaded && !loading" #notice>
+      按周期数量设置资费。已被入库记录引用的档位需保留。
     </template>
     <template #default="{ formId }">
       <p v-if="loading" role="status">正在读取套餐资费…</p>
@@ -117,7 +118,7 @@ async function save() {
           :disabled="busy || readonly || !loaded"
           class="pricing-fields"
         >
-          <div v-if="binding" class="form-grid">
+          <div v-if="binding" class="form-grid modal-config-section">
             <label class="field"
               >运营商套餐ID<input
                 v-model="model.operator_product_id"
@@ -144,67 +145,73 @@ async function save() {
               </select></label
             >
           </div>
-          <p>资费按周期数量维护。已被入库记录引用的档位需保留。</p>
-          <div
-            v-for="(tier, index) in model.tiers"
-            :key="tier.id || `new-${index}`"
-            class="tier-row"
-          >
-            <label class="field"
-              >周期数量<input
-                v-model="tier.period_count"
-                type="number"
-                required
-                min="1"
-                max="10000"
-            /></label>
-            <label class="field"
-              >套餐价格（元）<input
-                v-model="tier.price"
-                type="number"
-                required
-                min="0"
-                step="0.01"
-            /></label>
-            <label class="field"
-              >功能费（元/周期）<input
-                v-model="tier.function_fee"
-                type="number"
-                min="0"
-                step="0.01"
-            /></label>
-            <label class="field"
-              >超额资费（元）<input
-                v-model="tier.overspeed_fee"
-                type="number"
-                min="0"
-                step="0.01"
-            /></label>
-            <label class="field"
-              >超额资费单位<input
-                v-model="tier.overspeed_unit"
-                maxlength="50"
-                placeholder="如：元/MB"
-            /></label>
-            <button
-              v-if="!readonly"
-              type="button"
-              class="button danger"
-              @click="removeIndex = index"
+          <section class="modal-config-section">
+            <div class="modal-config-section-heading">
+              <h3>资费档位</h3>
+              <button
+                v-if="!readonly"
+                class="button"
+                type="button"
+                :disabled="model.tiers?.length >= 100"
+                @click="add"
+              >
+                添加资费档位
+              </button>
+            </div>
+            <p v-if="!model.tiers?.length" class="modal-config-empty">
+              {{ readonly ? "暂无资费档位。" : "暂无资费档位。请添加档位，填写周期数量和价格后保存。" }}
+            </p>
+            <div
+              v-for="(tier, index) in model.tiers"
+              :key="tier.id || `new-${index}`"
+              class="tier-row"
             >
-              移除档位 {{ Number(index) + 1 }}
-            </button>
-          </div>
-          <p v-if="!model.tiers?.length">暂无资费档位。</p>
-          <button
-            v-if="!readonly"
-            class="button"
-            type="button"
-            :disabled="model.tiers?.length >= 100"
-            @click="add"
-          >
-            添加资费档位
-          </button>
+              <label class="field"
+                >周期数量<input
+                  v-model="tier.period_count"
+                  type="number"
+                  required
+                  min="1"
+                  max="10000"
+              /></label>
+              <label class="field"
+                >套餐价格（元）<input
+                  v-model="tier.price"
+                  type="number"
+                  required
+                  min="0"
+                  step="0.01"
+              /></label>
+              <label class="field"
+                >功能费（元/周期）<input
+                  v-model="tier.function_fee"
+                  type="number"
+                  min="0"
+                  step="0.01"
+              /></label>
+              <label class="field"
+                >超额资费（元）<input
+                  v-model="tier.overspeed_fee"
+                  type="number"
+                  min="0"
+                  step="0.01"
+              /></label>
+              <label class="field"
+                >超额资费单位<input
+                  v-model="tier.overspeed_unit"
+                  maxlength="50"
+                  placeholder="如：元/MB"
+              /></label>
+              <button
+                v-if="!readonly"
+                type="button"
+                class="button danger"
+                @click="removeIndex = index"
+              >
+                移除档位 {{ Number(index) + 1 }}
+              </button>
+            </div>
+          </section>
         </fieldset>
       </form>
     </template>

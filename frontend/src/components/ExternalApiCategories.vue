@@ -120,32 +120,30 @@ onMounted(async () => {
 });
 </script>
 <template>
-  <Modal open wide title="外部分类字典" :busy="busy" @close="emit('close')">
-    <template #actions="{ formId }">
-      <template v-if="form">
-        <div class="form-actions">
-          <button
-            type="button"
-            class="button"
-            @click="form = null"
-            :form="`${formId}-1`"
-            :disabled="busy"
-          >
-            取消编辑</button
-          ><button
-            class="button primary"
-            :form="`${formId}-1`"
-            :disabled="busy"
-          >
-            保存分类
-          </button>
-        </div>
-      </template>
+  <Modal configuration open wide title="外部分类字典" :busy="busy" @close="emit('close')">
+    <template v-if="form" #actions="{ formId }">
+      <div class="form-actions">
+        <button
+          type="button"
+          class="button modal-dismiss"
+          @click="form = null"
+          :form="`${formId}-1`"
+          :disabled="busy"
+        >
+          取消编辑</button
+        ><button
+          class="button primary"
+          :form="`${formId}-1`"
+          :disabled="busy"
+        >
+          保存分类
+        </button>
+      </div>
+    </template>
+    <template #notice>
+      账户按外部分类选择对应的鉴权、查询和响应处理。新增分类可复用已接入协议；全新供应商协议须先接入对应处理器。
     </template>
     <template #default="{ formId }">
-      <p>
-        账户按外部分类选择对应的鉴权、查询和响应处理。新增分类可复用已接入协议；全新供应商协议须先接入对应处理器。
-      </p>
       <div v-if="error" class="alert error" role="alert">{{ error }}</div>
       <p v-if="notice" role="status">{{ notice }}</p>
       <div class="category-toolbar">
@@ -311,7 +309,7 @@ onMounted(async () => {
             >
               删除分类
             </button>
-            <button class="button" @click="detail = null">关闭</button>
+            <button class="button modal-dismiss" @click="detail = null">关闭</button>
           </div></template
         >
       </Modal>

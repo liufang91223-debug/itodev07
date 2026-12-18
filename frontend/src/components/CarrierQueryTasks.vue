@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import StatusBadge from "./StatusBadge.vue";
-import { computed, onMounted, onBeforeUnmount, ref } from "vue";
+import { computed, onActivated, onDeactivated, onMounted, onBeforeUnmount, ref } from "vue";
 import { request, date, type Row } from "../api/http";
 import { useSession } from "../stores/session";
 import Modal from "./Modal.vue";
@@ -117,6 +117,7 @@ const selectedSpec = computed(() =>
 );
 let timer: ReturnType<typeof setTimeout> | undefined,
   disposed = false,
+  visible = true,
   requestKey = "";
 function pretty(value: unknown) {
   try {
@@ -141,7 +142,7 @@ async function refresh() {
   } catch (e) {
     if (!disposed) error.value = (e as Error).message;
   } finally {
-    if (!disposed) timer = setTimeout(refresh, 3000);
+    if (!disposed && visible) timer = setTimeout(refresh, 3000);
   }
 }
 async function choose(id: number) {
@@ -215,10 +216,19 @@ onMounted(async () => {
   }
   void refresh();
 });
+onDeactivated(() => {
+  visible = false;
+  clearTimeout(timer);
+});
+onActivated(() => {
+  if (visible) return;
+  visible = true;
+  void refresh();
+});
 onBeforeUnmount(() => {
   disposed = true;
   clearTimeout(timer);
-  emit("changed");
+  if (visible) emit("changed");
 });
 </script>
 <template>

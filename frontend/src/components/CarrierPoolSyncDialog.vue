@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, ref } from "vue";
+import { computed, onActivated, onDeactivated, onMounted, onBeforeUnmount, ref } from "vue";
 import Modal from "./Modal.vue";
 import { request, date, type Row } from "../api/http";
 import { useSession } from "../stores/session";
@@ -33,13 +33,14 @@ const states: Record<string, string> = {
 let timer: ReturnType<typeof setTimeout> | undefined,
   version = 0,
   disposed = false,
+  visible = true,
   requestKey = "";
 const reported = new Set<number>();
 const base = () => `/carrier-traffic-pools/accounts/${account.value}/sync-jobs`;
 
 function schedule() {
   clearTimeout(timer);
-  if (!disposed && active.value && detail.value)
+  if (!disposed && visible && active.value && detail.value)
     timer = setTimeout(() => void readJob(detail.value!.id), 1500);
 }
 async function readJob(id: number) {
@@ -132,6 +133,15 @@ onMounted(async () => {
   } finally {
     loading.value = false;
   }
+});
+onDeactivated(() => {
+  visible = false;
+  clearTimeout(timer);
+});
+onActivated(() => {
+  if (visible) return;
+  visible = true;
+  schedule();
 });
 onBeforeUnmount(() => {
   disposed = true;

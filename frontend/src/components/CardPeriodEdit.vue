@@ -46,19 +46,21 @@ async function save() {
   <button type="button" class="button" :disabled="disabled || !count || count > 500" @click="open">
     批量修改卡片时间
   </button>
-  <Modal v-if="targets.length" :open="true" title="批量修改卡片时间" :busy="busy" @close="targets = []">
+  <Modal configuration v-if="targets.length" :open="true" title="批量修改卡片时间" :busy="busy" @close="targets = []">
     <template #actions="{ formId }">
       <button :form="formId" type="submit" class="button primary" :disabled="busy || (!opening && !ending)">
         保存 {{ targets.length }} 张卡
       </button>
+    </template>
+    <template #notice>
+      <div>以北京时间填写。只填开通时间时，系统按套餐与激活规则更新周期，已人工设定的预付费结束时间保留。</div>
+      <div>后付费周期结束时间为当月最后一天 23:59:59。</div>
     </template>
     <template #default="{ formId }">
       <form :id="formId" class="form-grid" @submit.prevent="save">
         <label>客户开通时间<input v-model="opening" type="datetime-local" step="1" :disabled="busy" /></label>
         <label>客户周期结束时间<input v-model="ending" type="datetime-local" step="1" :disabled="busy" /></label>
       </form>
-      <p class="field-help">以北京时间填写。只填开通时间时，系统按套餐与激活规则更新周期，已人工设定的预付费结束时间保留。</p>
-      <p class="field-help">后付费周期结束时间为当月最后一天 23:59:59。</p>
       <div v-if="error" class="alert error" role="alert">{{ error }}</div>
     </template>
   </Modal>

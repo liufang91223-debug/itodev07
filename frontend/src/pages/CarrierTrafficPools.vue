@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { keepListState } from "../layouts/workspacePages";
 import { saveListCsv } from "../listExport";
 import { isStatusField } from "../status";
 import { columnGroup } from "../columnColors";
@@ -80,6 +81,7 @@ const busy = ref(false),
   error = ref(""),
   optionError = ref("");
 const applied = ref("");
+const loaded = ref(false);
 let listVersion = 0,
   detailVersion = 0,
   cardVersion = 0;
@@ -122,6 +124,7 @@ async function load() {
     rows.value = result.items;
     total.value = result.total;
     applied.value = selection;
+    loaded.value = true;
     if (page.value > pages.value) {
       page.value = pages.value;
       await load();
@@ -476,8 +479,9 @@ function changeCardPage(delta: number) {
   cardPage.value += delta;
   void loadCards();
 }
+keepListState({ keyword, status, supplier, account, suppliers, accounts, rows, total, page, size, applied, loaded });
 onMounted(() => {
-  if (accessible.value) {
+  if (accessible.value && !loaded.value) {
     void loadOptions();
     void load();
   }
@@ -719,7 +723,7 @@ onMounted(() => {
       @close="syncOpen = false"
       @changed="load"
     />
-    <Modal
+    <Modal configuration
       :open="!!editRow"
       title="编辑运营商流量池"
       :busy="saving"
@@ -736,7 +740,7 @@ onMounted(() => {
             >
               {{ saving ? "正在保存…" : "保存" }}</button
             ><button
-              class="button"
+              class="button modal-dismiss"
               type="button"
               @click="editRow = null"
               :form="`${formId}-1`"
@@ -892,7 +896,7 @@ onMounted(() => {
             确认{{ adding ? "入池" : "出池" }}
           </button>
           <button
-            class="button"
+            class="button modal-dismiss"
             type="button"
             :disabled="updatingCards"
             @click="confirming = false"

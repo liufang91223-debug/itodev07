@@ -526,7 +526,7 @@ async function runQuery(sync: boolean) {
       <template #actions="{ formId }">
         <div class="form-actions">
           <button
-            class="button"
+            class="button modal-dismiss"
             type="button"
             :disabled="busy"
             @click="editing = false"

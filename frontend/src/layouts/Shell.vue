@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, provide, ref, useId, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { useWarningConfirmation } from "../components/warningConfirmation";
+import Modal from "../components/Modal.vue";
+import { computed, markRaw, nextTick, onScopeDispose, provide, ref, shallowReactive, useId, watch } from "vue";
+import { isNavigationFailure, NavigationFailureType, useRoute, useRouter, type RouteLocationNormalizedLoaded } from "vue-router";
 import {
   LayoutDashboard,
   LogOut,
@@ -8,12 +10,14 @@ import {
   X,
   Settings,
   ChevronRight,
+  ChevronLeft,
   ChevronDown,
   ArrowUpRight,
   Bell,
 } from "lucide-vue-next";
 import { resources, resourceFor } from "../resources";
 import { request, type Row } from "../api/http";
+import { workspaceView, type WorkspacePage } from "./workspacePages";
 import BrandLogo from "../components/BrandLogo.vue";
 import { useSession } from "../stores/session";
 const session = useSession(),
@@ -104,13 +108,157 @@ watch(
 function toggleGroup(group: string) {
   expandedGroup.value = expandedGroup.value === group ? null : group;
 }
-const title = computed(() =>
-  route.params.resource
-    ? resourceFor(String(route.params.resource), session.actor)?.title
-    : route.path.endsWith("settings")
-      ? "账户设置"
-      : "工作台",
-);
+const confirmDiscard = useWarningConfirmation();
+const tabLimit = 20;
+const liveLimit = 8;
+const tabs = shallowReactive<WorkspacePage[]>([]);
+const recentlyUsed = ref<string[]>([]);
+const tabNotice = ref("");
+const tabLimitOpen = ref(false);
+const tabStrip = ref<HTMLElement>();
+const canScrollLeft = ref(false);
+const canScrollRight = ref(false);
+let nextTab = 0;
+const pathKey = (path: string) => path.replace(/\/$/, "");
+const activePath = computed(() => pathKey(route.path));
+const activeTab = computed(() => tabs.find((tab) => tab.path === activePath.value));
+const cachedNames = computed(() => tabs.filter((tab) =>
+  recentlyUsed.value.slice(0, liveLimit).includes(tab.path) || tab.dirty(),
+).map((tab) => tab.name));
+
+watch(cachedNames, (names) => {
+  for (const tab of tabs) tab.capture = !names.includes(tab.name);
+});
+
+function canOpen(location: RouteLocationNormalizedLoaded) {
+  const resource = String(location.params.resource || "");
+  const item = resources[resource];
+  if (location.params.area !== session.actor || !session.user) return false;
+  if (!resource) return session.actor === "client" || location.path.endsWith("/settings") || session.can("dashboard");
+  return !!item && (session.actor !== "client" || (item.client && resource !== "announcements")) &&
+    (!item.clientOnly || session.actor === "client") &&
+    (!item.superOnly || session.isSuper) && session.can(resource);
+}
+function removeTab(tab: WorkspacePage) {
+  const index = tabs.indexOf(tab);
+  if (index >= 0) tabs.splice(index, 1);
+  recentlyUsed.value = recentlyUsed.value.filter((path) => path !== tab.path);
+}
+function syncTab(location: RouteLocationNormalizedLoaded) {
+  if (!canOpen(location)) return;
+  const path = pathKey(location.path);
+  let tab = tabs.find((item) => item.path === path);
+  if (!tab) {
+    const resource = String(location.params.resource || "");
+    const title = resource
+      ? resourceFor(resource, session.actor).title
+      : path.endsWith("/settings") ? "账户设置" : "工作台";
+    tab = shallowReactive({
+      path, route: location, title: location.params.productId ? `${title} #${location.params.productId}` : title,
+      name: `WorkspacePage${++nextTab}`, view: {} as WorkspacePage["view"],
+      state: new Map<string, unknown>(), dirty: () => false, capture: false, scroll: 0, tableScroll: [],
+    });
+    tab.view = markRaw(workspaceView(tab));
+    tabs.push(tab);
+  } else if (tab.route.fullPath !== location.fullPath) {
+    tab.route = location;
+    tab.state.clear();
+  }
+  recentlyUsed.value = [path, ...recentlyUsed.value.filter((item) => item !== path)];
+}
+function menuTarget(path: string) {
+  return tabs.find((tab) => tab.path === path)?.route.fullPath ?? path;
+}
+function updateTabArrows() {
+  const strip = tabStrip.value;
+  if (!strip) return;
+  canScrollLeft.value = strip.scrollLeft > 1;
+  canScrollRight.value = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1;
+}
+function scrollTabs(direction: number) {
+  tabStrip.value?.scrollBy({ left: direction * 240, behavior: "smooth" });
+}
+function revealTab() {
+  const strip = tabStrip.value;
+  const selected = strip?.querySelector<HTMLElement>(".workspace-tab.active");
+  if (strip && selected) {
+    const offset = selected.offsetLeft - strip.scrollLeft;
+    if (offset < 0) strip.scrollLeft += offset;
+    else if (offset + selected.offsetWidth > strip.clientWidth)
+      strip.scrollLeft += offset + selected.offsetWidth - strip.clientWidth;
+  }
+  updateTabArrows();
+}
+watch(tabStrip, (strip, _old, onCleanup) => {
+  if (!strip) return;
+  const observer = new ResizeObserver(revealTab);
+  observer.observe(strip.parentElement ?? strip);
+  onCleanup(() => observer.disconnect());
+});
+const stopGuard = router.beforeResolve(async (to) => {
+  if (to.matched[0] !== route.matched[0]) return true;
+  const existing = tabs.find((item) => item.path === pathKey(to.path));
+  if (existing && existing !== activeTab.value) {
+    try {
+      await session.restore(true);
+    } catch {
+      tabNotice.value = "暂时无法验证账户权限，请重试。";
+      return false;
+    }
+    if (!canOpen(to)) {
+      tabNotice.value = "当前账户无法访问该页面。";
+      return false;
+    }
+  }
+  if (canOpen(to) && !existing && tabs.length >= tabLimit) {
+    tabLimitOpen.value = true;
+    return false;
+  }
+  return true;
+});
+const stopAfter = router.afterEach((to, from, failure) => {
+  if (failure || to.matched[0] !== from.matched[0]) return;
+  const previous = tabs.find((tab) => tab.path === pathKey(from.path));
+  if (previous) previous.scroll = window.scrollY;
+  tabNotice.value = "";
+  syncTab(to);
+  if (pathKey(to.path) !== pathKey(from.path)) {
+    const scroll = activeTab.value?.scroll ?? 0;
+    void nextTick(() => window.scrollTo(0, scroll));
+  }
+});
+onScopeDispose(stopGuard);
+onScopeDispose(stopAfter);
+watch(() => [session.actor, session.user?.id, session.user?.agent_id, session.user?.unit_id, session.user?.agent_level, session.user?.parent_id].join("/"), () => {
+  tabs.splice(0);
+  recentlyUsed.value = [];
+  if (session.user) void router.replace(`/${session.actor}`);
+}, { flush: "sync" });
+watch(() => [session.permissions, session.isSuper], () => {
+  for (const tab of [...tabs]) if (!canOpen(tab.route)) removeTab(tab);
+  if (session.user && !canOpen(route) && route.params.area === session.actor)
+    void router.replace(`/${session.actor}`);
+}, { flush: "sync" });
+watch(() => [activePath.value, tabs.length], revealTab, { flush: "post" });
+syncTab(router.currentRoute.value);
+async function closeTab(tab: WorkspacePage) {
+  if (tab.dirty() && !(await confirmDiscard("关闭此页签将放弃未保存的修改。"))) return;
+  if (!tabs.includes(tab)) return;
+  if (tab === activeTab.value) {
+    const next = recentlyUsed.value.find((path) => path !== tab.path);
+    const target = next ? menuTarget(next) : `/${session.actor}`;
+    const failure = await router.replace(target);
+    if (isNavigationFailure(failure, NavigationFailureType.duplicated)) {
+      removeTab(tab);
+      syncTab(router.currentRoute.value);
+      window.scrollTo(0, 0);
+      return;
+    }
+    if (failure) return;
+  }
+  removeTab(tab);
+  tabNotice.value = "";
+}
 function logout() {
   const actor = session.actor;
   session.clear();
@@ -126,7 +274,7 @@ function logout() {
       @click="mobileOpen = false"
     ></button>
     <aside class="sidebar" :class="{ open: mobileOpen }">
-      <RouterLink class="brand" :to="`/${session.actor}`"
+      <RouterLink class="brand" :to="menuTarget(`/${session.actor}`)"
         ><BrandLogo :src="session.actor === 'client' ? customerLogo : null" />
         <span>{{ (session.actor === 'client' && branding.short_name) || '砚云物联' }}<small v-if="session.actor !== 'client' || !branding.short_name">YANYUN CONNECT</small></span></RouterLink
       ><button
@@ -143,8 +291,8 @@ function logout() {
       </div>
       <nav class="navigation" aria-label="主导航">
         <RouterLink
-          v-if="session.can('dashboard')"
-          :to="`/${session.actor}`"
+          v-if="session.actor === 'client' || session.can('dashboard')"
+          :to="menuTarget(`/${session.actor}`)"
           class="nav-item"
           exact-active-class="selected"
           @click="mobileOpen = false"
@@ -179,7 +327,7 @@ function logout() {
             <RouterLink
               v-for="{ key, item } in items"
               :key="key"
-              :to="`/${session.actor}/${key}`"
+              :to="menuTarget(`/${session.actor}/${key}`)"
               class="nav-item"
               active-class="selected"
               @click="mobileOpen = false"
@@ -196,16 +344,27 @@ function logout() {
       </div>
     </aside>
     <div class="main-shell">
-      <header class="topbar">
-        <div class="breadcrumb">
-          <button
-            class="icon-button mobile-menu"
-            aria-label="打开导航"
-            @click="mobileOpen = true"
-          >
-            <Menu :size="22" /></button
-          ><span>{{ session.actor === "admin" ? "运营平台" : "CRM管理中心" }}</span
-          ><ChevronRight :size="14" /><strong>{{ title }}</strong>
+      <header class="topbar workspace-topbar">
+        <div class="workspace-navigation">
+          <button class="icon-button mobile-menu" aria-label="打开导航" @click="mobileOpen = true">
+            <Menu :size="22" />
+          </button>
+          <nav class="workspace-tabs" aria-label="已打开页面">
+            <div ref="tabStrip" class="workspace-tab-strip" @scroll.passive="updateTabArrows">
+              <div v-for="tab in tabs" :key="tab.name" class="workspace-tab" :class="{ active: tab === activeTab }">
+                <RouterLink :to="tab.route.fullPath" :title="tab.title"
+                  :aria-current="tab === activeTab ? 'page' : undefined">{{ tab.title }}</RouterLink>
+                <button type="button" :aria-label="`关闭${tab.title}页签`" :title="`关闭${tab.title}`"
+                  @click="closeTab(tab)"><X :size="14" /></button>
+              </div>
+            </div>
+            <div class="workspace-tab-controls" v-show="canScrollLeft || canScrollRight">
+              <button type="button" class="workspace-scroll" aria-label="向左滑动页签"
+                :disabled="!canScrollLeft" @click="scrollTabs(-1)"><ChevronLeft :size="16" /></button>
+              <button type="button" class="workspace-scroll" aria-label="向右滑动页签"
+                :disabled="!canScrollRight" @click="scrollTabs(1)"><ChevronRight :size="16" /></button>
+            </div>
+          </nav>
         </div>
         <div class="topbar-actions">
           <div
@@ -281,7 +440,7 @@ function logout() {
           }}</span
           ><RouterLink
             v-if="session.actor === 'admin' || session.can('settings')"
-            :to="`/${session.actor}/settings`"
+            :to="menuTarget(`/${session.actor}/settings`)"
             class="icon-button"
             aria-label="账户设置"
             ><Settings :size="19"
@@ -303,8 +462,20 @@ function logout() {
           </button>
         </div>
       </header>
+      <Modal warning :open="tabLimitOpen" title="已达到页签上限" @close="tabLimitOpen = false">
+        <p>已打开 <strong>{{ tabLimit }} 个页签</strong>。请关闭一个页签后，再打开新页面。</p>
+        <template #footer>
+          <button type="button" class="button warning-confirm" autofocus @click="tabLimitOpen = false">知道了</button>
+        </template>
+      </Modal>
       <main class="page-content">
-        <RouterView :key="route.fullPath.split('?')[0]" />
+        <p v-if="tabNotice" class="alert" role="status">{{ tabNotice }}</p>
+        <RouterView v-slot="{ Component, route: current }">
+          <KeepAlive :include="cachedNames">
+            <component v-if="activeTab && canOpen(current)" :is="activeTab.view" :key="activeTab.name" :component="Component" />
+          </KeepAlive>
+          <p v-if="!activeTab && session.user" class="alert" role="status">当前账户无法访问该页面。</p>
+        </RouterView>
       </main>
     </div>
   </div>

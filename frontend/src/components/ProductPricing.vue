@@ -164,33 +164,39 @@ async function save() {
 onMounted(load);
 </script>
 <template>
-  <Modal
+  <Modal configuration
     :open="true"
     :title="`套餐定价 · ${product.name || product.product_name || ''}`"
     :busy="saving || busy"
     wide
     @close="emit('close')"
   >
-    <template #actions="{ formId }">
-      <template v-if="!(!loaded || busy)">
-        <div class="form-actions">
-          <button
-            type="button"
-            class="button"
-            :disabled="saving"
-            @click="emit('close')"
-            :form="`${formId}-1`"
-          >
-            取消</button
-          ><button
-            class="button primary"
-            :disabled="saving || !loaded || !product.id"
-            :form="`${formId}-1`"
-          >
-            {{ saving ? "正在保存…" : "保存定价" }}
-          </button>
-        </div>
-      </template>
+    <template v-if="loaded && !busy" #actions="{ formId }">
+      <div class="form-actions">
+        <button
+          type="button"
+          class="button modal-dismiss"
+          :disabled="saving"
+          @click="emit('close')"
+          :form="`${formId}-1`"
+        >
+          取消</button
+        ><button
+          class="button primary"
+          :disabled="saving || !loaded || !product.id"
+          :form="`${formId}-1`"
+        >
+          {{ saving ? "正在保存…" : "保存定价" }}
+        </button>
+      </div>
+    </template>
+    <template #notice v-if="loaded && !busy">
+      {{
+        agent
+          ? "没有专属套餐价格时沿用通用套餐价格；设置后采用客户专属价格与费用。"
+          : "设置套餐费、功能费、超额计费和卡板费，客户选购时由系统计算。"
+      }}
+      后付费价格周期固定为1。
     </template>
     <template #default="{ formId }">
       <div v-if="busy" class="empty-state">正在读取定价…</div>
@@ -199,14 +205,6 @@ onMounted(load);
         <button class="button" @click="load">重新读取定价</button>
       </div>
       <form v-else @submit.prevent="save" :id="`${formId}-1`">
-        <div class="alert">
-          {{
-            agent
-              ? "没有专属套餐价格时沿用通用套餐价格；设置后采用客户专属价格与费用。"
-              : "设置套餐费、功能费、超额计费和卡板费，客户选购时由系统计算。"
-          }}
-          后付费价格周期固定为1。
-        </div>
         <div class="pricing-heading">
           <h3>套餐费设置</h3>
           <button

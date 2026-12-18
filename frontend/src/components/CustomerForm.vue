@@ -363,7 +363,7 @@ function provinceChanged(row: Row) {
             @click="deletingContact = contactDetail"
           >
             删除</button
-          ><button type="button" class="button" @click="contactDetail = null">
+          ><button type="button" class="button modal-dismiss" @click="contactDetail = null">
             关闭
           </button>
         </div>

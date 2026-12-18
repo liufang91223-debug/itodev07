@@ -25,7 +25,7 @@ export const useSession = defineStore("session", () => {
     if (actor.value === "client") {
       const level = Number(user.value?.agent_level);
       if (level === 2 || level === 3) {
-        return ["cards", "agent-pools", "expiry-management"].includes(resource) ||
+        return ["cards", "agent-pools", "expiry-management", "notifications"].includes(resource) ||
           (level === 2 && ["sub-units", "card-transfers"].includes(resource));
       }
       return (
@@ -72,11 +72,13 @@ export const useSession = defineStore("session", () => {
     permissions.value = result.data.permissions || {};
     ready.value = true;
   }
-  async function restore() {
-    if (ready.value) return;
+  async function restore(refresh = false) {
+    if (ready.value && !refresh) return;
+    const token = sessionStorage.getItem("iot_token");
     const result = await request("/auth/me");
+    if (sessionStorage.getItem("iot_token") !== token) return;
     user.value = result.data.user;
-    permissions.value = result.data.permissions;
+    permissions.value = result.data.permissions || {};
     ready.value = true;
   }
   return {

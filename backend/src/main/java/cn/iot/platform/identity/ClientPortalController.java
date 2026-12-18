@@ -62,4 +62,10 @@ public class ClientPortalController {
       @RequestParam(required = false) String keyword, @RequestParam Map<String, String> filters) {
     return portal.notifications(Actor.current(), page, size, is_read, keyword, filters);
   }
+
+  @PostMapping("/notifications/{id}/read")
+  Object readNotification(@PathVariable long id) {
+    portal.readNotification(Actor.current(), id);
+    return Api.ok(null);
+  }
 }

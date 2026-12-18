@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { inject, ref, type Ref } from "vue";
+import { computed, inject, ref, type Ref } from "vue";
+import { trackWorkspaceEdit } from "../layouts/workspacePages";
 import BrandLogo from "../components/BrandLogo.vue";
 import ClientProfile from "../components/ClientProfile.vue";
 import { useRouter } from "vue-router";
@@ -15,6 +16,8 @@ const session = useSession(),
   busy = ref(false),
   error = ref("");
 const customerLogo = inject<Readonly<Ref<string | null>>>("customerLogo");
+
+trackWorkspaceEdit(computed(() => !!(oldPassword.value || newPassword.value || confirm.value)));
 
 async function save() {
   error.value = "";

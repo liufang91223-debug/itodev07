@@ -608,7 +608,7 @@ onMounted(() => {
         </button>
       </div>
     </template>
-    <Modal
+    <Modal configuration
       :open="editing"
       :title="key === 'addresses' ? `${editId ? '编辑' : '新增'}收货地址` : '调整采购数量'"
       :busy="saving"
@@ -619,7 +619,7 @@ onMounted(() => {
         <div class="form-actions">
           <button
             type="button"
-            class="button"
+            class="button modal-dismiss"
             :disabled="saving"
             @click="editing = false"
             :form="`${formId}-1`"

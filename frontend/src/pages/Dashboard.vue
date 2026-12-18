@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import DashboardNotifications from "../components/DashboardNotifications.vue";
+import DashboardAnnouncements from "../components/DashboardAnnouncements.vue";
 import IcpFooter from "../components/IcpFooter.vue";
 import StatusBadge from "../components/StatusBadge.vue";
 import { computed, onMounted, ref } from "vue";
@@ -159,7 +161,7 @@ const ring = computed(() => {
 </script>
 <template>
   <section class="dashboard">
-    <div class="page-heading">
+    <div v-if="!isClient" class="page-heading">
       <div>
         <span class="eyebrow">OVERVIEW</span>
         <h1>工作台<span class="heading-dot">.</span></h1>
@@ -172,8 +174,8 @@ const ring = computed(() => {
     <div v-if="error" class="alert error" role="alert">
       <AlertCircle :size="17" />{{ error }}
     </div>
-    <template v-if="session.can('dashboard')"
-      ><section class="welcome-banner">
+    <template v-if="session.can('dashboard')">
+      <section class="welcome-banner">
         <div>
           <span class="welcome-tag"
             ><span class="live-dot" />YOUR CONNECTED WORKSPACE</span
@@ -346,68 +348,83 @@ const ring = computed(() => {
           </div>
         </section>
       </div>
-      <section class="panel recent-panel">
-        <header class="panel-heading">
-          <div>
-            <h2>最近订单</h2>
-          </div>
-          <div class="heading-actions">
-            <div v-if="data?.recentOrders?.length" id="dashboard-order-tools" />
-            <RouterLink
-              v-if="session.can('orders')"
-              :to="`/${session.actor}/orders`"
-              class="text-button"
-              >查看全部<ArrowUpRight :size="15"
-            /></RouterLink>
-          </div>
-        </header>
-        <div v-if="!data?.recentOrders?.length" class="empty-state">
-          <PackageOpen :size="38" stroke-width="1.3" /><strong>{{
-            busy ? "正在读取订单…" : "暂时还没有订单"
-          }}</strong
-          ><span>新的业务订单会显示在这里</span>
+    </template>
+    <div v-if="isClient" class="dashboard-message-cards">
+      <DashboardAnnouncements />
+      <DashboardNotifications v-if="session.can('notifications')" />
+    </div>
+    <section v-if="session.can('dashboard')" class="panel recent-panel">
+      <header class="panel-heading">
+        <div>
+          <h2>最近订单</h2>
         </div>
-        <div v-else class="list-table table-wrap">
-          <ColumnTable
-            list-key="Dashboard-1"
-            tools-target="#dashboard-order-tools"
-          >
-            <thead>
-              <tr>
-                <th>订单编号</th>
-                <th class="field-business">客户 / 套餐</th>
-                <th>{{ session.actor === "admin" ? "数量" : "采购数量" }}</th>
-                <th class="field-finance">订单金额</th>
-                <th class="field-state">状态</th>
-                <th class="field-state">创建时间</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="order in data.recentOrders" :key="order.id">
-                <td class="mono">{{ order.order_no }}</td>
-                <td>
-                  <strong>{{ order.agentName || "—" }}</strong
-                  ><small class="cell-sub">{{
-                    order.productName || "—"
-                  }}</small>
-                </td>
-                <td>{{ order.quantity }} 张</td>
-                <td class="amount">¥{{ money(order.totalAmount) }}</td>
-                <td>
-                  <StatusBadge :value="order.status" />
-                </td>
-                <td class="muted">{{ date(order.createdAt) }}</td>
-              </tr>
-            </tbody>
-          </ColumnTable>
+        <div class="heading-actions">
+          <div v-if="data?.recentOrders?.length" id="dashboard-order-tools" />
+          <RouterLink
+            v-if="session.can('orders')"
+            :to="`/${session.actor}/orders`"
+            class="text-button"
+            >查看全部<ArrowUpRight :size="15"
+          /></RouterLink>
         </div>
-      </section></template
-    >
+      </header>
+      <div v-if="!data?.recentOrders?.length" class="empty-state">
+        <PackageOpen :size="38" stroke-width="1.3" /><strong>{{
+          busy ? "正在读取订单…" : "暂时还没有订单"
+        }}</strong
+        ><span>新的业务订单会显示在这里</span>
+      </div>
+      <div v-else class="list-table table-wrap">
+        <ColumnTable
+          list-key="Dashboard-1"
+          tools-target="#dashboard-order-tools"
+        >
+          <thead>
+            <tr>
+              <th>订单编号</th>
+              <th class="field-business">客户 / 套餐</th>
+              <th>{{ session.actor === "admin" ? "数量" : "采购数量" }}</th>
+              <th class="field-finance">订单金额</th>
+              <th class="field-state">状态</th>
+              <th class="field-state">创建时间</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="order in data.recentOrders" :key="order.id">
+              <td class="mono">{{ order.order_no }}</td>
+              <td>
+                <strong>{{ order.agentName || "—" }}</strong
+                ><small class="cell-sub">{{
+                  order.productName || "—"
+                }}</small>
+              </td>
+              <td>{{ order.quantity }} 张</td>
+              <td class="amount">¥{{ money(order.totalAmount) }}</td>
+              <td>
+                <StatusBadge :value="order.status" />
+              </td>
+              <td class="muted">{{ date(order.createdAt) }}</td>
+            </tr>
+          </tbody>
+        </ColumnTable>
+      </div>
+    </section>
     <IcpFooter />
   </section>
 </template>
 
 <style scoped>
+.dashboard-message-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+@media (max-width: 720px) {
+  .dashboard-message-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .dashboard .welcome-banner {
   min-height: 160px;
   padding-block: 14px;

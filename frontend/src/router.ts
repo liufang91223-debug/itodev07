@@ -127,10 +127,12 @@ router.beforeEach(async (to) => {
     return `/${to.params.area}/login`;
   }
   if (to.params.area !== session.actor) return `/${to.params.area}/login`;
+  if (to.params.resource === "notifications" && session.actor !== "client") return "/404";
   if (session.actor === "client") {
+    if (to.params.resource === "announcements") return "/client";
     const level = Number(session.user?.agent_level);
     const resource = String(to.params.resource || (to.path.endsWith("/settings") ? "settings" : "dashboard"));
-    if ((level === 2 || level === 3) && !session.can(resource)) return "/client/cards";
+    if ((level === 2 || level === 3) && to.path.replace(/\/$/, "") !== "/client" && !session.can(resource)) return "/client/cards";
   }
   if (to.path === "/admin" && !session.can("dashboard")) {
     const first = Object.entries(resources).find(

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue';
 import { CalendarDays, ChevronLeft, ChevronRight, X } from 'lucide-vue-next';
 
 const props = withDefaults(defineProps<{ start?: string; end?: string; label: string }>(), { start: '', end: '' });
@@ -42,8 +42,13 @@ function preset(kind: 'week' | 'month' | 'quarter') {
 function clear() { emit('update:start', ''); emit('update:end', ''); opened.value = false; }
 function outside(event: MouseEvent) { const target = event.target as Node; if (!root.value?.contains(target) && !popup.value?.contains(target)) opened.value = false; }
 function keydown(event: KeyboardEvent) { if (event.key === 'Escape' && opened.value) { event.preventDefault(); event.stopPropagation(); opened.value = false; } }
-onMounted(() => { document.addEventListener('mousedown', outside); document.addEventListener('keydown', keydown); window.addEventListener('resize', updatePosition); window.addEventListener('scroll', updatePosition, true); });
-onBeforeUnmount(() => { document.removeEventListener('mousedown', outside); document.removeEventListener('keydown', keydown); window.removeEventListener('resize', updatePosition); window.removeEventListener('scroll', updatePosition, true); });
+function attach() { document.addEventListener('mousedown', outside); document.addEventListener('keydown', keydown); window.addEventListener('resize', updatePosition); window.addEventListener('scroll', updatePosition, true); }
+function detach() {
+  opened.value = false; document.removeEventListener('mousedown', outside); document.removeEventListener('keydown', keydown); window.removeEventListener('resize', updatePosition); window.removeEventListener('scroll', updatePosition, true); }
+onMounted(attach);
+onActivated(attach);
+onDeactivated(detach);
+onBeforeUnmount(detach);
 </script>
 
 <template>

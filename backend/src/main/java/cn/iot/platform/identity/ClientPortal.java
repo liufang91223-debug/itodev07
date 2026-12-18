@@ -120,6 +120,16 @@ public class ClientPortal {
         fields.get("login_account"));
   }
 
+  public void readNotification(Actor actor, long id) {
+    actor.requireClient();
+    var args = Map.of("id", id, "agent", actor.id());
+    String owned = " WHERE id=:id AND target_type='agent' AND target_id=:agent";
+    if (db.update("UPDATE notifications SET is_read=1" + owned + " AND is_read=0", args) == 0
+        && db.count("SELECT COUNT(*) FROM notifications" + owned, args) == 0) {
+      throw Api.missing();
+    }
+  }
+
   public Map<String, Object> notifications(
       Actor actor, int page, int size, Integer isRead, String keyword) { return notifications(actor, page, size, isRead, keyword, Map.of()); }
   public Map<String, Object> notifications(Actor actor, int page, int size, Integer isRead, String keyword, Map<String, String> filters) {

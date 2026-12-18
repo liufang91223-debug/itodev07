@@ -157,7 +157,7 @@ const configs: Record<string, ListFilter[]> = {
   announcements: [
     input("title", "公告标题"),
     person("creator", "创建人"),
-    choices("status", "发布状态", ["草稿", "已发布", "已下架"]),
+    choices("status", "发布状态", ["草稿", "已发布", "已下架", "已过期"]),
     input("type", "公告类型"),
     choices("priority", "优先级", ["普通", "重要", "紧急"]),
   ],

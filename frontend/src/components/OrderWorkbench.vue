@@ -788,7 +788,7 @@ onMounted(load);
       <template v-if="panel === 'item'">
         <footer class="form-actions order-form-actions">
           <button
-            class="button"
+            class="button modal-dismiss"
             type="button"
             :disabled="busy"
             @click="panel = null"
@@ -813,7 +813,7 @@ onMounted(load);
       <template v-if="panel === 'approve'">
         <footer class="form-actions span-2">
           <button
-            class="button"
+            class="button modal-dismiss"
             type="button"
             :disabled="busy"
             @click="panel = null"
@@ -843,7 +843,7 @@ onMounted(load);
       <template v-if="panel === 'ship' || panel === 'logistics'">
         <footer class="form-actions order-form-actions">
           <button
-            class="button"
+            class="button modal-dismiss"
             type="button"
             :disabled="busy"
             @click="panel = null"
@@ -870,7 +870,7 @@ onMounted(load);
       </template>
       <template v-if="panel === 'funds'">
         <footer class="form-actions">
-          <button class="button" :disabled="busy" @click="panel = null">
+          <button class="button modal-dismiss" :disabled="busy" @click="panel = null">
             取消
           </button>
           <button
@@ -895,12 +895,12 @@ onMounted(load);
             @click="panel = 'delete'"
           >
             删除</button
-          ><button class="button" @click="panel = null">关闭</button>
+          ><button class="button modal-dismiss" @click="panel = null">关闭</button>
         </div>
       </template>
       <template v-if="panel === 'delete'">
         <footer class="form-actions">
-          <button class="button" :disabled="busy" @click="panel = null">
+          <button class="button modal-dismiss" :disabled="busy" @click="panel = null">
             取消</button
           ><button
             class="button danger"
@@ -1519,18 +1519,18 @@ onMounted(load);
       </template>
     </template>
   </Modal>
-  <Modal
+  <Modal warning
     :open="!!refundAction"
     title="确认线下退款"
     :busy="busy"
     @close="refundAction = null"
   >
-    <template #actions>
+    <template #footer>
       <template v-if="refundAction">
         <div class="form-actions">
-          <button class="button" @click="refundAction = null">取消</button
+          <button class="button modal-dismiss" @click="refundAction = null">取消</button
           ><button
-            class="button primary"
+            class="button warning-confirm"
             :disabled="!refundChecked || busy"
             @click="
               mutate(refundAction.path, refundAction.method, {

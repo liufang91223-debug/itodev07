@@ -9,12 +9,12 @@ defineProps<{
 defineEmits<{ close: []; confirm: [] }>();
 </script>
 <template>
-  <Modal :open="open" title="确认删除" :busy="busy" @close="$emit('close')">
-    <template #actions>
+  <Modal warning :open="open" title="确认删除" :busy="busy" @close="$emit('close')">
+    <template #footer>
       <div class="form-actions">
         <button
           type="button"
-          class="button"
+          class="button modal-dismiss"
           autofocus
           :disabled="busy"
           @click="$emit('close')"

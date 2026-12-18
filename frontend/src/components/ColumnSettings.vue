@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { ArrowUp, ArrowDown, GripVertical } from "lucide-vue-next";
+import { trackWorkspaceEdit } from "../layouts/workspacePages";
 import Modal from "./Modal.vue";
 import {
   mergeColumnLayout,
@@ -31,6 +32,9 @@ const selectedIndex = computed(() =>
 const labels = computed(
   () => new Map(props.columns.map((column) => [column.key, column.label])),
 );
+trackWorkspaceEdit(computed(() => props.open && !props.loading &&
+  JSON.stringify(draft.value) !== JSON.stringify(mergeColumnLayout(props.columns, props.value)),
+));
 const shown = computed(() => draft.value.filter((item) => item.visible).length);
 watch([() => props.open, () => props.loading], ([open, loading]) => {
   if (open && !loading) {
@@ -63,7 +67,7 @@ function reset() {
 </script>
 
 <template>
-  <Modal
+  <Modal configuration
     :open="open"
     title="列设置"
     :busy="busy"
@@ -73,7 +77,7 @@ function reset() {
     <template #actions>
       <button
         type="button"
-        class="button"
+        class="button modal-dismiss"
         :disabled="busy"
         @click="emit('close')"
       >
@@ -93,9 +97,9 @@ function reset() {
         {{ busy ? "保存中…" : "保存" }}
       </button>
     </template>
-    <p class="column-settings-hint">
+    <template #notice>
       按账号保存当前列表的显示列和顺序。拖动行或选中后上移、下移。
-    </p>
+    </template>
     <div v-if="error" class="alert error" role="alert">
       {{ error }}
       <button

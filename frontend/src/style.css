@@ -118,7 +118,7 @@ small {
   white-space: nowrap;
   font-weight: 400;
 }
-.button:hover:not(:disabled) {
+.button:hover:not(:disabled):not(:where(.modal *)) {
   border-color: #84cfc4;
   background: #f4fcfa;
 }
@@ -128,7 +128,7 @@ small {
   border-color: var(--primary);
   box-shadow: 0 4px 8px #0b9c8b12;
 }
-.button.primary:hover:not(:disabled) {
+.button.primary:hover:not(:disabled):not(:where(.modal *)) {
   background: #087e74;
   border-color: #087e74;
 }
@@ -150,7 +150,7 @@ small {
   color: #8b9ba1;
   padding: 0;
 }
-.icon-button:hover:not(:disabled) {
+.icon-button:hover:not(:disabled):not(:where(.modal *)) {
   background: #edf5f4;
   color: var(--primary);
 }
@@ -165,7 +165,7 @@ small {
   font-size: 12px;
   white-space: nowrap;
 }
-.text-button:hover {
+.text-button:hover:not(:where(.modal *)) {
   color: #066358;
 }
 .danger-text {
@@ -1294,7 +1294,7 @@ td.table-actions {
     border-color 0.15s,
     box-shadow 0.15s;
 }
-.table-actions :is(.text-button, .button, .icon-button):hover:not(:disabled) {
+.table-actions :is(.text-button, .button, .icon-button):hover:not(:disabled):not(:where(.modal .button:not(.danger))) {
   background: #d8f0e9;
   border-color: #479d8d;
   color: #000;
@@ -1305,7 +1305,7 @@ td.table-actions {
   border-color: #087f73;
   color: #fff;
 }
-.table-actions :is(.text-button, .button).primary:hover:not(:disabled) {
+.table-actions :is(.text-button, .button).primary:hover:not(:disabled):not(:where(.modal .button)) {
   background: #06675e;
   border-color: #06675e;
   color: #fff;
@@ -1436,6 +1436,10 @@ td.table-actions {
   overflow: auto;
   overscroll-behavior: contain;
   padding: 14px 18px;
+}
+.modal .button.danger {
+  background: #b92e40;
+  border-color: #b92e40;
 }
 .modal .detail-grid {
   gap: 8px 18px;
@@ -1872,10 +1876,6 @@ td.table-actions {
   line-height: 2;
   font-size: 13px;
   margin-bottom: 22px;
-}
-.permission-hint {
-  font-size: 12px;
-  margin-bottom: 18px;
 }
 .permission-table th,
 .permission-table td {
@@ -3169,7 +3169,7 @@ table .record-link:hover, table .card-link:hover,
 table td:not(.table-actions) a:not(.button):hover { color: #095ac7; text-decoration: underline; }
 .list-table .table-actions :is(.text-button, .button, .icon-button),
 .list-table .table-actions :is(.text-button, .button).primary { background: #1677e8; border-color: #1677e8; color: #fff; font-weight: 400; }
-.list-table .table-actions :is(.text-button, .button, .icon-button):hover:not(:disabled) { background: #0964c7; border-color: #0964c7; color: #fff; }
+.list-table .table-actions :is(.text-button, .button, .icon-button):hover:not(:disabled):not(:where(.modal .button:not(.danger))) { background: #0964c7; border-color: #0964c7; color: #fff; }
 .list-table .table-actions :is(.danger-text, .danger, .contact-remove) { background: #e33232; border-color: #e33232; color: #fff !important; }
 .list-table .table-actions :is(.danger-text, .danger, .contact-remove):hover:not(:disabled) { background: #bf2020; border-color: #bf2020; color: #fff !important; }
 .list-table .table-actions :is(.text-button, .button, .icon-button):disabled { background: #e5e9ed; border-color: #dbe2e0; color: #84918f !important; }
@@ -3263,3 +3263,240 @@ table td:not(.table-actions) a:not(.button):hover { color: #095ac7; text-decorat
 .modal-draggable > header { cursor: grab; touch-action: none; user-select: none; }
 .modal-draggable.is-dragging > header { cursor: grabbing; }
 .modal-draggable > header button { cursor: pointer; }
+
+.workspace-navigation, .workspace-tabs, .workspace-tab-strip, .workspace-tab {
+  display: flex;
+  align-items: center;
+}
+.workspace-navigation, .workspace-tabs {
+  flex: 1;
+  min-width: 0;
+  gap: 4px;
+}
+.workspace-tab-strip {
+  position: relative;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  padding: 3px 0;
+}
+.workspace-tab-strip::-webkit-scrollbar { display: none; }
+.workspace-tab {
+  flex: none;
+  max-width: 180px;
+  border: 1px solid #e4ecee;
+  border-radius: 7px;
+  background: #f8fafb;
+  color: #435960;
+  white-space: nowrap;
+}
+.workspace-tab.active {
+  border-color: #a5d8d0;
+  background: #e8f6f3;
+  color: #087b70;
+}
+.workspace-tab a {
+  color: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 5px 4px 5px 10px;
+  font-size: 13px;
+}
+.workspace-tab button, .workspace-scroll {
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  width: 26px;
+  height: 28px;
+  cursor: pointer;
+}
+.workspace-tab-controls { display: flex; flex: none; }
+.workspace-scroll:disabled { opacity: 0.35; cursor: default; }
+.workspace-tab button:hover, .workspace-scroll:not(:disabled):hover { background: #dcefeb; }
+.workspace-navigation .mobile-menu { flex-shrink: 0; }
+
+.workspace-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding-left: 10px;
+}
+.workspace-topbar .profile strong {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 600px) {
+  .workspace-topbar { padding-inline: 6px; }
+  .workspace-topbar .topbar-actions { gap: 4px; }
+  .workspace-topbar .today { display: none; }
+  .workspace-tab-controls .workspace-scroll { width: 20px; }
+}
+
+.modal.modal-warning {
+  width: min(420px, calc(100vw - 32px));
+  border-color: #edcf9b;
+  border-top: 4px solid #df930f;
+}
+.modal-warning::backdrop {
+  background: rgb(23 42 58 / 10%);
+  backdrop-filter: none;
+}
+.modal-warning > header {
+  padding: 18px 20px 10px;
+  border-bottom: 0;
+}
+.modal-warning h2 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 18px;
+  font-weight: 700;
+  color: #2c2418;
+}
+.modal-warning-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: #fff0cf;
+  color: #955000;
+}
+.modal-warning > .modal-body {
+  padding: 0 20px 18px;
+  color: #495660;
+  font-size: 14px;
+  line-height: 1.65;
+}
+.modal-warning .modal-body p { margin: 0 0 8px; }
+.modal-warning .modal-body p:last-child { margin-bottom: 0; }
+.modal-warning .modal-body strong { color: #884500; }
+.modal-confirm-actions {
+  display: flex;
+  flex-shrink: 0;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 12px 20px;
+  border-top: 1px solid #eee6d8;
+  background: #fcfaf6;
+}
+.modal-confirm-actions :is(.form-actions, .modal-footer) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.modal-warning .warning-confirm {
+  min-width: 90px;
+  border-color: #945000;
+  background: #945000;
+  color: #fff;
+}
+.modal-warning .warning-confirm:focus-visible {
+  outline: 2px solid #945000;
+  outline-offset: 3px;
+}
+
+.modal-configuration > header {
+  padding: 14px 20px;
+}
+.modal-configuration > header h2 {
+  font-weight: 650;
+  color: #1f373e;
+}
+.modal-configuration > .modal-body {
+  padding: 18px 20px;
+}
+.modal-config-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  border: 1px solid #cde5ec;
+  border-radius: 10px;
+  background: #f0f8fb;
+  color: #254c5d;
+  line-height: 1.55;
+}
+.modal-config-notice > svg {
+  flex: none;
+  margin-top: 2px;
+}
+.modal-config-notice strong {
+  display: block;
+  margin-bottom: 2px;
+}
+.modal-config-section {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid #dce8ea;
+  border-radius: 10px;
+}
+.modal-config-section + .modal-config-section {
+  margin-top: 14px;
+}
+.modal-config-section-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.modal-config-section-heading h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.modal-config-empty {
+  margin: 0;
+  padding: 20px 12px;
+  background: #f5f8f9;
+  border-radius: 8px;
+  text-align: center;
+  color: #49626a;
+}
+.modal-config-actions,
+.modal-config-actions :is(.form-actions, .modal-footer) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+.modal-config-actions {
+  flex-shrink: 0;
+  padding: 12px 20px;
+  border-top: 1px solid #e3ecee;
+  background: #f7fafb;
+}
+.modal-config-actions :is(.form-actions, .modal-footer) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.modal[open] .button:not(:where(.danger, .modal-dismiss, .warning-confirm, :disabled)) {
+  background: #087e74;
+  border-color: #087e74;
+  color: #fff;
+}
+.modal .button.modal-dismiss {
+  background: transparent;
+}

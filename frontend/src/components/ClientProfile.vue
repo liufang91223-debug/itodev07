@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
+import { trackWorkspaceEdit } from "../layouts/workspacePages";
 import { request, type Row } from "../api/http";
 const profile = ref<Row>({}),
+  original = ref<Row>({}),
   busy = ref(true),
   error = ref(""),
   notice = ref("");
@@ -12,9 +14,13 @@ const fields = [
   { key: "city", label: "所在城市", max: 50 },
   { key: "remark", label: "备注", max: 256 },
 ];
+trackWorkspaceEdit(computed(() => fields.some(({ key }) =>
+  (profile.value[key] || "") !== (original.value[key] || ""),
+)));
 onMounted(async () => {
   try {
     profile.value = (await request("/profile")).data;
+    original.value = { ...profile.value };
   } catch (e) {
     error.value = (e as Error).message;
   } finally {
@@ -30,6 +36,7 @@ async function save() {
       fields.map((f) => [f.key, profile.value[f.key] || ""]),
     );
     await request("/profile", { method: "PUT", body: JSON.stringify(body) });
+    original.value = body;
     notice.value = "个人资料已保存";
   } catch (e) {
     error.value = (e as Error).message;

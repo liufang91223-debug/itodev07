@@ -27,6 +27,7 @@ export interface Field {
     | "password"
     | "select"
     | "email"
+    | "date"
     | "money";
   required?: boolean;
   max?: number;
@@ -277,20 +278,6 @@ export const resources: Record<string, Resource> = {
       { key: "remark", label: "备注", type: "textarea", max: 256 },
     ],
   },
-  notifications: {
-    title: "消息通知",
-    subtitle: "及时查看与你相关的业务通知。",
-    group: "工作事项",
-    icon: Megaphone,
-    client: true,
-    clientOnly: true,
-    columns: [
-      col("title", "通知类型"),
-      col("content", "消息内容"),
-      col("is_read", "已读标记"),
-      col("created_at", "通知时间", "date"),
-    ],
-  },
   agents: {
     export: true,
     title: "客户管理",
@@ -451,6 +438,20 @@ export const resources: Record<string, Resource> = {
     client: true,
     clientOnly: true,
     columns: [],
+  },
+  notifications: {
+    title: "消息通知",
+    subtitle: "及时查看与你相关的业务通知。",
+    group: "卡号管理",
+    icon: Megaphone,
+    client: true,
+    clientOnly: true,
+    columns: [
+      col("title", "通知类型"),
+      col("content", "消息内容"),
+      col("is_read", "已读标记"),
+      col("created_at", "通知时间", "date"),
+    ],
   },
   "sim-card-inventories": {
     title: "库存卡管理",
@@ -910,11 +911,12 @@ export const resources: Record<string, Resource> = {
     subtitle: "及时传递业务动态，让重要消息清晰可见。",
     group: "工作事项",
     icon: Megaphone,
-    client: true,
     columns: [
       col("title", "公告标题"),
       col("creator", "发布人"),
       col("status", "发布状态", "status"),
+      col("audience", "发布范围"),
+      col("expires_on", "失效日期"),
       col("published_at", "发布时间", "date"),
       col("updated_at", "更新时间", "date"),
       col("type", "类型"),
@@ -922,6 +924,11 @@ export const resources: Record<string, Resource> = {
       col("created_at", "创建时间", "date"),
     ],
     fields: [
+      {
+        key: "audience", label: "发布范围", type: "select", required: true,
+        options: [["all", "全量发布"], ["targeted", "指定客户"]],
+      },
+      { key: "expires_on", label: "失效日期", type: "date", hint: "北京时间当天结束后失效。可留空。" },
       { key: "type", label: "公告类型", max: 30, required: true },
       {
         key: "priority",
@@ -943,6 +950,7 @@ export const resources: Record<string, Resource> = {
           ["草稿", "草稿"],
           ["已发布", "已发布"],
           ["已下架", "已下架"],
+          ["已过期", "已过期"],
         ],
       },
       {

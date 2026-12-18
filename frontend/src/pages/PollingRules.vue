@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useWarningConfirmation } from "../components/warningConfirmation";
 import StatusBadge from "../components/StatusBadge.vue";
 import { computed, onMounted, ref } from "vue";
 import { Save, RefreshCw, Timer, Info } from "lucide-vue-next";
@@ -89,11 +90,12 @@ async function load() {
     loading.value = false;
   }
 }
+const confirmDiscard = useWarningConfirmation();
 async function changeAccount(event: Event) {
   const select = event.target as HTMLSelectElement;
   if (
     dirty.value &&
-    !window.confirm("当前修改尚未保存，切换账户将放弃修改。是否继续？")
+    !(await confirmDiscard("切换账户将放弃未保存的修改。"))
   ) {
     select.value = accountId.value;
     return;
@@ -104,7 +106,7 @@ async function changeAccount(event: Event) {
 async function reload() {
   if (
     dirty.value &&
-    !window.confirm("重新加载将放弃尚未保存的修改。是否继续？")
+    !(await confirmDiscard("重新加载将放弃未保存的修改。"))
   )
     return;
   await load();

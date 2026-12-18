@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { keepListState } from "../layouts/workspacePages";
 import { onMounted, ref } from "vue";
 import { date, download, request, type Row } from "../api/http";
 
 const levels = ref<number[]>([0, 0, 0]), groups = ref<Row[]>([]), rows = ref<Row[]>([]);
 const level = ref(""), page = ref(1), total = ref(0), busy = ref(false), error = ref("");
+const loaded = ref(false);
 let version = 0;
 async function load() {
   const current = ++version; busy.value = true; error.value = "";
@@ -13,7 +15,7 @@ async function load() {
     const [summary, list] = await Promise.all([request("/expiry-management/summary"), request(`/expiry-management?${params}`)]);
     if (current !== version) return;
     levels.value = summary.data.levels; groups.value = summary.data.groups;
-    rows.value = list.items; total.value = list.total;
+    rows.value = list.items; total.value = list.total; loaded.value = true;
   } catch (e) {
     if (current === version) { rows.value = []; groups.value = []; levels.value = [0, 0, 0]; total.value = 0; error.value = (e as Error).message; }
   } finally { if (current === version) busy.value = false; }
@@ -23,7 +25,8 @@ async function exportCards() {
   try { await download(`/expiry-management/export${level.value ? `?remaining_months=${level.value}` : ''}`, "到期卡片.xlsx"); }
   catch (e) { error.value = (e as Error).message; }
 }
-onMounted(load);
+keepListState({ level, levels, groups, rows, page, total, loaded, error });
+onMounted(() => { if (!loaded.value) void load(); });
 </script>
 
 <template>

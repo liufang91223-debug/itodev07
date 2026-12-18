@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { keepListState } from "../layouts/workspacePages";
 import { fetchListRows, saveListCsv } from "../listExport";
 import { filtersFor } from "../listFilters";
 import DateRangePicker from "../components/DateRangePicker.vue";
@@ -375,6 +376,8 @@ function showValue(row: Row, column: Column) {
       ({ 0: "无效", 1: "正常", 2: "冻结" } as Record<number, string>)[v] ||
       String(v)
     );
+  if (key === "announcements" && column.key === "audience")
+    return v === "targeted" ? "指定客户" : "全量发布";
   if (column.key === "login_account") return String(v);
   return labels[String(v)] || String(v);
 }
@@ -461,6 +464,11 @@ async function openDetail(row: Row) {
     ].includes(key)
       ? (await request(`/${key}/${row.id}`)).data
       : row;
+    if (key === "notifications" && !row.isRead) {
+      await request(`/notifications/${row.id}/read`, { method: "POST" });
+      row.is_read = 1;
+      row.isRead = true;
+    }
     paymentHistory.value =
       ["orders", "recharge-orders", "monthly-bills"].includes(key) &&
       (session.actor === "admin" || Number(session.user?.agent_level) === 1)
@@ -731,6 +739,18 @@ function importCarrierProduct(source: Row) {
   });
 }
 
+const announcementCustomers = ref<Row[]>([]);
+const announcementCustomerSearch = ref("");
+const visibleAnnouncementCustomers = computed(() => {
+  const search = announcementCustomerSearch.value.trim().toLowerCase();
+  return announcementCustomers.value.filter(
+    (customer) =>
+      !search ||
+      customer.name.toLowerCase().includes(search) ||
+      String(customer.id) === search,
+  );
+});
+
 async function openEdit(row?: Row, importDraft?: Row) {
   if (props.externalEditor) {
     if (row) emit("edit", row);
@@ -739,7 +759,7 @@ async function openEdit(row?: Row, importDraft?: Row) {
   }
   error.value = "";
   formError.value = "";
-  if (row && ["agents", "base-products", "agent-products"].includes(key)) {
+  if (row && ["agents", "base-products", "agent-products", "announcements"].includes(key)) {
     try {
       row = (await request(`/${key}/${row.id}`)).data;
     } catch (e) {
@@ -798,6 +818,22 @@ async function openEdit(row?: Row, importDraft?: Row) {
           f.options?.some((o) => typeof o[0] === "number")
             ? Number(row[f.key])
             : (row[f.key] ?? "");
+  if (key === "announcements") {
+    model.value.audience = row?.audience ?? "all";
+    announcementCustomerSearch.value = "";
+    try {
+      announcementCustomers.value = (
+        await request<Row[]>("/announcements/customer-options")
+      ).data;
+      const available = new Set(announcementCustomers.value.map(({ id }) => String(id)));
+      model.value.recipient_ids = (row?.recipient_ids ?? []).map(String).filter(
+        (id: string) => available.has(id),
+      );
+    } catch (e) {
+      error.value = (e as Error).message;
+      return;
+    }
+  }
   if (key === "agent-products") {
     model.value.agent_name = row?.agent_name;
     model.value.product_name = row?.product_name;
@@ -944,6 +980,8 @@ async function save() {
   formError.value = "";
   try {
     const body: Row = {};
+    if (key === "announcements")
+      body.recipient_ids = model.value.audience === "targeted" ? model.value.recipient_ids : [];
     if (key === "agents") {
       body.account_enabled = !!model.value.account_enabled;
       body.logo_data = model.value.logo_data || null;
@@ -1258,20 +1296,26 @@ async function savePermissions() {
     saving.value = false;
   }
 }
-onMounted(load);
+keepListState({
+  filterValues, exactFilters, exactNames, carrierFilters, keyword, moreFilters,
+  page, size, rows, total, appliedQuery,
+});
+onMounted(() => {
+  if (appliedQuery.value === null) void load();
+});
 </script>
 <template>
-  <Modal
+  <Modal warning
     :open="true"
     v-if="batchAction"
     title="确认批量操作"
     @close="!saving && (batchAction = '')"
   >
-    <template #actions>
+    <template #footer>
       <div class="modal-footer">
-        <button class="button" :disabled="saving" @click="batchAction = ''">
+        <button class="button modal-dismiss" :disabled="saving" @click="batchAction = ''">
           取消</button
-        ><button class="button primary" :disabled="saving" @click="runBatch">
+        ><button class="button warning-confirm" :disabled="saving" @click="runBatch">
           确认执行
         </button>
       </div>
@@ -1835,7 +1879,7 @@ onMounted(load);
           >
             删除
           </button>
-          <button class="button" @click="detail = null">关闭</button>
+          <button class="button modal-dismiss" @click="detail = null">关闭</button>
         </div>
       </template>
       <template #default
@@ -2001,7 +2045,7 @@ onMounted(load);
       @close="showCarrierProductImport = false"
       @select="importCarrierProduct"
     />
-    <Modal
+    <Modal configuration
       :open="editing"
       :title="
         key === 'recharge-orders'
@@ -2018,7 +2062,7 @@ onMounted(load);
         <div class="form-actions">
           <button
             type="button"
-            class="button"
+            class="button modal-dismiss"
             :disabled="saving || importingTransferIccids"
             @click="editing = false"
             :form="`${formId}-1`"
@@ -2097,6 +2141,7 @@ onMounted(load);
                     v-for="option in f.options"
                     :key="option[0]"
                     :value="option[0]"
+                    :disabled="key === 'announcements' && f.key === 'status' && option[0] === '已过期'"
                   >
                     {{ option[1] }}
                   </option></select
@@ -2127,6 +2172,21 @@ onMounted(load);
               >
             </template>
           </div>
+          <fieldset
+            v-if="key === 'announcements' && model.audience === 'targeted'"
+            class="announcement-recipients"
+            :disabled="saving"
+          >
+            <legend>接收客户（已选 {{ model.recipient_ids.length }} 个）</legend>
+            <input v-model="announcementCustomerSearch" type="search" aria-label="搜索接收客户" placeholder="搜索客户名称或编号" />
+            <div class="announcement-recipient-list">
+              <label v-for="customer in visibleAnnouncementCustomers" :key="customer.id">
+                <input v-model="model.recipient_ids" type="checkbox" :value="String(customer.id)" />
+                <span>{{ customer.name }} · {{ customer.id }}</span>
+              </label>
+              <small v-if="!visibleAnnouncementCustomers.length">没有匹配的客户</small>
+            </div>
+          </fieldset>
           <div v-if="importingCarrierProduct" class="form-grid">
             <label class="field">
               <span>标准价（元 / 周期）</span>
@@ -2169,23 +2229,23 @@ onMounted(load);
         </form>
       </template>
     </Modal>
-    <Modal
+    <Modal warning
       :open="confirmingAccountDisable"
       title="确认关闭账号"
       @close="confirmingAccountDisable = false"
     >
-      <template #actions>
+      <template #footer>
         <div class="form-actions">
           <button
             type="button"
-            class="button"
+            class="button modal-dismiss"
             @click="confirmingAccountDisable = false"
           >
             取消
           </button>
           <button
             type="button"
-            class="button primary"
+            class="button warning-confirm"
             @click="confirmAccountDisable"
           >
             确认关闭
@@ -2228,7 +2288,7 @@ onMounted(load);
           <div class="form-actions">
             <button
               type="button"
-              class="button"
+              class="button modal-dismiss"
               :disabled="saving"
               @click="action = null"
               :form="`${formId}-1`"
@@ -2366,7 +2426,7 @@ onMounted(load);
         </form>
       </template>
     </Modal>
-    <Modal
+    <Modal configuration
       :open="!!permissionRole"
       :title="`${permissionRole?.name || ''} · 菜单权限`"
       :busy="saving"
@@ -2377,7 +2437,7 @@ onMounted(load);
         <div class="form-actions">
           <button
             type="button"
-            class="button"
+            class="button modal-dismiss"
             :disabled="saving"
             @click="permissionRole = null"
             :form="`${formId}-1`"
@@ -2392,11 +2452,9 @@ onMounted(load);
           </button>
         </div>
       </template>
+      <template #notice>选择此角色允许访问的菜单与操作，保存后立即生效。</template>
       <template #default="{ formId }"
         ><form @submit.prevent="savePermissions" :id="`${formId}-1`">
-          <p class="muted permission-hint">
-            选择此角色允许访问的菜单与操作，保存后立即生效。
-          </p>
           <PermissionMatrix v-if="permissionRole" v-model="tree" :menus="permissionMenus" :actions="permissionActions" :disabled="saving" />
           <div v-if="formError" class="alert error" role="alert">
             {{ formError }}
@@ -2406,3 +2464,27 @@ onMounted(load);
     </Modal>
   </section>
 </template>
+
+<style scoped>
+.announcement-recipients {
+  margin: 16px 0;
+  padding: 12px;
+  border: 1px solid #dce7e8;
+  border-radius: 8px;
+}
+.announcement-recipient-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  max-height: 180px;
+  overflow: auto;
+}
+.announcement-recipient-list label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.announcement-recipient-list input {
+  width: auto;
+}
+</style>
