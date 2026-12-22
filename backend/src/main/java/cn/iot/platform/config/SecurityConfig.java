@@ -39,7 +39,7 @@ public class SecurityConfig {
                 a.requestMatchers(
                         "/actuator/health", "/api/v1/admin/auth/login", "/api/v1/client/auth/login")
                     .permitAll()
-                    .requestMatchers(HttpMethod.POST, YiranCmLifecycleCallback.PATH)
+                    .requestMatchers(HttpMethod.POST, YiranCmLifecycleCallback.PATH, "/api/open/v1/**")
                     .permitAll()
                     .anyRequest()
                     .authenticated())
@@ -64,7 +64,7 @@ public class SecurityConfig {
                             "/api/v1/admin/auth/login",
                             "/api/v1/client/auth/login",
                             "/actuator/health")
-                        .contains(path);
+                        .contains(path) || path.startsWith("/api/open/v1/");
                 String header = req.getHeader("Authorization");
                 if (!publicPath && header != null) {
                   try {

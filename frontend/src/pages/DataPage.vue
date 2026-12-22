@@ -42,6 +42,8 @@ import ProductPricing from "../components/ProductPricing.vue";
 import CarrierProductImport from "../components/CarrierProductImport.vue";
 import CardPeriodEdit from "../components/CardPeriodEdit.vue";
 import CustomerForm from "../components/CustomerForm.vue";
+import CustomerDevelopment from "../components/CustomerDevelopment.vue";
+const developmentAgent = ref<number | null>(null);
 const props = defineProps<{
   statusOptions?: [string, string][];
   externalEditor?: boolean;
@@ -1305,6 +1307,7 @@ onMounted(() => {
 });
 </script>
 <template>
+  <CustomerDevelopment v-if="developmentAgent !== null" :agent-id="developmentAgent" @close="developmentAgent = null" />
   <Modal warning
     :open="true"
     v-if="batchAction"
@@ -1872,6 +1875,7 @@ onMounted(() => {
       <template #actions>
         <div class="form-actions">
           <slot v-if="detail" name="detail-actions" :row="detail" />
+          <button v-if="detail && key === 'agents' && session.actor === 'admin' && availableActions(detail).edit" class="button primary" @click="developmentAgent = Number(detail.id); detail = null">开发信息</button>
           <button
             v-if="detail && availableActions(detail).delete"
             class="button danger"
