@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import StatusBadge from "./StatusBadge.vue";
-import { ref, watch, onBeforeUnmount } from "vue";
+import { ref, watch, onBeforeUnmount, useId } from "vue";
 import { request, download, date, type Row } from "../api/http";
 import { useSession } from "../stores/session";
 const props = defineProps<{ accountId: number }>();
 const session = useSession();
+const toolsId = `account-cards-${useId()}`;
 const rows = ref<Row[]>([]),
   total = ref(0),
   page = ref(1),
@@ -90,7 +91,7 @@ const stateName = (value: string) =>
 <template>
   <div v-if="error" class="alert error" role="alert">{{ error }}</div>
   <form
-    class="list-filters"
+    class="cards-toolbar"
     @submit.prevent="
       page = 1;
       load();
@@ -129,10 +130,11 @@ const stateName = (value: string) =>
     >
       {{ exporting ? "导出中…" : "导出账户卡片" }}
     </button>
+    <div :id="toolsId" class="cards-tools"></div>
   </form>
   <p v-if="loading" role="status">正在加载卡片…</p>
   <div class="list-table table-scroll">
-    <ColumnTable list-key="CarrierAccountCards-1">
+    <ColumnTable list-key="CarrierAccountCards-1" :tools-target="`#${toolsId}`">
       <thead>
         <tr>
           <th>ICCID</th>
@@ -167,7 +169,7 @@ const stateName = (value: string) =>
     </ColumnTable>
   </div>
   <p v-if="!loading && !rows.length">当前筛选下暂无账户卡片。</p>
-  <div class="form-actions">
+  <div class="cards-pagination">
     <span>共 {{ total }} 张 · 第 {{ page }} 页</span
     ><button
       class="button"
@@ -191,6 +193,34 @@ const stateName = (value: string) =>
   </div>
 </template>
 <style scoped>
+.cards-toolbar,
+.cards-pagination {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0;
+}
+.cards-toolbar .field {
+  min-width: 120px;
+  flex: 0 1 auto;
+}
+.cards-tools {
+  margin-left: auto;
+}
+.cards-tools :deep(.column-table-tools) {
+  padding: 0;
+}
+.cards-pagination {
+  justify-content: flex-end;
+  align-items: center;
+  margin-bottom: 0;
+}
+.cards-pagination > span {
+  margin-right: auto;
+  color: #61747a;
+}
+
 .table-scroll {
   overflow: auto;
 }

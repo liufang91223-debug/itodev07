@@ -66,6 +66,9 @@ async function save() {
         "status",
       ])
         body[k] = model.value[k];
+    if (props.binding && model.value.carrier_account_id != null)
+      for (const k of ["name", "billing_mode", "capacity", "share_type", "billing_rule", "service_cycle_type", "service_cycle_value", "tags"])
+        body[k] = model.value[k] === "" && ["capacity", "service_cycle_value"].includes(k) ? null : model.value[k];
     await request(props.endpoint, {
       method: "PUT",
       body: JSON.stringify(body),
@@ -108,7 +111,7 @@ async function save() {
       </div>
     </template>
     <template v-if="loaded && !loading" #notice>
-      按周期数量设置资费。已被入库记录引用的档位需保留。
+      按周期数量设置资费。已被入库记录引用的档位需保留，调价仅影响后续入库。
     </template>
     <template #default="{ formId }">
       <p v-if="loading" role="status">正在读取套餐资费…</p>
@@ -118,6 +121,19 @@ async function save() {
           :disabled="busy || readonly || !loaded"
           class="pricing-fields"
         >
+          <section v-if="binding && model.carrier_account_id != null" class="modal-config-section">
+            <div class="modal-config-section-heading"><h3>账户专属套餐属性</h3></div>
+            <div class="form-grid">
+              <label class="field">套餐名称<input v-model="model.name" required maxlength="200" /></label>
+              <label class="field">计费模式<select v-model="model.billing_mode" required><option>预付</option><option>后付</option></select></label>
+              <label class="field">容量（MB）<input v-model="model.capacity" type="number" min="0" /></label>
+              <label class="field">共享属性<select v-model="model.share_type"><option value="">未设置</option><option>单卡</option><option>流量共享</option><option>流量池</option></select></label>
+              <label class="field">计费规则<select v-model="model.billing_rule"><option value="">未设置</option><option>单档位计费</option><option>阶梯计费</option><option>按时长计费</option></select></label>
+              <label class="field">服务周期类型<select v-model="model.service_cycle_type"><option value="">未设置</option><option>自然月</option><option>按天</option></select></label>
+              <label class="field">服务周期数量<input v-model="model.service_cycle_value" type="number" min="1" /></label>
+              <label class="field">标签<input v-model="model.tags" maxlength="100" /></label>
+            </div>
+          </section>
           <div v-if="binding" class="form-grid modal-config-section">
             <label class="field"
               >运营商套餐ID<input

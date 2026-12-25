@@ -145,3 +145,9 @@ router.beforeEach(async (to) => {
   }
   return true;
 });
+
+router.afterEach((to, _from, failure) => {
+  if (!failure) {
+    document.title = to.params.area === "client" ? "物联网管理平台" : "砚云物联 · 运营平台";
+  }
+});

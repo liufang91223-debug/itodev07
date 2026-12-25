@@ -20,6 +20,7 @@ public class CarrierScheduler {
   static boolean supports(Map<String,Object> row,String rule){
     if(!MODES.containsKey(rule))return false;
     if(rule.equals("carrier_pool_sync"))return CarrierGateway.poolSyncSupported(row);
+    if(CarrierGateway.third(row)&&KqlExClient.CODE.equals(row.get("api_adapter")))return Set.of("status_change_interval","reserved_2").contains(rule);
     if(CarrierGateway.third(row)&&YixiClient.CODE.equals(row.get("api_adapter")))return Set.of("status_change_interval","activate_time_fill_interval","reserved_2","package_sync_interval","monthly_usage_collect","daily_usage_collect").contains(rule);
     if(CarrierGateway.third(row))return Set.of("status_change_interval","activate_time_fill_interval","reserved_2").contains(rule)&&!(rule.equals("reserved_2")&&"SUNMAO".equals(row.get("api_adapter")));
     if("电信".equals(CarrierGateway.carrier(row)))return !Set.of("token_refresh_interval","reserved_4","carrier_frozen_check").contains(rule);

@@ -1,6 +1,7 @@
 package cn.iot.platform.inventory;
 
 import cn.iot.platform.common.*;
+import cn.iot.platform.carrier.CarrierProducts;
 import cn.iot.platform.identity.Actor;
 import java.math.BigDecimal;
 import java.time.*;
@@ -23,8 +24,8 @@ public class Inbound {
     return Api.ok(Map.of(
         "suppliers", db.rows("SELECT id,name FROM suppliers WHERE status=1 ORDER BY name,id", Map.of()),
         "accounts", db.rows("SELECT id,name,supplier_id,carrier_type FROM carrier_accounts WHERE status=1 ORDER BY name,id", Map.of()),
-        "products", db.rows("SELECT p.id,p.name,p.carrier_account_id,p.billing_mode,p.service_cycle_type,p.service_cycle_value,COALESCE(b.traffic_attribute,'通用流量') flow_attribute,b.carrier_account_id binding_account_id FROM carrier_products p LEFT JOIN carrier_account_product_bindings b ON b.carrier_product_id=p.id AND b.status=1 AND (p.carrier_account_id IS NULL OR p.carrier_account_id=b.carrier_account_id) WHERE p.status=1 AND (p.carrier_account_id IS NOT NULL OR b.id IS NOT NULL) ORDER BY p.name,p.id", Map.of()),
-        "tiers", db.rows("SELECT t.id,t.carrier_product_id,t.binding_id,t.period_count,t.price,b.carrier_product_id binding_product_id,COALESCE(b.carrier_account_id,p.carrier_account_id) carrier_account_id FROM carrier_product_tiers t LEFT JOIN carrier_account_product_bindings b ON b.id=t.binding_id AND b.status=1 LEFT JOIN carrier_products p ON p.id=t.carrier_product_id WHERE (t.binding_id IS NULL AND p.carrier_account_id IS NOT NULL AND p.status=1) OR b.id IS NOT NULL ORDER BY t.period_count,t.id",Map.of()),
+        "products", db.rows("SELECT p.id,p.name,p.carrier_account_id,p.billing_mode,p.service_cycle_type,p.service_cycle_value,COALESCE(b.traffic_attribute,'通用流量') flow_attribute,b.id binding_id,b.carrier_account_id binding_account_id FROM carrier_products p JOIN carrier_account_product_bindings b ON b.carrier_product_id=p.id AND b.status=1 AND (p.carrier_account_id IS NULL OR p.carrier_account_id=b.carrier_account_id) WHERE p.status=1 AND b.id IS NOT NULL ORDER BY p.name,p.id", Map.of()),
+        "tiers", db.rows("SELECT t.id,t.binding_id,t.period_count,t.price,b.carrier_product_id binding_product_id,b.carrier_account_id FROM carrier_product_tiers t JOIN carrier_account_product_bindings b ON b.id=t.binding_id AND b.status=1 JOIN carrier_products p ON p.id=b.carrier_product_id AND p.status=1 WHERE p.carrier_account_id IS NULL OR p.carrier_account_id=b.carrier_account_id ORDER BY t.period_count,t.id",Map.of()),
         "materials", List.of("普通插拔卡","工业级插拔卡","普通贴片卡","工业级贴片卡","车规级贴片卡"),
         "material_sizes",MATERIALS));
   }
@@ -37,12 +38,14 @@ public class Inbound {
     Values.only(body, Set.of("supplier_id", "carrier_account_id", "name", "billing_mode"));
     long supplier = Values.integer(body.get("supplier_id"), "供应商", 1, Long.MAX_VALUE);
     long account = Values.integer(body.get("carrier_account_id"), "运营商账户", 1, Long.MAX_VALUE);
+    db.one("SELECT id FROM carrier_accounts WHERE id=:id FOR UPDATE",Map.of("id",account));
     account(supplier, account);
     String mode = Values.text(body, "billing_mode", 10, true);
     if (!Set.of("预付", "后付").contains(mode)) throw Api.bad("请选择计费模式");
-    long id = db.insert("carrier_products", Map.of("name", Values.text(body, "name", 200, true), "carrier_account_id", account, "billing_mode", mode));
-    audit.record(actor, "inbound_product_create", "carrier_products", id);
-    return Api.ok(Map.of("id", id));
+    var result=CarrierProducts.createOwnedProduct(db,account,Map.of("name",Values.text(body,"name",200,true),"billing_mode",mode));
+    db.insert("carrier_account_logs",Map.of("carrier_account_id",account,"operator",actor.name(),"action","create_account_product","detail","入库新增账户套餐"+result.get("id")));
+    audit.record(actor,"inbound_product_create","carrier_products",Values.id(result,"id"));
+    return Api.ok(result);
   }
 
   static List<Map<String, Object>> parse(String text) { return CardInput.parse(text); }
@@ -73,16 +76,20 @@ public class Inbound {
     long account = Values.integer(body.get("carrier_account_id"), "运营商账户", 1, Long.MAX_VALUE);
     long product = Values.integer(body.get("carrier_product_id"), "运营商套餐", 1, Long.MAX_VALUE);
     var ca = account(supplier, account);
-    var cp = db.one("SELECT p.id,p.billing_mode,p.service_cycle_type,p.service_cycle_value,COALESCE(b.traffic_attribute,'通用流量') flow_attribute FROM carrier_products p LEFT JOIN carrier_account_product_bindings b ON b.carrier_product_id=p.id AND b.carrier_account_id=:account AND b.status=1 WHERE p.id=:id AND p.status=1 AND (p.carrier_account_id=:account OR (p.carrier_account_id IS NULL AND b.id IS NOT NULL)) FOR SHARE", Map.of("id", product, "account", account));
+    var cp = db.one("SELECT p.id,p.billing_mode,p.service_cycle_type,p.service_cycle_value,COALESCE(b.traffic_attribute,'通用流量') flow_attribute FROM carrier_products p LEFT JOIN carrier_account_product_bindings b ON b.carrier_product_id=p.id AND b.carrier_account_id=:account AND b.status=1 WHERE p.id=:id AND p.status=1 AND b.id IS NOT NULL AND (p.carrier_account_id=:account OR p.carrier_account_id IS NULL) FOR SHARE", Map.of("id", product, "account", account));
     String material=Values.text(body,"card_material",100,true), size=Values.text(body,"card_size",100,true);
     if(!MATERIALS.getOrDefault(material,List.of()).contains(size)) throw Api.bad("卡片材质与尺寸不匹配，请重新选择");
     Long tier=null;
+    Map<String,Object> tariff=Map.of();
     if(present(body.get("carrier_product_tier_id"))) {
       tier=Values.integer(body.get("carrier_product_tier_id"),"运营商资费",1,Long.MAX_VALUE);
-      if(db.count("SELECT COUNT(*) FROM carrier_product_tiers t LEFT JOIN carrier_account_product_bindings b ON b.id=t.binding_id LEFT JOIN carrier_products p ON p.id=t.carrier_product_id WHERE t.id=:id AND ((t.binding_id IS NULL AND t.carrier_product_id=:product AND p.carrier_account_id=:account) OR (b.status=1 AND b.carrier_account_id=:account AND b.carrier_product_id=:product))",Map.of("id",tier,"product",product,"account",account))!=1) throw Api.bad("运营商资费不属于所选账户和套餐");
+      var matching=db.rows("SELECT t.period_count,t.price,t.overspeed_fee,t.overspeed_unit,t.function_fee FROM carrier_product_tiers t JOIN carrier_account_product_bindings b ON b.id=t.binding_id WHERE t.id=:id AND b.status=1 AND b.carrier_account_id=:account AND b.carrier_product_id=:product FOR SHARE",Map.of("id",tier,"product",product,"account",account));
+      if(matching.size()!=1) throw Api.bad("运营商资费不属于所选账户和套餐");
+      tariff=matching.getFirst();
     }
     var common=new HashMap<String,Object>();
     common.put("carrier_product_tier_id",tier);
+    for(String field:List.of("period_count","price","overspeed_fee","overspeed_unit","function_fee")) common.put("tier_"+field+"_snapshot",tariff.get(field));
     common.put("flow_attribute",cp.get("flow_attribute"));
     common.put("cycle_quantity",Values.integer(body.getOrDefault("cycle_quantity",1),"周期数量",1,10000));
     common.put("apn_params",Values.text(body,"apn_params",500,false));
@@ -165,7 +172,7 @@ public class Inbound {
 
   public Object detail(Actor actor,long id) {
     actor.require("sim-card-inventories","view");
-    return Api.ok(db.one("SELECT i.*,c.iccid,c.msisdn,c.imsi,c.open_date,c.customer_open_card_date,c.expire_time,c.carrier_card_status,c.carrier_package_code,c.carrier_package_name,c.carrier_expire_time,b.batch_no,b.service_cycle,b.open_card_date,b.test_enabled,b.test_days,b.test_traffic,b.card_price,b.total_card_price,s.name supplier_name,a.name carrier_account_name,p.name product_name,t.period_count tier_period_count,t.price tier_price," + InventoryLedger.DELIVERY_COLUMNS + " FROM sim_card_inventories i JOIN cards c ON c.id=i.card_id LEFT JOIN inventory_batches b ON b.id=i.batch_id LEFT JOIN suppliers s ON s.id=i.supplier_id LEFT JOIN carrier_accounts a ON a.id=i.carrier_account_id LEFT JOIN carrier_products p ON p.id=i.carrier_product_id LEFT JOIN carrier_product_tiers t ON t.id=i.carrier_product_tier_id" + InventoryLedger.DELIVERY_JOINS + " WHERE i.id=:id AND c.deleted_at IS NULL",Map.of("id",id)));
+    return Api.ok(db.one("SELECT i.*,c.iccid,c.msisdn,c.imsi,c.open_date,c.customer_open_card_date,c.expire_time,c.carrier_card_status,c.carrier_package_code,c.carrier_package_name,c.carrier_expire_time,b.batch_no,b.service_cycle,b.open_card_date,b.test_enabled,b.test_days,b.test_traffic,b.card_price,b.total_card_price,s.name supplier_name,a.name carrier_account_name,p.name product_name,i.tier_period_count_snapshot tier_period_count,i.tier_price_snapshot tier_price," + InventoryLedger.DELIVERY_COLUMNS + " FROM sim_card_inventories i JOIN cards c ON c.id=i.card_id LEFT JOIN inventory_batches b ON b.id=i.batch_id LEFT JOIN suppliers s ON s.id=i.supplier_id LEFT JOIN carrier_accounts a ON a.id=i.carrier_account_id LEFT JOIN carrier_products p ON p.id=i.carrier_product_id LEFT JOIN carrier_product_tiers t ON t.id=i.carrier_product_tier_id" + InventoryLedger.DELIVERY_JOINS + " WHERE i.id=:id AND c.deleted_at IS NULL",Map.of("id",id)));
   }
 
   public Object batches(Actor actor, int page, int size, String keyword) { return batches(actor,page,size,keyword,null,null); }
@@ -185,7 +192,7 @@ public class Inbound {
 
   public Object batch(Actor actor,long id) {
     actor.require("sim-card-inventories","view");
-    return Api.ok(db.one("SELECT b.*,s.name supplier_name,a.name carrier_account_name,p.name product_name,t.period_count tier_period_count,t.price tier_price,(SELECT COUNT(*) FROM sim_card_inventories i WHERE i.batch_id=b.id) inventory_count," + InventoryLedger.BATCH_COUNTS + " FROM inventory_batches b LEFT JOIN suppliers s ON s.id=b.supplier_id LEFT JOIN carrier_accounts a ON a.id=b.carrier_account_id LEFT JOIN carrier_products p ON p.id=b.carrier_product_id LEFT JOIN carrier_product_tiers t ON t.id=b.carrier_product_tier_id WHERE b.id=:id",Map.of("id",id)));
+    return Api.ok(db.one("SELECT b.*,s.name supplier_name,a.name carrier_account_name,p.name product_name,b.tier_period_count_snapshot tier_period_count,b.tier_price_snapshot tier_price,(SELECT COUNT(*) FROM sim_card_inventories i WHERE i.batch_id=b.id) inventory_count," + InventoryLedger.BATCH_COUNTS + " FROM inventory_batches b LEFT JOIN suppliers s ON s.id=b.supplier_id LEFT JOIN carrier_accounts a ON a.id=b.carrier_account_id LEFT JOIN carrier_products p ON p.id=b.carrier_product_id LEFT JOIN carrier_product_tiers t ON t.id=b.carrier_product_tier_id WHERE b.id=:id",Map.of("id",id)));
   }
 
   @Transactional

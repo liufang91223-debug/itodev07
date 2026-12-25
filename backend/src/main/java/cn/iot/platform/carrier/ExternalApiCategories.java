@@ -37,7 +37,7 @@ public class ExternalApiCategories {
   }
 
   private static boolean supportedSupplier(String code) {
-    return YiranCmClient.CODE.equals(code) || LegacySupplierClient.ADAPTERS.contains(code);
+    return KqlExClient.CODE.equals(code) || YiranCmClient.CODE.equals(code) || LegacySupplierClient.ADAPTERS.contains(code);
   }
 
   public static List<Map<String, Object>> handlers() {
@@ -50,6 +50,7 @@ public class ExternalApiCategories {
       result.add(Map.of("code", code, "name", code.equals(YixiClient.CODE)?"上海伊息":code, "account_type", "第三方API", "carrier_type", ""));
     result.add(Map.of("code", YiranCmClient.CODE, "name", YiranCmClient.NAME,
         "account_type", "第三方API", "carrier_type", ""));
+    result.add(Map.of("code", KqlExClient.CODE, "name", KqlExClient.NAME, "account_type", "第三方API", "carrier_type", ""));
     return result;
   }
 
@@ -234,6 +235,7 @@ public class ExternalApiCategories {
                       "AppID/Password：独立 Token 策略，GET /get/token（专用维护任务）",
                       "AK/SK：独立 HmacSHA256 签名策略");
               case "CMTE" -> List.of("AK/SK：独立电信签名策略");
+              case KqlExClient.CODE -> List.of("HTTPS；X-Api-Id、X-Timestamp、X-Nonce、X-Sign（HMAC-SHA256）；凭据由服务端配置");
               case YiranCmClient.CODE -> List.of("HTTPS；AppId、TransId、Timestamp、Ciphertext（MD5）；凭据由服务端配置");
               case YixiClient.CODE -> List.of("API_ID/API_KEY/API_PWD：UTF-8 JSON、循环 XOR、Base64、表单编码；无 Token");
               default -> List.of("供应商账号和密钥：按所选协议独立鉴权和签名");
@@ -241,12 +243,14 @@ public class ExternalApiCategories {
             "endpoints",
             switch (text(h, "code")) {
               case YixiClient.CODE -> YixiClient.catalog();
+              case KqlExClient.CODE -> KqlExClient.catalog();
               case YiranCmClient.CODE -> YiranCmClient.catalog();
               default -> carrier.isBlank() ? List.of() : CarrierEndpointCatalog.all(carrier);
             },
             "operations",
             switch (text(h, "code")) {
               case YixiClient.CODE -> List.of("info", "status", "usage", "both", "details", "package", "daily", "monthly", "packages", "pools", "cards");
+              case KqlExClient.CODE -> KqlExClient.MODES;
               case YiranCmClient.CODE -> YiranCmClient.MODES;
               case "SUNMAO" -> List.of("info", "status");
               default -> List.of("info", "status", "usage", "both", "details");

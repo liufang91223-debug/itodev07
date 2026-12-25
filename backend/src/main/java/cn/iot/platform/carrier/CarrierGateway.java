@@ -12,6 +12,10 @@ public class CarrierGateway {
   private final Db db;private final CmccClient cmcc;private final CtClient ct;private final LegacySupplierClient suppliers;private final CmccQueryPersistence persistence;private final ObjectMapper json;private final org.springframework.transaction.support.TransactionTemplate tx;
   private final ExternalApiCategories categories;
   private YiranCmClient yiranCm;
+  private KqlExClient kqlEx;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  void kqlEx(KqlExClient client) { this.kqlEx = client; }
 
   @org.springframework.beans.factory.annotation.Autowired
   void yiranCm(YiranCmClient client) { this.yiranCm = client; }
@@ -22,7 +26,10 @@ public class CarrierGateway {
     var row=categories.resolve(db.one("SELECT * FROM carrier_accounts WHERE id=:id",Map.of("id",id)));
     if(Values.id(row,"status")!=1||Values.id(row,"api_enabled")!=1)throw Api.conflict("账户未启用或 API 已停用");
     String type=Objects.toString(row.get("account_type"),"运营商API");
-    if (YiranCmClient.CODE.equals(row.get("api_adapter")) && third(row)) {
+    if (KqlExClient.CODE.equals(row.get("api_adapter")) && third(row)) {
+      if (kqlEx == null) throw Api.conflict("康琪乐EX 客户端未配置");
+      kqlEx.requireConfiguration();
+    } else if (YiranCmClient.CODE.equals(row.get("api_adapter")) && third(row)) {
       if (yiranCm == null) throw Api.conflict("意然CM 客户端未配置");
       yiranCm.requireConfiguration();
     } else if (type.equals("第三方API")) {
@@ -39,6 +46,8 @@ public class CarrierGateway {
     long id=Values.id(row,"id");int rate=20,concurrency=10;var seen=new HashSet<String>();
     for(var r:db.rows("SELECT rule_key,rule_value,status FROM api_call_rules WHERE carrier_account_id=:id AND rule_key IN ('rate_limit','batch_query_concurrency')",Map.of("id",id))){String k=r.get("rule_key").toString();if(!seen.add(k))throw Api.conflict("存在重复接口规则");if(Values.id(r,"status")!=1)continue;int n=(int)Values.integer(r.get("rule_value"),"接口规则",0,1000000);if(k.equals("rate_limit"))rate=n;else concurrency=Math.max(1,n);}
     String method=Objects.toString(row.get("auth_method"),"appid_password");String app=text(row,"api_app_code"),password=text(row,"api_password"),ak=text(row,"api_access_key"),sk=text(row,"api_secret_key");
+    if (third(row) && KqlExClient.CODE.equals(row.get("api_adapter")))
+      return new CmccClient.Account(id,"ak_sk","","","","",rate == 0 ? 20 : Math.min(rate,20),Math.min(concurrency,384));
     if (third(row) && YiranCmClient.CODE.equals(row.get("api_adapter")))
       return new CmccClient.Account(id,"ak_sk","","","","",Math.min(rate,10000),Math.min(concurrency,384));
     if(!Set.of("ak_sk","appid_password").contains(method))throw Api.bad("不支持的鉴权方式");
@@ -48,6 +57,7 @@ public class CarrierGateway {
   public List<?> catalog(long id){var r=categories.resolve(db.one("SELECT * FROM carrier_accounts WHERE id=:id",Map.of("id",id)));if(third(r))return List.of();return CarrierEndpointCatalog.all(carrier(r));}
   public List<String> modes(long id){
     var r=categories.resolve(db.one("SELECT * FROM carrier_accounts WHERE id=:id",Map.of("id",id)));
+    if (third(r) && KqlExClient.CODE.equals(r.get("api_adapter"))) return KqlExClient.MODES;
     if (third(r) && YiranCmClient.CODE.equals(r.get("api_adapter"))) return YiranCmClient.MODES;
     if(third(r)&&YixiClient.CODE.equals(r.get("api_adapter")))return List.of("info","status","usage","both","details","package","daily","monthly");
     if(third(r))return "SUNMAO".equals(r.get("api_adapter"))?List.of("info","status"):List.of("info","status","usage","both","details");
@@ -88,10 +98,24 @@ public class CarrierGateway {
     snapshot(id,"","supplier_"+kind+(kind.equals("cards")?"_"+page:""),result);
     return Api.ok(result);
   }
+  public Object kqlPreview(Actor actor, long id, Map<String,Object> body) {
+    actor.require("carrier-accounts","edit");
+    Values.only(body, Set.of("endpoint", "parameters"));
+    var row = account(id);
+    if (!third(row) || !KqlExClient.CODE.equals(row.get("api_adapter")))
+      throw Api.bad("当前账户不支持康琪乐EX接口");
+    String endpoint = Values.text(body, "endpoint", 80, true);
+    if (!(body.get("parameters") instanceof Map<?,?> raw)) throw Api.bad("请求参数须为JSON对象");
+    var parameters = new LinkedHashMap<String,Object>();
+    raw.forEach((k,v) -> parameters.put(k.toString(),v));
+    var response = kqlEx.preview(credentials(row), endpoint, parameters);
+    check(response);
+    return Api.ok(response.result());
+  }
   public Object supplierPreview(Actor actor,long id,Map<String,Object> body){
     actor.require("carrier-accounts","edit");Values.only(body,Set.of("iccid"));
     var row=account(id);
-    if (!third(row) || !Set.of(YixiClient.CODE, YiranCmClient.CODE).contains(row.get("api_adapter")))
+    if (!third(row) || !Set.of(YixiClient.CODE, YiranCmClient.CODE, KqlExClient.CODE).contains(Objects.toString(row.get("api_adapter"), "")))
       throw Api.bad("当前外部分类不支持单卡预览");
     String iccid=Values.text(body,"iccid",20,true);
     if(!CarrierJobs.validIccid(row,iccid))throw Api.bad("ICCID格式错误");
@@ -147,6 +171,11 @@ public class CarrierGateway {
         if(op.equals("token")){cmcc.maintainToken(a,context);fields=Map.of();}
         else if(mode.startsWith("endpoint:")){
           var r=raw(id,mode.substring(9),params,context);check(r);snapshot=r.result();fields=Map.of();
+        } else if (third(row) && KqlExClient.CODE.equals(row.get("api_adapter"))) {
+          var response = kqlEx.query(a, op, iccid, context);
+          check(response);
+          snapshot = response.result();
+          fields = CarrierReadings.parse(KqlExClient.CODE, op, snapshot, iccid);
         } else if (third(row) && YiranCmClient.CODE.equals(row.get("api_adapter"))) {
           var response = yiranCm.query(a, op, iccid, context);
           check(response);
@@ -321,6 +350,8 @@ public class CarrierGateway {
   }
   // For supplier/CT identity and basic share the same info operation, so no duplicate network calls.
   List<String> effectiveOperations(Map<String,Object> row,String mode){
+    if (third(row) && KqlExClient.CODE.equals(row.get("api_adapter")) && mode.equals("details"))
+      return List.of("basic_status", "usage");
     if (third(row) && YiranCmClient.CODE.equals(row.get("api_adapter")) && mode.equals("details"))
       return List.of("basic_status", "usage");
     if(third(row)&&YixiClient.CODE.equals(row.get("api_adapter"))) {

@@ -13,7 +13,7 @@ public class CarrierProducts {
   private final Audit audit;
   public CarrierProducts(Db db, Audit audit) { this.db = db; this.audit = audit; }
   private static final String PRODUCT_COLUMNS = "p.id,p.name,p.tags,p.share_type,p.billing_mode,p.billing_rule,p.capacity,p.service_cycle_type,p.service_cycle_value,p.status,p.created_at,p.updated_at,(SELECT COUNT(DISTINCT c.id) FROM sim_card_inventories i JOIN cards c ON c.id=i.card_id WHERE i.carrier_product_id=p.id AND c.deleted_at IS NULL AND c.status NOT IN ('cancelled','已销卡') AND COALESCE(c.carrier_card_status,'')<>'已销卡') card_count";
-  private static final String BINDING_COLUMNS = "b.id,b.id binding_id,b.carrier_product_id product_id,b.seq,b.operator_product_id,b.traffic_attribute,b.suspend_fee,b.status,b.created_at,b.updated_at,p.name,p.tags,p.share_type,p.billing_mode,p.billing_rule,p.capacity,p.service_cycle_type,p.service_cycle_value,p.status product_status";
+  private static final String BINDING_COLUMNS = "b.id,b.id binding_id,b.carrier_product_id product_id,b.seq,b.operator_product_id,b.traffic_attribute,b.suspend_fee,b.status,b.created_at,b.updated_at,p.carrier_account_id,p.name,p.tags,p.share_type,p.billing_mode,p.billing_rule,p.capacity,p.service_cycle_type,p.service_cycle_value,p.status product_status";
   private static final String BINDINGS = "FROM carrier_account_product_bindings b JOIN carrier_products p ON p.id=b.carrier_product_id WHERE b.carrier_account_id=:account";
 
   private static String cycle(Map<String,Object> row) {
@@ -210,6 +210,27 @@ public class CarrierProducts {
     return row;
   }
 
+  /** Caller must hold the account row lock and have creation permission. */
+  public static Map<String,Object> createOwnedProduct(Db db,long account,Map<String,Object> body) {
+    String mode=Values.text(body,"billing_mode",20,true);
+    if(!Set.of("预付","后付").contains(mode)) throw Api.bad("请选择计费模式");
+    var data=validateProduct(body,true);
+    data.put("carrier_account_id",account);
+    long product=db.insert("carrier_products",data);
+    long seq=db.count("SELECT COALESCE(MAX(seq),0) FROM carrier_account_product_bindings WHERE carrier_account_id=:account",Map.of("account",account));
+    long binding=db.insert("carrier_account_product_bindings",Map.of("carrier_account_id",account,"carrier_product_id",product,"seq",seq+1,"status",1));
+    return Map.of("id",product,"binding_id",binding);
+  }
+
+  @Transactional
+  public Object createAccountProduct(Actor actor,long account,Map<String,Object> body) {
+    account(actor,account,"edit",true);
+    Values.only(body,Set.of("name","billing_mode"));
+    var result=createOwnedProduct(db,account,body);
+    log(actor,account,"create_account_product","新增账户套餐"+result.get("id"));
+    return Api.ok(result);
+  }
+
   @Transactional
   public Object bind(Actor actor,long account,Map<String,Object> body) {
     account(actor,account,"edit",true);
@@ -232,8 +253,15 @@ public class CarrierProducts {
   @Transactional
   public void saveBinding(Actor actor,long account,long id,Map<String,Object> body) {
     account(actor,account,"edit",true);
-    Values.only(body,Set.of("operator_product_id","traffic_attribute","suspend_fee","status","tiers"));
-    db.one("SELECT id FROM carrier_account_product_bindings WHERE id=:id AND carrier_account_id=:account FOR UPDATE",Map.of("account",account,"id",id));
+    Values.only(body,Set.of("operator_product_id","traffic_attribute","suspend_fee","status","tiers","name","billing_mode","capacity","share_type","billing_rule","service_cycle_type","service_cycle_value","tags"));
+    var product=db.one("SELECT p.id,p.carrier_account_id FROM carrier_account_product_bindings b JOIN carrier_products p ON p.id=b.carrier_product_id WHERE b.id=:id AND b.carrier_account_id=:account FOR UPDATE",Map.of("account",account,"id",id));
+    var attributes=new LinkedHashMap<String,Object>();
+    for(String field:List.of("name","billing_mode","capacity","share_type","billing_rule","service_cycle_type","service_cycle_value","tags"))
+      if(body.containsKey(field)) attributes.put(field,body.get(field));
+    if(!attributes.isEmpty()) {
+      if(!(product.get("carrier_account_id") instanceof Number owner) || owner.longValue()!=account) throw Api.bad("通用套餐属性请在通用套餐中维护");
+      update("carrier_products",Values.id(product,"id"),validateProduct(attributes,false));
+    }
     var data=new LinkedHashMap<String,Object>();
     if(body.containsKey("operator_product_id")) data.put("operator_product_id",Values.text(body,"operator_product_id",100,false));
     if(body.containsKey("traffic_attribute")) {
@@ -259,6 +287,7 @@ public class CarrierProducts {
   }
 
   private void unused(long account,Object product) {
+    if(db.count("SELECT COUNT(*) FROM carrier_products WHERE id=:id AND carrier_account_id=:account",Map.of("id",product,"account",account))>0) throw Api.conflict("账户专属套餐请改为无效状态");
     if(db.count("SELECT COUNT(*) FROM sim_card_inventories WHERE carrier_account_id=:account AND carrier_product_id=:product",Map.of("account",account,"product",product))>0 || db.count("SELECT COUNT(*) FROM inventory_batches WHERE carrier_account_id=:account AND carrier_product_id=:product",Map.of("account",account,"product",product))>0) throw Api.conflict("该账户套餐已被入库引用，请改为无效状态");
   }
 

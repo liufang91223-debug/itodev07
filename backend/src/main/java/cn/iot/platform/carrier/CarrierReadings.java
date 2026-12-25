@@ -63,6 +63,7 @@ final class CarrierReadings {
   }
 
   static Map<String,Object> parse(String adapter,String operation,Object result,String iccid){
+    if (KqlExClient.CODE.equals(adapter)) return KqlExReadings.parse(operation, result, iccid);
     if (YiranCmClient.CODE.equals(adapter)) return YiranCmReadings.parse(operation, result, iccid);
     if(YixiClient.CODE.equals(adapter))return YixiReadings.parse(operation,result,iccid);
     var row=LegacySupplierClient.first(result);var out=new LinkedHashMap<String,Object>();

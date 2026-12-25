@@ -22,16 +22,19 @@ class InboundDatabaseTest {
     try(var connection=DriverManager.getConnection(url,System.getenv("DB_USERNAME"),System.getenv("DB_PASSWORD"))) {
       connection.setAutoCommit(false);
       try {
+        org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(true);
         var db=new Db(new NamedParameterJdbcTemplate(new SingleConnectionDataSource(connection,true)));
         var actor=new Actor(1,"admin","test","test","SUPER_ADMIN",Map.of());
         String marker="inbound_test_"+UUID.randomUUID().toString().substring(0,8);
         long supplier=db.insert("suppliers",Map.of("name",marker));
         long account=db.insert("carrier_accounts",Map.of("name",marker,"supplier_id",supplier,"carrier_type","移动"));
         var service=new Inbound(db,new Audit(db));
-        long product=((Number)data(service.product(actor,Map.of("supplier_id",supplier,"carrier_account_id",account,"name",marker,"billing_mode","预付"))).get("id")).longValue();
+        var created=data(service.product(actor,Map.of("supplier_id",supplier,"carrier_account_id",account,"name",marker,"billing_mode","预付")));
+        long product=Values.id(created,"id");
         String prefix="8986"+String.format("%015d",Math.floorMod(System.nanoTime(),1_000_000_000_000_000L));
         var body=new HashMap<String,Object>(Map.of("supplier_id",supplier,"carrier_account_id",account,"carrier_product_id",product,"open_card_date","2026-12-01","card_price","1.23","card_text",prefix+"1\t106"+prefix.substring(7,17)+"\t001234567890123\t2026-11-30\n"+prefix+"2\n"+prefix+"2"));
-        long binding=db.insert("carrier_account_product_bindings",Map.of("carrier_account_id",account,"carrier_product_id",product,"traffic_attribute","定向流量"));
+        long binding=Values.id(created,"binding_id");
+        db.update("UPDATE carrier_account_product_bindings SET traffic_attribute='定向流量' WHERE id=:id",Map.of("id",binding));
         long tier=db.insert("carrier_product_tiers",Map.of("binding_id",binding,"period_count",3,"price",new BigDecimal("18.50")));
         body.putAll(Map.of("card_material","工业级贴片卡","card_size","5mm*6mm","carrier_product_tier_id",tier,"cycle_quantity",3,"apn_params","CMIOT","other_services","短信","silence_period",6,"overspeed_stop",true,"test_enabled",true));
         body.put("test_days",3); body.put("test_traffic",6); body.put("validate_only",true);
@@ -64,7 +67,10 @@ class InboundDatabaseTest {
         assertEquals(3L,((Number)inventory.get("cycle_quantity")).longValue()); assertEquals(6L,((Number)inventory.get("silence_period")).longValue());
         assertEquals(1,((Number)inventory.get("overspeed_stop")).intValue()); assertEquals(3L,((Number)inventory.get("test_months")).longValue());
         assertEquals(tier,((Number)inventory.get("carrier_product_tier_id")).longValue());
+        db.update("UPDATE carrier_product_tiers SET price=99 WHERE id=:id",Map.of("id",tier));
+        assertEquals(0,new BigDecimal("18.50").compareTo((BigDecimal)data(service.batch(actor,batch)).get("tier_price")));
         var detail=data(service.detail(actor,((Number)inventory.get("id")).longValue()));
+        assertEquals(0,new BigDecimal("18.50").compareTo((BigDecimal)detail.get("tier_price")));
         assertEquals("1自然月",detail.get("service_cycle")); assertEquals(3L,((Number)detail.get("test_days")).longValue());
         assertEquals(0,new BigDecimal("6.00").compareTo((BigDecimal)detail.get("test_traffic")));
         assertEquals(0,data(service.create(actor,body)).get("success"));
@@ -95,7 +101,10 @@ class InboundDatabaseTest {
         assertEquals(0L,((Number)saved.get("auto_deduct")).longValue());
         assertEquals(0L,db.count("SELECT COUNT(*) FROM wallets WHERE agent_id=:id",Map.of("id",agent)));
         assertEquals(400,assertThrows(Api.Failure.class,()->orders.create(actor,Map.of("agent_id",agent,"delivery_method","自提","total_quantity",0,"total_amount","12.34","payment_status","unpaid"))).status);
-      } finally { connection.rollback(); }
+      } finally {
+        org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(false);
+        connection.rollback();
+      }
     }
   }
 }

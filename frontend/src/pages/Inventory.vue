@@ -9,6 +9,7 @@ import CardPeriodEdit from "../components/CardPeriodEdit.vue";
 import DataPage from "./DataPage.vue";
 import Modal from "../components/Modal.vue";
 import InventoryBatchDetails from "../components/InventoryBatchDetails.vue";
+import CarrierProductPricing from "../components/CarrierProductPricing.vue";
 import ManualCarrierRefresh from "../components/ManualCarrierRefresh.vue";
 
 const route = useRoute(),
@@ -132,7 +133,10 @@ const detailFields: [string, string][] = [
   ["service_cycle", "服务周期"],
   ["flow_attribute", "流量属性"],
   ["tier_period_count", "资费周期数"],
-  ["tier_price", "资费价格（元）"],
+  ["tier_price", "入库资费价格（元）"],
+  ["tier_function_fee_snapshot", "入库功能费（元/周期）"],
+  ["tier_overspeed_fee_snapshot", "入库超额资费（元）"],
+  ["tier_overspeed_unit_snapshot", "入库超额资费单位"],
   ["cycle_quantity", "周期数量"],
   ["apn_params", "APN参数"],
   ["other_services", "其他服务"],
@@ -164,6 +168,8 @@ const productOptions = computed(() =>
         Number(p.binding_account_id) === Number(form.value.carrier_account_id)),
   ),
 );
+const pricing = ref<Row | null>(null);
+const canConfigure = computed(() => session.can("carrier-accounts") && session.can("carrier-accounts", "edit"));
 const selectedProduct = computed(() =>
   productOptions.value.find(
     (p) => Number(p.id) === Number(form.value.carrier_product_id),
@@ -195,6 +201,21 @@ async function options() {
   materials.value = result.data.materials || [];
   materialSizes.value = result.data.material_sizes || {};
   tiers.value = result.data.tiers || [];
+}
+function openPricing() {
+  if (!canConfigure.value || !selectedProduct.value?.binding_id) return;
+  pricing.value = { id: selectedProduct.value.binding_id, account: form.value.carrier_account_id, name: selectedProduct.value.name };
+}
+async function pricingSaved() {
+  validation.value = null;
+  try {
+    await options();
+    if (!selectedProduct.value) form.value.carrier_product_id = "";
+    if (!tierOptions.value.some(t => Number(t.id) === Number(form.value.carrier_product_tier_id)))
+      form.value.carrier_product_tier_id = "";
+  } catch (e) {
+    formError.value = (e as Error).message;
+  }
 }
 async function openInbound() {
   if (busy.value) return;
@@ -253,6 +274,7 @@ async function addProduct() {
     await options();
     form.value.carrier_product_id = result.data.id;
     productName.value = "";
+    openPricing();
   } catch (e) {
     formError.value = (e as Error).message;
   } finally {
@@ -660,7 +682,7 @@ async function runQuery(sync: boolean) {
                   readonly
                   placeholder="选择运营商套餐后自动带出"
               /></label>
-              <label class="field"
+              <div class="field"><label class="field"
                 ><span>运营商资费</span
                 ><select
                   v-model="form.carrier_product_tier_id"
@@ -670,8 +692,10 @@ async function runQuery(sync: boolean) {
                   <option v-for="t in tierOptions" :key="t.id" :value="t.id">
                     {{ t.period_count }}周期 · ¥{{ money(t.price) }}
                   </option>
-                </select></label
-              >
+                </select></label>
+                <button v-if="canConfigure && selectedProduct" type="button" class="button primary" :disabled="busy" @click="openPricing">配置套餐与资费</button>
+                <small v-if="selectedProduct && !tierOptions.length">当前套餐暂无资费档位，可先配置后再选择。</small>
+              </div>
               <label class="field"
                 ><span>服务周期</span
                 ><input
@@ -732,7 +756,7 @@ async function runQuery(sync: boolean) {
             </div>
             <details v-if="form.carrier_account_id" class="inventory-product">
               <summary>维护本账户的运营商套餐</summary>
-              <p>保存套餐名称和计费模式供入库选择。资费价格不在此维护。</p>
+              <p>新增账户专属套餐后可继续配置资费，也可在运营商账户中维护。</p>
               <div class="form-grid">
                 <label class="field"
                   ><span>套餐名称</span
@@ -751,7 +775,7 @@ async function runQuery(sync: boolean) {
                 :disabled="busy || !productName.trim()"
                 @click="addProduct"
               >
-                保存运营商套餐
+                创建运营商套餐
               </button>
             </details>
             <h3>沉默期属性</h3>
@@ -856,6 +880,9 @@ async function runQuery(sync: boolean) {
         </form>
       </template>
     </Modal>
+    <CarrierProductPricing v-if="pricing && editing"
+      :endpoint="`/carrier-accounts/${pricing.account}/products/${pricing.id}`"
+      :name="pricing.name" binding @close="pricing = null" @saved="pricingSaved" />
     <Modal
       :open="!!stockDetail"
       title="库存卡入库详情"

@@ -81,6 +81,43 @@ const isYiranCm = computed(
     props.account.account_type === "第三方API" &&
     props.account.api_adapter === "YIRAN_CM",
 );
+const isKqlEx = computed(() => props.account.api_adapter === "KQL_EX");
+const kqlEndpoints: Record<string, string> = {
+  "account/info": "账户信息", "simcard/info": "单卡详情",
+  "simcard/info/batch": "批量卡详情", "simcard/list": "卡列表",
+  "simcard/flow": "单卡流量", "simcard/flow/batch": "批量流量",
+  "pool/list": "流量池列表", "pool/usage": "流量池用量",
+  "pool/members": "流量池成员", "package/list": "可售套餐",
+};
+const kqlEndpoint = ref("account/info"), kqlParameters = ref("{}");
+const kqlResult = ref<unknown>(null);
+function changeKqlEndpoint() {
+  const key = kqlEndpoint.value;
+  const payload = key.endsWith("/batch") ? { iccids: [] }
+    : key.startsWith("simcard/") && key !== "simcard/list" ? { iccid: "" }
+    : key === "pool/members" ? { pool_id: 0, page: 1, size: 20 }
+    : key === "pool/usage" ? { pool_id: 0 }
+    : key.endsWith("/list") ? { page: 1, size: 20 } : {};
+  kqlParameters.value = JSON.stringify(payload, null, 2);
+  kqlResult.value = null;
+}
+async function queryKql() {
+  if (busy.value) return;
+  busy.value = true;
+  error.value = "";
+  kqlResult.value = null;
+  try {
+    const data = JSON.parse(kqlParameters.value);
+    if (!data || Array.isArray(data) || typeof data !== "object") throw Error("参数须为 JSON 对象");
+    kqlResult.value = (await request<unknown>(`${base}/kql-preview`, {
+      method: "POST", body: JSON.stringify({ endpoint: kqlEndpoint.value, parameters: data }),
+    })).data;
+  } catch (e) {
+    error.value = (e as Error).message;
+  } finally {
+    busy.value = false;
+  }
+}
 async function loadSupplier(kind: string) {
   if (busy.value) return;
   busy.value = true;
@@ -271,8 +308,8 @@ onBeforeUnmount(() => {
       </p>
       <div v-if="error" class="alert error" role="alert">{{ error }}</div>
       <p v-if="message" role="status">{{ message }}</p>
-      <section v-if="(isYixi || isYiranCm) && canEdit" class="supplier-catalog">
-        <h3>{{ isYiranCm ? "意然CM 单卡联调" : "上海伊息供应商数据" }}</h3>
+      <section v-if="(isYixi || isYiranCm || isKqlEx) && canEdit" class="supplier-catalog">
+        <h3>{{ isKqlEx ? "康琪乐EX 接口联调" : isYiranCm ? "意然CM 单卡联调" : "上海伊息供应商数据" }}</h3>
         <template v-if="isYixi">
           <div class="toolbar">
             <button
@@ -332,6 +369,14 @@ onBeforeUnmount(() => {
             </ColumnTable>
           </div>
         </template>
+        <form v-if="isKqlEx" @submit.prevent="queryKql">
+          <label class="field">只读接口<select v-model="kqlEndpoint" @change="changeKqlEndpoint">
+            <option v-for="(name, key) in kqlEndpoints" :key="key" :value="key">{{ name }}</option>
+          </select></label>
+          <label class="field">请求参数（JSON）<textarea v-model="kqlParameters" rows="4" /></label>
+          <button class="button" :disabled="busy">查询接口</button>
+          <pre v-if="kqlResult !== null" style="max-height: 360px; overflow: auto">{{ pretty(kqlResult) }}</pre>
+        </form>
         <form @submit.prevent="previewSupplierCard">
           <label class="field"
             >供应商单卡预览（无需入库）<input
@@ -358,8 +403,8 @@ onBeforeUnmount(() => {
                 <th>IMSI</th>
                 <th class="field-state">运营商状态</th>
                 <th>用量（MB）</th>
-                <th v-if="isYixi" class="field-business">供应商套餐</th>
-                <th class="field-state">供应商到期时间</th>
+                <th v-if="isYixi || isKqlEx" class="field-business">供应商套餐</th>
+                <th class="field-state">{{ isKqlEx ? "供应商客户套餐到期时间" : "供应商到期时间" }}</th>
               </tr>
             </thead>
             <tbody>
@@ -371,10 +416,10 @@ onBeforeUnmount(() => {
                   <StatusBadge :value="preview.reading.carrier_card_status" />
                 </td>
                 <td>{{ preview.reading.flow_used ?? "未返回" }}</td>
-                <td v-if="isYixi">
+                <td v-if="isYixi || isKqlEx">
                   {{ preview.reading.carrier_package_name ?? "未返回" }}
                 </td>
-                <td>{{ date(preview.reading.carrier_expire_time) }}</td>
+                <td>{{ date(isKqlEx ? (preview.reading.remote_basic_status as Record<string, unknown> | undefined)?.expire_time : preview.reading.carrier_expire_time) }}</td>
               </tr>
             </tbody>
           </ColumnTable>

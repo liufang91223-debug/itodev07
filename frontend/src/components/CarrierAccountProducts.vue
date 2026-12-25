@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import StatusBadge from "./StatusBadge.vue";
-import { computed, ref, watch, onBeforeUnmount } from "vue";
+import { computed, ref, watch, onBeforeUnmount, useId } from "vue";
 import { request, money, date, type Row } from "../api/http";
 import { useSession } from "../stores/session";
 import Modal from "./Modal.vue";
@@ -10,6 +10,8 @@ import CarrierAccountCards from "./CarrierAccountCards.vue";
 const props = defineProps<{ account: Row }>();
 const emit = defineEmits<{ close: [] }>();
 const session = useSession();
+const tableTools = `account-products-${useId()}`;
+const importTools = `account-import-${useId()}`;
 const editable = computed(() => session.can("carrier-accounts", "edit"));
 const rows = ref<Row[]>([]),
   total = ref(0),
@@ -28,6 +30,10 @@ const importing = ref(false),
   selected = ref<number[]>([]);
 const pricing = ref<Row | null>(null),
   deleting = ref<Row | null>(null);
+const creating = ref(false),
+  newName = ref(""),
+  newMode = ref("预付"),
+  createError = ref("");
 const base = computed(() => `/carrier-accounts/${props.account.id}`);
 let loadVersion = 0,
   optionVersion = 0;
@@ -96,6 +102,29 @@ async function options() {
     if (version === optionVersion) loading.value = false;
   }
 }
+async function createProduct() {
+  if (busy.value || !newName.value.trim()) return;
+  busy.value = true;
+  createError.value = "";
+  try {
+    const result = await request(`${base.value}/products`, {
+      method: "POST",
+      body: JSON.stringify({
+        name: newName.value.trim(),
+        billing_mode: newMode.value,
+      }),
+    });
+    creating.value = false;
+    pricing.value = { id: result.data.binding_id, name: newName.value.trim() };
+    keyword.value = "";
+    page.value = 1;
+    await load();
+  } catch (e) {
+    createError.value = (e as Error).message;
+  } finally {
+    busy.value = false;
+  }
+}
 async function bind() {
   if (busy.value || !selected.value.length) return;
   busy.value = true;
@@ -160,6 +189,12 @@ watch(
   { immediate: true },
 );
 function switchTab(value: string) {
+  if (tab.value === value) return;
+  rows.value = [];
+  total.value = 0;
+  batchSelected.value = [];
+  notice.value = "";
+  error.value = "";
   tab.value = value;
   page.value = 1;
   keyword.value = "";
@@ -172,35 +207,26 @@ function switchTab(value: string) {
     :title="`${account.name} · 账户套餐、卡片与历史`"
     :busy="busy"
     wide
+    draggable
+    class="carrier-account-workspace"
     @close="emit('close')"
   >
-    <div class="form-actions">
+    <nav class="account-tabs" aria-label="账户管理">
       <button
+        v-for="item in [
+          { key: 'products', label: '账户套餐' },
+          { key: 'cards', label: '账户卡片' },
+          { key: 'logs', label: '操作历史' },
+        ]"
+        :key="item.key"
         type="button"
-        class="button"
-        :aria-pressed="tab === 'products'"
-        :disabled="loading"
-        @click="switchTab('products')"
+        :aria-pressed="tab === item.key"
+        :disabled="busy || loading"
+        @click="switchTab(item.key)"
       >
-        账户套餐</button
-      ><button
-        type="button"
-        class="button"
-        :aria-pressed="tab === 'logs'"
-        :disabled="loading"
-        @click="switchTab('logs')"
-      >
-        操作历史</button
-      ><button
-        type="button"
-        class="button"
-        :aria-pressed="tab === 'cards'"
-        :disabled="loading || busy"
-        @click="switchTab('cards')"
-      >
-        账户卡片
+        {{ item.label }}
       </button>
-    </div>
+    </nav>
     <div
       v-if="error && !importing && !deleting && !deletingBatch"
       class="alert error"
@@ -208,22 +234,26 @@ function switchTab(value: string) {
     >
       {{ error }}
     </div>
-    <p v-if="notice" role="status">{{ notice }}</p>
+    <p v-if="notice" class="account-notice" role="status">{{ notice }}</p>
     <CarrierAccountCards
       v-if="tab === 'cards'"
       :account-id="Number(account.id)"
     />
     <form
       v-if="tab === 'products'"
-      class="form-actions"
+      class="account-toolbar"
       @submit.prevent="
         page = 1;
         load();
       "
     >
-      <label class="field"
-        >套餐名称<input v-model="keyword" maxlength="200" /></label
+      <label class="inline-field"
+        >套餐名称<input
+          v-model="keyword"
+          maxlength="200"
+          placeholder="请输入套餐名称" /></label
       ><button class="button" :disabled="loading">查询</button
+      ><span class="toolbar-spacer"></span
       ><button
         v-if="editable"
         type="button"
@@ -237,32 +267,51 @@ function switchTab(value: string) {
       >
         导入通用套餐
       </button>
-    </form>
-    <div
-      v-if="tab === 'products' && editable && rows.length"
-      class="form-actions"
-    >
-      <span>已选 {{ batchSelected.length }} 个</span
-      ><button
-        class="button"
-        :disabled="busy || loading || !batchSelected.length"
-        @click="batch(1)"
+      <button
+        v-if="editable"
+        type="button"
+        class="button primary"
+        :disabled="busy || loading"
+        @click="
+          newName = '';
+          newMode = '预付';
+          createError = '';
+          creating = true;
+        "
       >
-        批量生效</button
-      ><button
-        class="button"
-        :disabled="busy || loading || !batchSelected.length"
-        @click="batch(0)"
-      >
-        批量失效
+        新增账户专属套餐
       </button>
+    </form>
+    <div v-if="tab !== 'cards'" class="account-toolbar account-tools">
+      <template v-if="tab === 'products' && editable">
+        <span>已选 {{ batchSelected.length }} 个</span
+        ><button
+          class="button"
+          :disabled="busy || loading || !batchSelected.length"
+          @click="batch(1)"
+        >
+          批量生效</button
+        ><button
+          class="button"
+          :disabled="busy || loading || !batchSelected.length"
+          @click="batch(0)"
+        >
+          批量失效
+        </button>
+      </template>
+      <span class="toolbar-spacer"></span>
+      <div :id="tableTools"></div>
     </div>
     <p v-if="loading" role="status">正在加载…</p>
     <div v-if="tab !== 'cards'" class="list-table table-scroll">
-      <ColumnTable list-key="CarrierAccountProducts-1" v-if="tab === 'products'">
+      <ColumnTable
+        list-key="CarrierAccountProducts-1"
+        :tools-target="`#${tableTools}`"
+        v-if="tab === 'products'"
+      >
         <thead>
           <tr>
-            <th v-if="editable">选择</th>
+            <th v-if="editable" class="list-selection-heading">选择</th>
             <th>套餐名称</th>
             <th class="field-business">运营商套餐ID</th>
             <th>容量(MB)</th>
@@ -285,7 +334,10 @@ function switchTab(value: string) {
                 :aria-label="`选择账户套餐 ${r.name}`"
               />
             </td>
-            <td>{{ r.name }}</td>
+            <td>
+              {{ r.name
+              }}<small v-if="r.carrier_account_id != null"> · 账户专属</small>
+            </td>
             <td>{{ r.operator_product_id || "—" }}</td>
             <td>{{ r.capacity }}</td>
             <td>{{ r.billing_mode }}</td>
@@ -302,7 +354,7 @@ function switchTab(value: string) {
                 <button class="button small" @click="pricing = r">
                   {{ editable ? "配置与资费" : "查看配置" }}</button
                 ><button
-                  v-if="editable"
+                  v-if="editable && r.carrier_account_id == null"
                   class="button small danger"
                   @click="
                     error = '';
@@ -316,7 +368,11 @@ function switchTab(value: string) {
           </tr>
         </tbody>
       </ColumnTable>
-      <ColumnTable list-key="CarrierAccountProducts-2" v-else>
+      <ColumnTable
+        list-key="CarrierAccountProducts-2"
+        :tools-target="`#${tableTools}`"
+        v-else
+      >
         <thead>
           <tr>
             <th>操作人</th>
@@ -338,7 +394,7 @@ function switchTab(value: string) {
     <p v-if="tab !== 'cards' && !loading && !rows.length">
       暂无{{ tab === "products" ? "账户套餐" : "操作历史" }}。
     </p>
-    <div v-if="tab !== 'cards'" class="form-actions">
+    <div v-if="tab !== 'cards'" class="account-pagination">
       <span>共 {{ total }} 条 · 第 {{ page }} 页</span
       ><button
         class="button"
@@ -366,9 +422,23 @@ function switchTab(value: string) {
     title="导入已维护的运营商通用套餐"
     :busy="busy"
     wide
+    draggable
+    configuration
+    class="carrier-account-import"
     @close="closeImport"
   >
+    <template #notice
+      >选择已维护的通用套餐，导入后可独立配置本账户的资费。</template
+    >
     <template #actions>
+      <button
+        type="button"
+        class="button modal-dismiss"
+        :disabled="busy"
+        @click="closeImport"
+      >
+        取消
+      </button>
       <button
         class="button primary"
         :disabled="busy || loading || !selected.length"
@@ -379,22 +449,24 @@ function switchTab(value: string) {
     </template>
     <template #default>
       <div v-if="error" class="alert error" role="alert">{{ error }}</div>
-      <p>
-        套餐由“运营商套餐”维护；导入后只建立账户绑定，可单独维护账户资费。
-      </p>
       <form
-        class="form-actions"
+        class="account-toolbar"
         @submit.prevent="
           importPage = 1;
           options();
         "
       >
-        <label class="field"
+        <label class="inline-field"
           >搜索通用套餐<input v-model="importKeyword" maxlength="200" /></label
         ><button class="button" :disabled="loading || busy">查询</button>
+        <span class="toolbar-spacer"></span>
+        <div :id="importTools"></div>
       </form>
       <div class="list-table table-scroll">
-        <ColumnTable list-key="CarrierAccountProducts-3">
+        <ColumnTable
+          list-key="CarrierAccountProducts-3"
+          :tools-target="`#${importTools}`"
+        >
           <thead>
             <tr>
               <th class="list-selection-heading">选择</th>
@@ -430,7 +502,7 @@ function switchTab(value: string) {
           </tbody>
         </ColumnTable>
       </div>
-      <div class="form-actions">
+      <div class="account-pagination">
         <span>共 {{ availableTotal }} 条，已选 {{ selected.length }} 个</span
         ><button
           class="button"
@@ -452,6 +524,52 @@ function switchTab(value: string) {
           下一页
         </button>
       </div>
+    </template>
+  </Modal>
+  <Modal
+    :open="creating"
+    title="新增账户专属套餐"
+    configuration
+    :busy="busy"
+    @close="creating = false"
+  >
+    <template #notice>新增后可继续设置套餐属性及资费档位。</template>
+    <template #actions="{ formId }">
+      <button
+        type="button"
+        class="button modal-dismiss"
+        :disabled="busy"
+        @click="creating = false"
+      >
+        取消
+      </button>
+      <button
+        class="button primary"
+        :form="`${formId}-create`"
+        :disabled="busy || !newName.trim()"
+      >
+        创建并配置
+      </button>
+    </template>
+    <template #default="{ formId }">
+      <form
+        :id="`${formId}-create`"
+        class="form-grid"
+        @submit.prevent="createProduct"
+      >
+        <p v-if="createError" class="alert error" role="alert">
+          {{ createError }}
+        </p>
+        <label class="field"
+          >套餐名称<input v-model="newName" required maxlength="200"
+        /></label>
+        <label class="field"
+          >计费模式<select v-model="newMode">
+            <option>预付</option>
+            <option>后付</option>
+          </select></label
+        >
+      </form>
     </template>
   </Modal>
   <CarrierProductPricing
@@ -480,15 +598,88 @@ function switchTab(value: string) {
   />
 </template>
 <style scoped>
+.carrier-account-workspace.modal.wide {
+  width: min(1280px, calc(100vw - 32px));
+}
+.carrier-account-import.modal.wide {
+  width: min(960px, calc(100vw - 32px));
+}
+.account-tabs {
+  display: flex;
+  gap: 24px;
+  border-bottom: 1px solid #e4ecee;
+  margin-bottom: 14px;
+}
+.account-tabs button {
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 10px 12px;
+  color: #52666b;
+  font-weight: 500;
+  cursor: pointer;
+}
+.account-tabs button[aria-pressed="true"] {
+  color: #087e73;
+  border-bottom-color: #087e73;
+  font-weight: 650;
+}
+.account-tabs button:focus-visible {
+  outline: 2px solid #087e73;
+  outline-offset: -2px;
+}
+.account-toolbar,
+.account-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+}
+.account-toolbar .inline-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.inline-field input {
+  width: min(220px, 45vw);
+}
+.toolbar-spacer {
+  flex: 1;
+}
+.account-tools {
+  padding: 8px 0;
+  border-top: 1px solid #edf2f3;
+}
+.account-pagination {
+  justify-content: flex-end;
+  margin-bottom: 0;
+}
+.account-pagination > span {
+  margin-right: auto;
+  color: #61747a;
+}
+.account-notice {
+  background: #eef8f3;
+  color: #16764e;
+  border: 1px solid #d4ebdf;
+  border-radius: 8px;
+  padding: 9px 12px;
+  margin: 8px 0;
+}
+.account-toolbar :deep(.column-table-tools) {
+  padding: 0;
+}
 .table-scroll {
   overflow-x: auto;
   max-width: 100%;
 }
-th,
-td {
-  padding: 12px;
-  text-align: left;
-  white-space: nowrap;
-  border-bottom: 1px solid var(--border);
+.table-scroll :deep(table > :is(thead, tbody) > tr > :is(th, td)) {
+  min-width: 90px;
+  padding: 8px 10px;
+}
+.table-scroll :deep(table > :is(thead, tbody) > tr > .table-actions-heading),
+.table-scroll :deep(table > tbody > tr > .table-actions) {
+  min-width: 185px;
 }
 </style>

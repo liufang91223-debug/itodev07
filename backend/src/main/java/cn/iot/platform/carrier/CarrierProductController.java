@@ -27,6 +27,8 @@ public class CarrierProductController {
   Object delete(@PathVariable long id) { service.delete(Actor.current(),id); return Api.ok(Map.of("id",id)); }
   @GetMapping("/carrier-accounts/{account}/products")
   Object products(@PathVariable long account,@RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int size,@RequestParam(required=false) String keyword) { return service.bindings(Actor.current(),account,page,size,keyword); }
+  @PostMapping("/carrier-accounts/{account}/products") @ResponseStatus(HttpStatus.CREATED)
+  Object createAccountProduct(@PathVariable long account,@RequestBody Map<String,Object> body) { return service.createAccountProduct(Actor.current(),account,body); }
   @GetMapping("/carrier-accounts/{account}/products/available-for-import")
   Object available(@PathVariable long account,@RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int size,@RequestParam(required=false) String keyword) { return service.available(Actor.current(),account,page,size,keyword); }
   @PostMapping("/carrier-accounts/{account}/products/batch-import") @ResponseStatus(HttpStatus.CREATED)

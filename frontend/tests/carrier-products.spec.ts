@@ -262,7 +262,7 @@ test("账户绑定、独立资费、批量状态与删除确认、历史", async
     .getByRole("checkbox", { name: "选择账户套餐 待导入原件", exact: true })
     .check();
   await parent.getByRole("button", { name: "移除绑定", exact: true }).click();
-  const confirmation = page.getByRole("dialog", {
+  const confirmation = page.getByRole("alertdialog", {
     name: "确认删除",
     exact: true,
   });

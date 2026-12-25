@@ -12,6 +12,7 @@ public class CarrierQueryController {
   public CarrierQueryController(CarrierJobs jobs,CarrierGateway gateway,Db db){this.jobs=jobs;this.gateway=gateway;this.db=db;}
   @GetMapping("/catalog") Object catalog(@PathVariable long account){Actor.current().require("carrier-accounts","view");return Api.ok(gateway.catalog(account));}
   @PostMapping("/supplier-catalog/{kind}") Object supplierCatalog(@PathVariable long account,@PathVariable String kind,@RequestParam(defaultValue="0") int page){return gateway.supplierCatalog(Actor.current(),account,kind,page);}
+  @PostMapping("/kql-preview") Object kqlPreview(@PathVariable long account,@RequestBody Map<String,Object> body){return gateway.kqlPreview(Actor.current(),account,body);}
   @PostMapping("/supplier-preview") Object supplierPreview(@PathVariable long account,@RequestBody Map<String,Object> body){return gateway.supplierPreview(Actor.current(),account,body);}
   @GetMapping("/modes") Object modes(@PathVariable long account){Actor.current().require("carrier-accounts","view");return Api.ok(gateway.modes(account));}
   @PostMapping("/jobs") Object create(@PathVariable long account,@RequestBody Map<String,Object> body){return Api.ok(Map.of("id",jobs.create(Actor.current(),account,body)));}

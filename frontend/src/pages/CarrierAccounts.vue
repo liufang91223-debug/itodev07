@@ -358,31 +358,28 @@ onMounted(() => {
       </p>
     </div>
   </section>
-  <Modal configuration
+  <Modal
+    configuration
     :open="editing"
     :title="editId ? '编辑运营商账户' : '新增运营商账户'"
     :busy="saving"
     wide
+    draggable
+    class="carrier-account-editor"
     @close="closeEditor"
   >
     <template #actions="{ formId }">
-      <div class="cmcc-buttons">
-        <button
-          type="button"
-          class="button secondary"
-          :disabled="saving"
-          @click="closeEditor"
-          :form="`${formId}-1`"
-        >
-          取消</button
-        ><button
-          class="button primary"
-          :disabled="saving"
-          :form="`${formId}-1`"
-        >
-          {{ saving ? "保存中…" : "保存账户" }}
-        </button>
-      </div>
+      <button
+        type="button"
+        class="button modal-dismiss"
+        :disabled="saving"
+        @click="closeEditor"
+        :form="`${formId}-1`"
+      >
+        取消</button
+      ><button class="button primary" :disabled="saving" :form="`${formId}-1`">
+        {{ saving ? "保存中…" : "保存账户" }}
+      </button>
     </template>
     <template #default="{ formId }">
       <form @submit.prevent="save" :id="`${formId}-1`">
@@ -401,6 +398,9 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.carrier-account-editor.modal.wide {
+  width: min(1120px, calc(100vw - 32px));
+}
 .cmcc-panel {
   margin-top: 24px;
   padding: 24px;

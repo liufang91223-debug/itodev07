@@ -88,6 +88,7 @@ public class CarrierJobs implements AutoCloseable {
     }));
   }
   static boolean validIccid(Map<String,Object> row,String iccid){
+    if (KqlExClient.CODE.equals(row.get("api_adapter"))) return KqlExClient.validIccid(iccid);
     if (YiranCmClient.CODE.equals(row.get("api_adapter"))) return YiranCmClient.validIccid(iccid);
     return iccid.matches(YixiClient.CODE.equals(row.get("api_adapter"))?"[0-9A-Za-z]{18,20}":"[0-9]{18,22}");}
   // Terminal cards never enter automatic polling. Pre-cancelled and unknown states remain eligible.
